@@ -711,6 +711,10 @@
     <string name="mood_title">Mood</string>
     <string name="mood_card_sub">How are we feeling</string>
     <string name="mood_today_q">How are you feeling today?</string>
+    <string name="mood_day">Day</string>
+    <string name="mood_month">Month</string>
+    <string name="mood_for_hour">How are you feeling at %1$s?</string>
+    <string name="mood_remove">Remove this mood</string>
     <string name="mood_happy">Happy</string>
     <string name="mood_love">In love</string>
     <string name="mood_cuddly">Cuddly</string>

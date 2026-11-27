@@ -150,12 +150,8 @@ object WidgetsRefresh {
     private fun moodViews(context: Context, id: Int): RemoteViews {
         val v = RemoteViews(context.packageName, R.layout.widget_mood)
         background(context, v, id)
-        val today = LocalDate.now().toString()
-        val items = Shared.items(context, "mood").filter { it.d.optString("day") == today }
-        fun emoji(mine: Boolean): String {
-            val key = items.filter { it.mine == mine }.maxByOrNull { it.ts }?.d?.optString("m")
-            return moodEmoji(key) ?: "\u00B7"
-        }
+        val items = Shared.items(context, "mood")
+        fun emoji(mine: Boolean): String = moodEmoji(moodNowKey(items, mine)) ?: "\u00B7"
         v.setTextViewText(R.id.mood_me, emoji(true))
         v.setTextViewText(R.id.mood_her, emoji(false))
         v.setTextViewText(R.id.mood_me_name, Store.myName(context).ifBlank { context.getString(R.string.you) })

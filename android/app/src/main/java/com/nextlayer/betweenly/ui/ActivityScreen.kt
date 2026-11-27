@@ -229,9 +229,7 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
 @Composable
 private fun MoodMedia() {
     val items by rememberShared("mood")
-    val today = java.time.LocalDate.now().toString()
-    fun emoji(mine: Boolean): String =
-        moodEmoji(items.filter { it.d.optString("day") == today && it.mine == mine }.maxByOrNull { it.ts }?.d?.optString("m")) ?: "\u00B7"
+    fun emoji(mine: Boolean): String = moodEmoji(moodNowKey(items, mine)) ?: "\u00B7"
     Box(
         Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFF3C4), Color(0xFFFFCF5C)))),
         contentAlignment = Alignment.Center,
