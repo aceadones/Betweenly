@@ -68,6 +68,7 @@ object PetStore {
             e.apply()
         }
         rev.value = rev.value + 1
+        com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
         PetReminder.schedule(context)
     }
 
@@ -154,6 +155,7 @@ object PetStore {
             .putLong(SKIN_TS, ts)
             .apply()
         rev.value = rev.value + 1
+        com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
         return ts
     }
 

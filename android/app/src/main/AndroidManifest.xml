@@ -146,6 +146,22 @@
                 android:resource="@xml/drawing_widget_info" />
         </receiver>
 
+        <receiver android:name=".ui.PetWidgetProvider" android:exported="true" android:label="@string/widget_pet_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pet_info" />
+        </receiver>
+        <receiver android:name=".ui.CountdownWidgetProvider" android:exported="true" android:label="@string/widget_countdown_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_countdown_info" />
+        </receiver>
+        <receiver android:name=".ui.MoodWidgetProvider" android:exported="true" android:label="@string/widget_mood_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mood_info" />
+        </receiver>
+        <activity android:name=".ui.WidgetConfigActivity" android:exported="true" android:theme="@style/Theme.Betweenly">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
+
         <receiver
             android:name=".ui.WidgetActionReceiver"
             android:exported="false" />

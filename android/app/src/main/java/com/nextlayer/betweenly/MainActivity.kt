@@ -366,7 +366,7 @@ private fun MainShell(
                 .fillMaxSize(),
             transitionSpec = {
                 val dir = if (targetState.ordinal >= initialState.ordinal) tabSlide else -tabSlide
-                Motion.tabTransition(dir)
+                if (targetState == Tab.Chat) Motion.chatOpen(tabSlide) else Motion.tabTransition(dir)
             },
             label = "tab",
         ) { current ->

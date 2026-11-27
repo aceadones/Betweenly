@@ -57,6 +57,7 @@ object Shared {
         } else {
             ChatStore.updateJson(context, id, json)
         }
+        com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
         try {
             // DATA-FLOW: this record, padded and sealed, posted to my relay outbox. The relay stores ciphertext only.
             Outbox.send(context, json, wake)
@@ -76,5 +77,6 @@ object Shared {
         } else if (ts > existing.json.optLong("ts", 0L)) {
             ChatStore.updateJson(context, id, json)
         }
+        com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
     }
 }

@@ -746,4 +746,25 @@
     <string name="letters_seal">Seal the letter</string>
     <string name="letters_from">From %s</string>
     <string name="cd_card_sub">Days together and to go</string>
+    <string name="chat_voice_resume">Resume recording</string>
+    <string name="widget_pet_name">Our pet</string>
+    <string name="widget_pet_description">Your shared pet and the streak</string>
+    <string name="widget_countdown_name">Countdown</string>
+    <string name="widget_countdown_description">How long until you meet</string>
+    <string name="widget_mood_name">Mood</string>
+    <string name="widget_mood_description">Both of your moods today</string>
+    <string name="widget_bg">Background</string>
+    <string name="widget_bg_transparent">Transparent</string>
+    <string name="widget_bg_half">Half solid</string>
+    <string name="widget_bg_solid">Solid</string>
+    <string name="widget_unit">Show countdown in</string>
+    <string name="widget_unit_days">Days</string>
+    <string name="widget_unit_weeks">Weeks</string>
+    <string name="widget_unit_months">Months</string>
+    <string name="widget_save">Done</string>
+    <string name="widget_cd_caption">until we meet</string>
+    <string name="widget_cd_set">Set the date</string>
+    <plurals name="cd_days_label"><item quantity="one">day</item><item quantity="other">days</item></plurals>
+    <plurals name="cd_weeks_label"><item quantity="one">week</item><item quantity="other">weeks</item></plurals>
+    <plurals name="cd_months_label"><item quantity="one">month</item><item quantity="other">months</item></plurals>
 </resources>

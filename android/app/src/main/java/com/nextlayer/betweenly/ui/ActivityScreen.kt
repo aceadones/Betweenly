@@ -184,22 +184,22 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
                                 index = index,
                                 onClick = onOpenFrame,
                             ) {
-                                FrameMedia()
+                                ArtMedia(R.drawable.act_frame, Color(0xFFFFE3E7), Color(0xFFFF9FB0))
                             }
                             HubCard.Todo -> HubTile(stringResource(R.string.todo_title), stringResource(R.string.todo_card_sub), index, { onOpenFeature("Todo") }) {
-                                EmojiMedia("\uD83D\uDCDD", Color(0xFFFFE9C7), Color(0xFFFFB86B))
+                                ListsMedia()
                             }
                             HubCard.Countdown -> HubTile(stringResource(R.string.cd_title), stringResource(R.string.cd_card_sub), index, { onOpenFeature("Countdown") }) {
-                                EmojiMedia("\u23F3", Color(0xFFE3EBFF), Color(0xFF9DB4FF))
+                                ArtMedia(R.drawable.act_cd, Color(0xFFFFE3E7), Color(0xFFFF9FB0))
                             }
                             HubCard.Mood -> HubTile(stringResource(R.string.mood_title), stringResource(R.string.mood_card_sub), index, { onOpenFeature("Mood") }) {
-                                EmojiMedia("\uD83D\uDE0A", Color(0xFFFFF3C4), Color(0xFFFFCF5C))
+                                MoodMedia()
                             }
                             HubCard.Game -> HubTile(stringResource(R.string.xo_title), stringResource(R.string.xo_card_sub), index, { onOpenFeature("Game") }) {
-                                EmojiMedia("\u274C\u2B55", Color(0xFFE5F7EA), Color(0xFF8FD6A4))
+                                ArtMedia(R.drawable.act_xo, Color(0xFFFFE3E7), Color(0xFFFF9FB0))
                             }
                             HubCard.Letters -> HubTile(stringResource(R.string.letters_title), stringResource(R.string.letters_card_sub), index, { onOpenFeature("Letters") }) {
-                                EmojiMedia("\uD83D\uDC8C", Color(0xFFFFE3E7), Color(0xFFFF9FB0))
+                                ArtMedia(R.drawable.act_letters, Color(0xFFFFE3E7), Color(0xFFFF9FB0))
                             }
                             HubCard.Duet -> HubTile(
                                 title = stringResource(R.string.duet_title),
@@ -213,7 +213,7 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
                                 index = index,
                                 onClick = { DuetBridge.open(context) },
                             ) {
-                                DuetMedia(playing = duetInstalled && duetNow?.playing == true)
+                                ArtMedia(R.drawable.act_duet, Color(0xFF3A1220), Color(0xFF8A2A45))
                             }
                         }
                     }
@@ -222,6 +222,67 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
             }
             }
         }
+    }
+}
+
+/** Today's two moods side by side. */
+@Composable
+private fun MoodMedia() {
+    val items by rememberShared("mood")
+    val today = java.time.LocalDate.now().toString()
+    fun emoji(mine: Boolean): String =
+        moodEmoji(items.filter { it.d.optString("day") == today && it.mine == mine }.maxByOrNull { it.ts }?.d?.optString("m")) ?: "\u00B7"
+    Box(
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFF3C4), Color(0xFFFFCF5C)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(emoji(true), style = androidx.compose.material3.MaterialTheme.typography.displaySmall)
+            Text(emoji(false), style = androidx.compose.material3.MaterialTheme.typography.displaySmall)
+        }
+    }
+}
+
+/** The first list and its first few entries. */
+@Composable
+private fun ListsMedia() {
+    val cats by rememberShared("todo_cat")
+    val entries by rememberShared("todo")
+    val first = cats.minByOrNull { it.ts }
+    Column(
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFE9C7), Color(0xFFFFB86B)))).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (first == null) {
+            Text("\uD83D\uDCDD", style = androidx.compose.material3.MaterialTheme.typography.displaySmall)
+        } else {
+            Text(first.d.optString("name"), style = androidx.compose.material3.MaterialTheme.typography.titleSmall, color = Color(0xFF2A0F18), maxLines = 1)
+            entries.filter { it.d.optString("cat") == first.id }.sortedBy { it.ts }.take(3).forEach {
+                val done = it.d.optInt("done") == 1
+                Text(
+                    (if (done) "\u2713 " else "\u25CB ") + it.d.optString("text"),
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF2A0F18),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** Generated 3D icon on a soft gradient. */
+@Composable
+private fun ArtMedia(res: Int, top: Color, bottom: Color) {
+    Box(
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, bottom))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = androidx.compose.ui.res.painterResource(res),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+        )
     }
 }
 

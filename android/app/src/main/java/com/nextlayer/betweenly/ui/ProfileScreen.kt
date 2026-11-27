@@ -200,11 +200,6 @@ fun ProfileScreen(
                         Store.setMyAvatar(context, jpeg)
                         sendProfile()
                     }
-                    Text(
-                        stringResource(R.string.photo_help),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LdColors.colors.inkMuted,
-                    )
                     UnderlineNameField(
                         value = name,
                         onValue = { value ->
@@ -217,11 +212,6 @@ fun ProfileScreen(
                             Store.setMyName(context, clean)
                             sendProfile()
                         },
-                    )
-                    Text(
-                        stringResource(R.string.name_help),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LdColors.colors.inkMuted,
                     )
                     PrimaryPill(
                         text = stringResource(R.string.save_name),
@@ -290,11 +280,7 @@ fun ProfileScreen(
                         style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace),
                         color = surfaceInk(),
                     )
-                    Text(
-                        stringResource(R.string.safety_help),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = surfaceInk(muted = true),
-                    )
+                    HelpDot(stringResource(R.string.safety_help))
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {

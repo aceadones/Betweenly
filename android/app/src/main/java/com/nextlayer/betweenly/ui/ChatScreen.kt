@@ -233,6 +233,8 @@ private fun ChatBody(
     var draftIndex by remember { mutableIntStateOf(0) }
     var recording by remember { mutableStateOf(false) }
     var recordLocked by remember { mutableStateOf(false) }
+    var recordPaused by remember { mutableStateOf(false) }
+    var lastAttachDismiss by remember { mutableStateOf(0L) }
     var recordCancel by remember { mutableStateOf(false) }
     var recordMs by remember { mutableIntStateOf(0) }
     var levels by remember { mutableStateOf<List<Int>>(emptyList()) }
@@ -424,6 +426,7 @@ private fun ChatBody(
         }
         recording = true
         recordLocked = locked
+        recordPaused = false
         recordCancel = false
         recordMs = 0
         levels = emptyList()
@@ -434,6 +437,7 @@ private fun ChatBody(
     }
 
     fun finishVoice() {
+        recordPaused = false
         val clip = voice.finish()
         recording = false
         recordLocked = false
@@ -442,7 +446,18 @@ private fun ChatBody(
         if (clip != null && clip.durationMs >= 400) voiceDraft = clip
     }
 
+    fun togglePause() {
+        if (recordPaused) {
+            voice.resume()
+            recordPaused = false
+        } else {
+            voice.pause()
+            recordPaused = true
+        }
+    }
+
     fun cancelVoice() {
+        recordPaused = false
         voice.cancel()
         recording = false
         recordLocked = false
@@ -455,6 +470,11 @@ private fun ChatBody(
         ChatController.sendVoice(context, clip.bytes, clip.durationMs, clip.wave, replyId)
         voiceDraft = null
         replyId = null
+    }
+
+    fun sendRecording() {
+        finishVoice()
+        if (voiceDraft != null) sendVoiceNote()
     }
 
     fun sendPreview() {
@@ -508,7 +528,7 @@ private fun ChatBody(
     LaunchedEffect(recording) {
         if (!recording) return@LaunchedEffect
         while (isActive && recording) {
-            levels = voice.sample()
+            if (!recordPaused) levels = voice.sample()
             recordMs = voice.elapsed()
             if (recordMs >= 5 * 60 * 1000) {
                 val vibrator = context.getSystemService(Vibrator::class.java)
@@ -971,13 +991,20 @@ private fun ChatBody(
                             onSend = { sendDraft() },
                             onKeyboardSend = { sendDraft() },
                             onToggleAttach = {
-                                attachOpen = !attachOpen
+                                // A tap on the cross also counts as an outside touch that already closed the menu.
+                                val sinceDismiss = System.currentTimeMillis() - lastAttachDismiss
                                 if (attachOpen) {
+                                    attachOpen = false
+                                } else if (sinceDismiss > 300L) {
+                                    attachOpen = true
                                     overflowOpen = false
                                     stickersOn = false
                                 }
                             },
-                            onDismissAttach = { attachOpen = false },
+                            onDismissAttach = {
+                                attachOpen = false
+                                lastAttachDismiss = System.currentTimeMillis()
+                            },
                             onGallery = {
                                 attachOpen = false
                                 try {
@@ -1027,14 +1054,17 @@ private fun ChatBody(
                                 if (recording) {
                                     when {
                                         cancelled -> cancelVoice()
-                                        recordLocked && tap -> finishVoice()
                                         tap -> recordLocked = true
-                                        else -> finishVoice()
+                                        else -> sendRecording()
                                     }
                                 }
                             },
                             onSendVoice = { sendVoiceNote() },
                             onDeleteVoice = { voiceDraft = null },
+                            recordPaused = recordPaused,
+                            onPauseRecording = { togglePause() },
+                            onCancelRecording = { cancelVoice() },
+                            onSendRecording = { sendRecording() },
                         )
                     }
                 }
@@ -1592,12 +1622,16 @@ private fun Composer(
     onMicUp: (Boolean, Boolean) -> Unit,
     onSendVoice: () -> Unit,
     onDeleteVoice: () -> Unit,
+    recordPaused: Boolean,
+    onPauseRecording: () -> Unit,
+    onCancelRecording: () -> Unit,
+    onSendRecording: () -> Unit,
 ) {
     val down = rememberUpdatedState(onMicDown)
     val drag = rememberUpdatedState(onMicDrag)
     val up = rememberUpdatedState(onMicUp)
     val showTools = !recording && voiceDraft == null && text.isBlank()
-    val showSend = !recording && (text.isNotBlank() || voiceDraft != null)
+    val showSend = (recording && recordLocked) || (!recording && (text.isNotBlank() || voiceDraft != null))
     val showPlus = !recording && voiceDraft == null
     // The scaffold's safe-drawing and ime insets keep this row above the gesture bar and the keyboard.
     Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth()) {
@@ -1625,7 +1659,7 @@ private fun Composer(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     when {
-                        recording -> VoiceRecordBar(recordMs, levels, recordCancel, recordLocked)
+                        recording -> VoiceRecordBar(recordMs, levels, recordCancel, recordLocked, recordPaused, onPauseRecording, onCancelRecording)
                         voiceDraft != null -> VoiceDraftBar(voiceDraft)
                         else -> ChatInputField(
                             text = text,
@@ -1682,7 +1716,7 @@ private fun Composer(
                 MicOrSend(
                     send = showSend,
                     locked = recordLocked,
-                    onSend = if (voiceDraft != null) onSendVoice else onSend,
+                    onSend = if (recording && recordLocked) onSendRecording else if (voiceDraft != null) onSendVoice else onSend,
                     onDown = down.value,
                     onDrag = drag.value,
                     onUp = up.value,

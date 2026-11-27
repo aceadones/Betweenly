@@ -676,9 +676,9 @@ val petItems = listOf(
 )
 
 /** Where one accessory sits on a pet, as fractions of the pet picture. Head items anchor at their bottom edge. */
-private class Spot(val cx: Float, val cy: Float, val width: Float, val rotate: Float = 0f)
+internal class Spot(val cx: Float, val cy: Float, val width: Float, val rotate: Float = 0f)
 
-private fun spotFor(item: PetItem, skin: Int): Spot {
+internal fun spotFor(item: PetItem, skin: Int): Spot {
     val bunny = skin == 0
     return when (item.id) {
         0 -> Spot(0.50f, if (bunny) 0.27f else 0.15f, 0.30f)

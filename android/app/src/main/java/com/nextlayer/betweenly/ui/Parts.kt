@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -370,13 +371,8 @@ internal fun ToggleRow(
                         }
                     },
             )
-            Text(
-                help,
-                style = MaterialTheme.typography.bodySmall,
-                color = surfaceInk(muted = true),
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
+        if (help.isNotBlank()) HelpDot(help)
         // The row owns the toggle. The thumb does not take the click.
         LdSwitch(checked = checked, enabled = enabled)
     }
@@ -446,4 +442,45 @@ fun RingButton(snackbar: SnackbarHostState, modifier: Modifier = Modifier) {
         enabled = !sending,
         modifier = modifier,
     )
+}
+
+
+/**
+ * A small "?" that opens a short explanation. Tap anywhere outside to close it.
+ * [extra] can add buttons under the text.
+ */
+@Composable
+fun HelpDot(text: String, modifier: Modifier = Modifier, extra: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? = null) {
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    Box(modifier) {
+        Box(
+            Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(Color(0x22808080))
+                .clickable { open = true },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("?", style = MaterialTheme.typography.labelLarge, color = surfaceInk(muted = true))
+        }
+        if (open) {
+            androidx.compose.ui.window.Popup(
+                alignment = Alignment.TopEnd,
+                onDismissRequest = { open = false },
+                properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+            ) {
+                Column(
+                    Modifier
+                        .padding(top = 30.dp)
+                        .width(260.dp)
+                        .darkGlass(RoundedCornerShape(LdRadius.card), fill = LdColors.glassFill.copy(alpha = 0.97f))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(text, style = MaterialTheme.typography.bodyMedium, color = LdColors.onGlass)
+                    extra?.invoke(this)
+                }
+            }
+        }
+    }
 }

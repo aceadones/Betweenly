@@ -124,20 +124,39 @@ fun NotificationSettings(snackbar: SnackbarHostState, modifier: Modifier = Modif
 
     GlassGroup(modifier) {
         SectionLabel(Lu.Bell, stringResource(R.string.notif_section))
-        Text(
-            stringResource(R.string.notif_mode_title),
-            modifier = Modifier.padding(top = 6.dp),
-            style = MaterialTheme.typography.bodyLarge,
-            color = surfaceInk(),
-        )
+        Row(Modifier.padding(top = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.notif_mode_title),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+                color = surfaceInk(),
+            )
+            val ctx = LocalContext.current
+            HelpDot(help + "\n\n" + stringResource(R.string.notif_check_title)) {
+                SecondaryPill(
+                    text = stringResource(R.string.notif_check_test),
+                    onClick = { ChatNotifications.onTest(ctx) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SecondaryPill(
+                    text = stringResource(R.string.notif_check_battery_fix),
+                    onClick = {
+                        try {
+                            ctx.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                                    .setData(android.net.Uri.parse("package:" + ctx.packageName))
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        } catch (_: Exception) {
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
         ModePicker(mode) { next ->
             if (next != mode) Store.setNotifMode(context, next)
         }
-        Text(
-            help,
-            style = MaterialTheme.typography.bodySmall,
-            color = surfaceInk(muted = true),
-        )
         NoticePreview(stringResource(R.string.notif_preview), messagePreview.title, messagePreview.text)
         AnimatedVisibility(
             visible = mode == NotifMode.Custom,
@@ -175,17 +194,15 @@ fun NotificationSettings(snackbar: SnackbarHostState, modifier: Modifier = Modif
                 )
             }
         }
-        Text(
-            stringResource(R.string.notif_alarm_label),
-            modifier = Modifier.padding(top = 12.dp),
-            style = MaterialTheme.typography.bodyLarge,
-            color = surfaceInk(),
-        )
-        Text(
-            stringResource(R.string.notif_alarm_help),
-            style = MaterialTheme.typography.bodySmall,
-            color = surfaceInk(muted = true),
-        )
+        Row(Modifier.padding(top = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.notif_alarm_label),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+                color = surfaceInk(),
+            )
+            HelpDot(stringResource(R.string.notif_alarm_help))
+        }
         DisguiseField(
             value = alarmDraft,
             onValue = { alarmDraft = clipNotifDraft(it) },
@@ -218,7 +235,6 @@ fun NotificationSettings(snackbar: SnackbarHostState, modifier: Modifier = Modif
             },
             modifier = Modifier.fillMaxWidth(),
         )
-        DeliveryCheck()
     }
 }
 

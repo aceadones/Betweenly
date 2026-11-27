@@ -64,6 +64,9 @@ private val moods = listOf(
 
 private fun moodOf(key: String?): Mood? = moods.firstOrNull { it.key == key }
 
+/** The emoji for a stored mood word, for widgets and cards. */
+fun moodEmoji(key: String?): String? = moodOf(key)?.emoji
+
 /**
  * A mood calendar. Pick how you feel today; the month grid shows two small lines per day, yours on
  * top and your partner's below. Tap a day for the details.
