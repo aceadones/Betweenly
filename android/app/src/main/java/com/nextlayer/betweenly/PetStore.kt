@@ -131,7 +131,7 @@ object PetStore {
 
     private fun parseOutfit(text: String?): List<Int> {
         val parts = (text ?: "").split(",").map { it.trim().toIntOrNull() ?: -1 }
-        return List(4) { i -> parts.getOrNull(i)?.takeIf { it in -1..8 } ?: -1 }
+        return List(4) { i -> parts.getOrNull(i)?.takeIf { it in -1..40 } ?: -1 }
     }
 
     fun look(context: Context): Look {
@@ -199,6 +199,45 @@ object PetStore {
     fun message(context: Context, ts: Long): org.json.JSONObject {
         val l = look(context)
         return Msg.pet(l.skin, l.outfit.joinToString(","), l.name, ts)
+    }
+
+    /** The pet's own preferences as JSON, for the backup. */
+    fun exportAll(context: Context): org.json.JSONObject {
+        val out = org.json.JSONObject()
+        for ((key, v) in prefs(context).all) {
+            val item = org.json.JSONObject()
+            when (v) {
+                is Boolean -> item.put("t", "b").put("v", v)
+                is Int -> item.put("t", "i").put("v", v)
+                is Long -> item.put("t", "l").put("v", v)
+                is Float -> item.put("t", "f").put("v", v.toDouble())
+                is String -> item.put("t", "s").put("v", v)
+                else -> continue
+            }
+            out.put(key, item)
+        }
+        return out
+    }
+
+    /** Applies [exportAll] output. */
+    fun importAll(context: Context, json: org.json.JSONObject) {
+        val keepShow = overlayShown(context)
+        val editor = prefs(context).edit().clear().putBoolean(SHOW, keepShow)
+        for (key in json.keys()) {
+            val item = json.optJSONObject(key) ?: continue
+            try {
+                when (item.optString("t")) {
+                    "b" -> editor.putBoolean(key, item.getBoolean("v"))
+                    "i" -> editor.putInt(key, item.getInt("v"))
+                    "l" -> editor.putLong(key, item.getLong("v"))
+                    "f" -> editor.putFloat(key, item.getDouble("v").toFloat())
+                    "s" -> editor.putString(key, item.getString("v"))
+                }
+            } catch (_: Exception) {
+            }
+        }
+        editor.commit()
+        rev.value = rev.value + 1
     }
 
     /** Clears the pet when the pair is removed. */

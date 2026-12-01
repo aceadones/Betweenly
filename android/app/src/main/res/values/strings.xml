@@ -269,6 +269,35 @@
     <string name="tab_unread">%1$s, %2$d unread</string>
     <string name="notif_new_message">New message</string>
     <string name="notif_new_drawing">New drawing</string>
+    <string name="notif_cd_new">Added a countdown</string>
+    <string name="notif_cd_changed">Changed the countdown</string>
+    <string name="notif_game_start">Started a game of X and O</string>
+    <string name="notif_game_move">Played their turn in X and O</string>
+    <string name="notif_touch">Is thinking of you</string>
+    <string name="surface_style">Card style</string>
+    <string name="surface_off">Off</string>
+    <string name="surface_blur">Blur</string>
+    <string name="surface_glass">Glass</string>
+    <string name="surface_help">Off is flat. Blur frosts the background behind cards. Glass adds a liquid-glass shine. Blur and Glass need Android 12 or newer.</string>
+    <string name="settings_title">Settings</string>
+    <string name="profile_posts">My posts</string>
+    <string name="profile_posts_empty">Photos you post in the photo frame show up here.</string>
+    <string name="profile_see_all_posts">See all posts</string>
+    <string name="touch_title">Touch</string>
+    <string name="touch_card_sub">Send a heartbeat</string>
+    <string name="touch_hint">Press and release in your own rhythm. They will feel it.</string>
+    <string name="touch_sent">Sent</string>
+    <string name="partner_sheet_version">Betweenly %1$s</string>
+    <string name="partner_sheet_time">Their time %1$s</string>
+    <string name="partner_ring_message">Nudge</string>
+    <string name="partner_ring_call">Ring call</string>
+    <string name="widget_time_name">Their time</string>
+    <string name="widget_time_description">The time where your partner is.</string>
+    <string name="notif_letter">Sent you a letter</string>
+    <string name="notif_frame_photo">Posted a photo in the frame</string>
+    <string name="notif_frame_comment">Commented on a frame photo</string>
+    <string name="channel_activity">Shared activity</string>
+    <string name="notif_channel_activity_desc">When your partner adds a countdown, plays X and O, sends a letter, or posts or comments in the photo frame.</string>
     <string name="notif_section">Notifications</string>
     <string name="notif_messages">New messages</string>
     <string name="notif_messages_help">Shows “New message” only. It does not include what was sent.</string>
@@ -687,6 +716,21 @@
     <string name="frame_replying">Replying to %s</string>
     <string name="frame_photo_cd">Frame photo</string>
     <string name="cd_title">Countdown</string>
+    <string name="cd_add">Add a countdown</string>
+    <string name="cd_edit">Edit countdown</string>
+    <string name="cd_delete">Delete</string>
+    <string name="cd_name_hint">Name, like Christmas</string>
+    <string name="cd_unnamed">Countdown</string>
+    <string name="cd_ago">ago</string>
+    <string name="widget_which_cd">Which countdown</string>
+    <string name="widget_style">Style</string>
+    <string name="widget_style_classic">Classic</string>
+    <string name="widget_style_big">Mega</string>
+    <string name="widget_style_heavy">Heavy</string>
+    <string name="widget_style_split">Inline</string>
+    <string name="widget_cd_until_x">until %1$s</string>
+    <string name="widget_cd_since_x">since %1$s</string>
+    <string name="widget_cd_since_met">since we met</string>
     <string name="cd_since_met">Since we met online</string>
     <string name="cd_until_meet">Until we meet in person</string>
     <string name="cd_set_met">Tap to set the day you met</string>
@@ -771,4 +815,18 @@
     <plurals name="cd_days_label"><item quantity="one">day</item><item quantity="other">days</item></plurals>
     <plurals name="cd_weeks_label"><item quantity="one">week</item><item quantity="other">weeks</item></plurals>
     <plurals name="cd_months_label"><item quantity="one">month</item><item quantity="other">months</item></plurals>
+    <string name="widget_time_mega">Mega</string>
+    <string name="widget_time_stack">Stack</string>
+    <string name="widget_time_serif">Serif</string>
+    <string name="glass_saver">Save battery</string>
+    <string name="glass_saver_help">Turns the glass effect off while Android battery saver is on. Leave this on to save power. Switch it off to keep the glass even on low battery.</string>
+    <string name="xo_chat_empty">Say something while you play. This chat is not saved.</string>
+    <string name="xo_chat_hint">Message</string>
+    <string name="xo_chat_send">Send</string>
+    <string name="partner_sheet_version_unknown">Version unknown (they may need to update)</string>
+    <string name="partner_photo_download">Download</string>
+    <string name="partner_photo_saved">Saved to Pictures/Betweenly</string>
+    <string name="partner_photo_failed">Could not save</string>
+    <string name="problem_copy">Copy last problem report</string>
+    <string name="problem_copied">Copied. Paste it to the developer.</string>
 </resources>

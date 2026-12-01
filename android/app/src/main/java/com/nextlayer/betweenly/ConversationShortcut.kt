@@ -64,7 +64,7 @@ object ConversationShortcut {
                 .setLongLived(true)
                 .setIntent(open)
                 .setPerson(person(app))
-                .setCategories(setOf("com.nextlayer.betweenly.category.CHAT"))
+                .setCategories(setOf("com.nextlayer.betweenly.category.CHAT", "com.nextlayer.betweenly.category.SHARE"))
             roundAvatar(app)?.let { builder.setIcon(IconCompat.createWithAdaptiveBitmap(it)) }
                 ?: builder.setIcon(IconCompat.createWithResource(app, R.mipmap.ic_launcher))
             ShortcutManagerCompat.pushDynamicShortcut(app, builder.build())

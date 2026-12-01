@@ -27,10 +27,23 @@ enum class NotifEvent {
     Voice,
     File,
     Link,
+    ReelInstagram,
+    ReelTikTok,
     Drawing,
     Ping,
     MusicInvite,
     CallRing,
+    CountdownNew,
+    CountdownChanged,
+    GameStart,
+    GameMove,
+    Letter,
+    FramePhoto,
+    FrameComment,
+    DrawComment,
+    Seen,
+    Typing,
+    Touch,
 }
 
 /** Title and body for one local notification. Either string may be blank. */
@@ -86,6 +99,8 @@ fun notificationText(
         .ifBlank { context.getString(R.string.partner_fallback) }
     val body = when (event) {
         NotifEvent.Message, NotifEvent.Link -> oneLine(detail).ifBlank { generic }
+        NotifEvent.ReelInstagram -> context.getString(R.string.notif_reel_ig)
+        NotifEvent.ReelTikTok -> context.getString(R.string.notif_reel_tt)
         NotifEvent.Photo -> context.getString(R.string.chat_reply_photo)
         NotifEvent.Video -> context.getString(R.string.chat_reply_video)
         NotifEvent.Sticker -> context.getString(R.string.chat_reply_sticker)
@@ -96,6 +111,17 @@ fun notificationText(
         NotifEvent.Ping -> generic
         NotifEvent.MusicInvite -> context.getString(R.string.music_invited)
         NotifEvent.CallRing -> context.getString(R.string.notif_alarm_body)
+        NotifEvent.CountdownNew -> context.getString(R.string.notif_cd_new)
+        NotifEvent.CountdownChanged -> context.getString(R.string.notif_cd_changed)
+        NotifEvent.GameStart -> context.getString(R.string.notif_game_start)
+        NotifEvent.GameMove -> context.getString(R.string.notif_game_move)
+        NotifEvent.Letter -> context.getString(R.string.notif_letter)
+        NotifEvent.Touch -> context.getString(R.string.notif_touch)
+        NotifEvent.FramePhoto -> context.getString(R.string.notif_frame_photo)
+        NotifEvent.Seen -> context.getString(R.string.notif_seen)
+        NotifEvent.Typing -> context.getString(R.string.notif_typing)
+        NotifEvent.DrawComment -> oneLine(detail).ifBlank { context.getString(R.string.notif_draw_comment) }
+        NotifEvent.FrameComment -> oneLine(detail).ifBlank { context.getString(R.string.notif_frame_comment) }
     }
     return NotifCopy(name, body)
 }

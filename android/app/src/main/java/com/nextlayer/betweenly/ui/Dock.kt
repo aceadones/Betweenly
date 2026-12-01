@@ -79,10 +79,10 @@ private val SpanVector = TwoWayConverter<Span, AnimationVector2D>(
 /**
  * Floating glass dock. Outer radius 28dp, padding 6dp, so the selection pill is 22dp.
  * One spring moves the pill's offset and width. The selected icon scales up and its
- * label fades in. The camera is not on this bar.
+ * label fades in unless [labels] is off (six tabs: icons only). The camera is not on this bar.
  */
 @Composable
-fun LdBottomBar(tabs: List<LdTab>) {
+fun LdBottomBar(tabs: List<LdTab>, labels: Boolean = true) {
     if (tabs.isEmpty()) return
     val outer = LdRadius.card
     val inset = 6.dp
@@ -138,7 +138,8 @@ fun LdBottomBar(tabs: List<LdTab>) {
                     DockTab(
                         tab = tab,
                         pill = pill,
-                        weight = if (tab.selected) 1.7f else 1f,
+                        weight = if (tab.selected && labels) 1.7f else 1f,
+                        labels = labels,
                         modifier = Modifier.onGloballyPositioned { coords ->
                             val next = Slot(
                                 coords.positionInParent().x.roundToInt(),
@@ -160,6 +161,7 @@ private fun RowScope.DockTab(
     tab: LdTab,
     pill: androidx.compose.foundation.shape.CornerBasedShape,
     weight: Float,
+    labels: Boolean,
     modifier: Modifier,
 ) {
     val tint = if (tab.selected) (if (LdColors.glassLight) Color.White else LdColors.navy) else LdColors.onGlass
@@ -209,7 +211,7 @@ private fun RowScope.DockTab(
             glyph()
         }
         AnimatedVisibility(
-            visible = tab.selected,
+            visible = tab.selected && labels,
             enter = fadeIn(Motion.tween(220, Motion.easeOut)) +
                 expandHorizontally(Motion.tween(220, Motion.easeOut), expandFrom = Alignment.Start),
             exit = fadeOut(Motion.tween(140, Motion.easeOut)) +

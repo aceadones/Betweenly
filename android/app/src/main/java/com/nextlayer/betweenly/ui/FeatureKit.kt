@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -93,21 +94,27 @@ fun GlassCardButton(onClick: () -> Unit, modifier: Modifier = Modifier, content:
     ) { content() }
 }
 
-/** Pill button in the accent colour. */
+/** Pill button in the accent colour. At least 48dp tall; the label is centred. */
 @Composable
-fun AccentPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun AccentPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val interaction = remember { MutableInteractionSource() }
-    Text(
-        label,
+    Box(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .pressScale(interaction)
             .clip(RoundedCornerShape(50))
-            .background(LdColors.primary)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        style = MaterialTheme.typography.titleSmall,
-        color = androidx.compose.ui.graphics.Color.White,
-    )
+            .background(if (enabled) LdColors.primary else LdColors.primary.copy(alpha = 0.4f))
+            .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.titleSmall,
+            color = androidx.compose.ui.graphics.Color.White,
+            maxLines = 1,
+        )
+    }
 }
 
 /** System date picker. [onPick] gets a [LocalDate]. */

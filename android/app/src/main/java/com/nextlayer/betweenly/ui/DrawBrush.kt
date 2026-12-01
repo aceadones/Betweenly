@@ -1,8 +1,8 @@
 package com.nextlayer.betweenly.ui
 
 import android.graphics.Bitmap
-import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -15,15 +15,19 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * One brush, drawn with [android.graphics.Canvas] so a stroke can grow one
- * segment at a time. Replay builds the same pixels: every dot, grain speck,
- * and nib stamp comes from [unitHash], not from a clock.
+ * How one stroke looks. Colour is opaque RGB; [opacity] is the 5..100 % slider.
  *
- * Highlighter and marker stay SrcOver. A real Multiply or Darken blend against
- * a transparent ink layer drops the color, so the paper would never show through.
- * Low alpha on a wide stroke is the multiply-like look, and overlaps darken
- * as the alphas stack. The eraser uses [PorterDuff.Mode.CLEAR] on this same
- * layer, which reveals whatever paper is composited underneath.
+ * Rendering has two families:
+ * - [PathBrush]: the whole stroke is ONE smoothed [Path] (round caps and joins). A
+ *   translucent stroke is a single fill, so it can never darken where it crosses
+ *   itself. Glow brushes (neon, watercolor) are that same path stroked a few times,
+ *   wide and faint first, core last. The live stroke is redrawn from its points
+ *   every frame; finished strokes are baked once into the ink bitmap.
+ * - [StampPainter]: spray, dotted and calligraphy are deliberate stamps, so they
+ *   grow one stamp at a time along the path. Every speck comes from [unitHash],
+ *   never a clock, so replay (undo, redo) rebuilds identical pixels.
+ *
+ * The eraser is a path stroked with [PorterDuff.Mode.CLEAR] on the ink layer.
  */
 internal class StrokeStyle(
     val kind: BrushKind,
@@ -33,39 +37,117 @@ internal class StrokeStyle(
     val erase: Boolean,
 )
 
-internal class StrokePainter(
+internal fun isStampStyle(style: StrokeStyle): Boolean =
+    !style.erase && (style.kind == BrushKind.Spray || style.kind == BrushKind.Dotted || style.kind == BrushKind.Calligraphy)
+
+/** Draws a whole stroke as one smooth path. Reuse one instance per stroke; [draw] allocates nothing. */
+internal class PathBrush(private val style: StrokeStyle, seed: Int) {
+    private val path = Path()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val fade = style.opacity.coerceIn(0.05f, 1f)
+    private val width = widthFor(style)
+    private val dashA = 0.7f + (seed and 3) * 0.25f
+    private var grain: Paint? = null
+    private val rgb = style.colorArgb or (0xFF shl 24)
+
+    init {
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = capFor(style)
+        paint.strokeJoin = if (!style.erase && (style.kind == BrushKind.Marker || style.kind == BrushKind.Highlighter)) {
+            Paint.Join.BEVEL
+        } else {
+            Paint.Join.ROUND
+        }
+        if (style.erase) paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        if (!style.erase && style.kind == BrushKind.Pencil) {
+            val g = Paint(Paint.ANTI_ALIAS_FLAG)
+            g.style = Paint.Style.STROKE
+            g.strokeCap = Paint.Cap.ROUND
+            g.strokeJoin = Paint.Join.ROUND
+            try {
+                g.pathEffect = DashPathEffect(floatArrayOf(dashA, 1.9f + (seed and 1)), 0f)
+            } catch (_: Exception) {
+                // No grain; the core line still draws.
+            }
+            grain = g
+        }
+    }
+
+    fun draw(canvas: Canvas, xs: FloatArray, ys: FloatArray, n: Int) {
+        if (n <= 0) return
+        build(xs, ys, n)
+        if (style.erase) {
+            paint.color = 0xFF000000.toInt()
+            paint.strokeWidth = width
+            canvas.drawPath(path, paint)
+            return
+        }
+        when (style.kind) {
+            BrushKind.Marker -> solid(canvas, rgb, width, 0.62f)
+            BrushKind.Highlighter -> solid(canvas, rgb, width, 0.34f)
+            BrushKind.Pencil -> {
+                val g = grain
+                if (g != null) {
+                    g.color = rgb
+                    g.strokeWidth = width * 1.9f
+                    g.alpha = (fade * 0.3f * 255f).toInt().coerceIn(1, 255)
+                    canvas.drawPath(path, g)
+                }
+                solid(canvas, rgb, width, 0.78f)
+            }
+            BrushKind.Watercolor -> {
+                // Soft edge: the same path, wide and faint first, tighter and stronger after.
+                solid(canvas, rgb, width * 1.0f, 0.10f)
+                solid(canvas, rgb, width * 0.82f, 0.13f)
+                solid(canvas, rgb, width * 0.64f, 0.16f)
+                solid(canvas, rgb, width * 0.46f, 0.20f)
+            }
+            BrushKind.Neon -> {
+                val s = style.sizePx.coerceIn(1f, 64f)
+                solid(canvas, rgb, s * 2.4f, 0.07f)
+                solid(canvas, rgb, s * 1.85f, 0.10f)
+                solid(canvas, rgb, s * 1.4f, 0.15f)
+                solid(canvas, rgb, s * 1.0f, 0.24f)
+                solid(canvas, rgb, s * 0.7f, 0.45f)
+                solid(canvas, lighten(style.colorArgb, 0.78f), width, 1f)
+            }
+            else -> solid(canvas, rgb, width, 1f)
+        }
+    }
+
+    private fun solid(canvas: Canvas, color: Int, w: Float, strength: Float) {
+        paint.color = color
+        paint.strokeWidth = w.coerceAtLeast(1f)
+        paint.alpha = (fade * strength * 255f).toInt().coerceIn(1, 255)
+        canvas.drawPath(path, paint)
+    }
+
+    /** Quadratic midpoints: each input point is a control point, so the curve is smooth with no corners. */
+    private fun build(xs: FloatArray, ys: FloatArray, n: Int) {
+        path.rewind()
+        path.moveTo(xs[0], ys[0])
+        when {
+            n == 1 -> path.lineTo(xs[0] + 0.01f, ys[0])
+            n == 2 -> path.lineTo(xs[1], ys[1])
+            else -> {
+                for (i in 1 until n - 1) {
+                    path.quadTo(xs[i], ys[i], (xs[i] + xs[i + 1]) * 0.5f, (ys[i] + ys[i + 1]) * 0.5f)
+                }
+                path.lineTo(xs[n - 1], ys[n - 1])
+            }
+        }
+    }
+}
+
+/** Spray, dotted and calligraphy: stamps laid at even spacing along a smoothed path, one segment at a time. */
+internal class StampPainter(
     private val target: Canvas,
     private val style: StrokeStyle,
     private val seed: Int,
-    /** The bitmap [target] draws into. Lets a see-through stroke preview live without stacking dots. */
-    private val ink: Bitmap? = null,
 ) {
-    /**
-     * Continuous brushes at less than full opacity are drawn at full strength into a
-     * private layer and laid on the page once, so joins and overlaps never darken.
-     */
-    private val grouped = !style.erase && style.opacity < 0.995f && when (style.kind) {
-        BrushKind.Solid, BrushKind.Marker, BrushKind.Highlighter, BrushKind.Watercolor -> true
-        else -> false
-    }
-    private var canvas: Canvas = target
-    private var layer: Bitmap? = null
-    private var base: Bitmap? = null
-    private val dirty = RectF()
-    private var hasDirty = false
-    private val blit = Paint()
-    private val groupAlpha = when (style.kind) {
-        BrushKind.Marker -> 0.62f
-        BrushKind.Highlighter -> 0.34f
-        BrushKind.Watercolor -> 0.22f
-        else -> 1f
-    } * style.opacity.coerceIn(0.05f, 1f)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val path = Path()
     private val oval = RectF()
     private val fade = style.opacity.coerceIn(0.05f, 1f)
-    private val width = widthFor(style)
     private var started = false
     private var lastX = 0f
     private var lastY = 0f
@@ -75,91 +157,11 @@ internal class StrokePainter(
     private var carry = 0f
 
     init {
-        paint.strokeJoin = if (!style.erase && (style.kind == BrushKind.Marker || style.kind == BrushKind.Highlighter)) {
-            Paint.Join.BEVEL
-        } else {
-            Paint.Join.ROUND
-        }
-        paint.strokeCap = capFor(style)
-        paint.strokeWidth = width
-        paint.color = style.colorArgb
-        paint.style = Paint.Style.STROKE
-        if (style.erase) {
-            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-        } else if (style.kind == BrushKind.Watercolor) {
-            paint.maskFilter = blur(style.sizePx * 0.42f, 22f)
-        } else if (style.kind == BrushKind.Neon) {
-            glow.style = Paint.Style.STROKE
-            glow.strokeCap = Paint.Cap.ROUND
-            glow.strokeJoin = Paint.Join.ROUND
-            glow.color = style.colorArgb
-            glow.strokeWidth = (style.sizePx * 2.2f).coerceAtLeast(2f)
-            glow.maskFilter = blur(style.sizePx * 0.65f, 26f)
-            glow.alpha = (fade * 220f).toInt().coerceIn(1, 255)
-            paint.color = lighten(style.colorArgb, 0.78f)
-            paint.strokeWidth = (style.sizePx * 0.38f).coerceAtLeast(1f)
-        }
-    }
-
-    private fun openLayer() {
-        if (!grouped || layer != null) return
-        val w = ink?.width ?: target.width
-        val h = ink?.height ?: target.height
-        if (w <= 1 || h <= 1) return
-        try {
-            val l = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            layer = l
-            canvas = Canvas(l)
-            if (ink != null) base = ink.copy(Bitmap.Config.ARGB_8888, false)
-        } catch (_: OutOfMemoryError) {
-            layer = null
-            base = null
-            canvas = target
-        }
-    }
-
-    private fun grow(x: Float, y: Float) {
-        val r = width + 4f
-        if (!hasDirty) {
-            dirty.set(x - r, y - r, x + r, y + r)
-            hasDirty = true
-        } else {
-            dirty.union(x - r, y - r)
-            dirty.union(x + r, y + r)
-        }
-    }
-
-    /** Lays the layer over the saved page. Only the touched box is redrawn. */
-    private fun present(final: Boolean) {
-        val l = layer ?: return
-        if (!hasDirty) return
-        val box = android.graphics.Rect(
-            dirty.left.toInt().coerceAtLeast(0),
-            dirty.top.toInt().coerceAtLeast(0),
-            (dirty.right.toInt() + 1).coerceAtMost(l.width),
-            (dirty.bottom.toInt() + 1).coerceAtMost(l.height),
-        )
-        if (box.isEmpty) return
-        val b = base
-        if (b != null) {
-            blit.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
-            blit.alpha = 255
-            target.drawBitmap(b, box, box, blit)
-        }
-        blit.xfermode = null
-        blit.alpha = (groupAlpha * 255f).toInt().coerceIn(1, 255)
-        target.drawBitmap(l, box, box, blit)
-        if (final) {
-            l.recycle()
-            layer = null
-            base?.recycle()
-            base = null
-            canvas = target
-        }
+        paint.style = Paint.Style.FILL
+        paint.color = style.colorArgb or (0xFF shl 24)
     }
 
     fun start(x: Float, y: Float) {
-        openLayer()
         started = true
         lastX = x
         lastY = y
@@ -167,11 +169,7 @@ internal class StrokePainter(
         midY = y
         carry = 0f
         seg = 0
-        stamp(x, y)
-        if (grouped && layer != null) {
-            grow(x, y)
-            if (ink != null) present(false)
-        }
+        emit(x, y, 0)
     }
 
     fun extend(x: Float, y: Float) {
@@ -182,12 +180,7 @@ internal class StrokePainter(
         val nx = (lastX + x) * 0.5f
         val ny = (lastY + y) * 0.5f
         seg++
-        drawSegment(midX, midY, lastX, lastY, nx, ny, line = false, seg = seg)
-        if (grouped && layer != null) {
-            grow(lastX, lastY)
-            grow(nx, ny)
-            if (ink != null) present(false)
-        }
+        trace(midX, midY, lastX, lastY, nx, ny, line = false, token = seg)
         midX = nx
         midY = ny
         lastX = x
@@ -197,47 +190,10 @@ internal class StrokePainter(
     fun finish() {
         if (!started) return
         seg++
-        drawSegment(midX, midY, lastX, lastY, lastX, lastY, line = true, seg = seg)
-        if (grouped && layer != null) {
-            grow(lastX, lastY)
-            present(true)
-        }
+        trace(midX, midY, lastX, lastY, lastX, lastY, line = true, token = seg)
     }
 
-    private fun drawSegment(
-        x0: Float,
-        y0: Float,
-        cx: Float,
-        cy: Float,
-        x1: Float,
-        y1: Float,
-        line: Boolean,
-        seg: Int,
-    ) {
-        if (!style.erase && (style.kind == BrushKind.Spray || style.kind == BrushKind.Dotted || style.kind == BrushKind.Calligraphy)) {
-            trace(x0, y0, cx, cy, x1, y1, line, seg)
-            return
-        }
-        if (line && hypot(x1 - x0, y1 - y0) < 0.4f) return
-        applyAlpha(seg)
-        path.rewind()
-        path.moveTo(x0, y0)
-        if (line) path.lineTo(x1, y1) else path.quadTo(cx, cy, x1, y1)
-        if (!style.erase && style.kind == BrushKind.Neon) canvas.drawPath(path, glow)
-        canvas.drawPath(path, paint)
-        if (!style.erase && style.kind == BrushKind.Pencil) grain(x1, y1, seg)
-    }
-
-    private fun trace(
-        x0: Float,
-        y0: Float,
-        cx: Float,
-        cy: Float,
-        x1: Float,
-        y1: Float,
-        line: Boolean,
-        token: Int,
-    ) {
+    private fun trace(x0: Float, y0: Float, cx: Float, cy: Float, x1: Float, y1: Float, line: Boolean, token: Int) {
         val spacing = spacing()
         if (line) {
             walk(x0, y0, x1, y1, token, spacing)
@@ -289,100 +245,38 @@ internal class StrokePainter(
         when (style.kind) {
             BrushKind.Spray -> cluster(x, y, token)
             BrushKind.Dotted -> {
-                applyAlpha(token)
-                fillCircle(x, y, style.sizePx * 0.34f)
+                paint.alpha = (fade * 255f).toInt().coerceIn(1, 255)
+                target.drawCircle(x, y, (style.sizePx * 0.34f).coerceAtLeast(0.5f), paint)
             }
             BrushKind.Calligraphy -> {
-                applyAlpha(token)
+                paint.alpha = (fade * 255f).toInt().coerceIn(1, 255)
                 nib(x, y)
             }
             else -> Unit
         }
     }
 
-    private fun stamp(x: Float, y: Float) {
-        applyAlpha(0)
-        if (style.erase) {
-            fillCircle(x, y, paint.strokeWidth / 2f)
-            return
-        }
-        when (style.kind) {
-            BrushKind.Marker -> flat(x, y, paint.strokeWidth, paint.strokeWidth * 0.72f)
-            BrushKind.Highlighter -> flat(x, y, paint.strokeWidth, paint.strokeWidth * 0.42f)
-            BrushKind.Spray -> cluster(x, y, 0)
-            BrushKind.Dotted -> fillCircle(x, y, style.sizePx * 0.34f)
-            BrushKind.Calligraphy -> nib(x, y)
-            BrushKind.Neon -> {
-                glow.style = Paint.Style.FILL
-                canvas.drawCircle(x, y, glow.strokeWidth / 2f, glow)
-                glow.style = Paint.Style.STROKE
-                fillCircle(x, y, paint.strokeWidth / 2f)
-            }
-            else -> fillCircle(x, y, paint.strokeWidth / 2f)
-        }
-    }
-
-    private fun fillCircle(x: Float, y: Float, radius: Float) {
-        paint.style = Paint.Style.FILL
-        canvas.drawCircle(x, y, radius.coerceAtLeast(0.5f), paint)
-        paint.style = Paint.Style.STROKE
-    }
-
-    private fun flat(x: Float, y: Float, w: Float, h: Float) {
-        paint.style = Paint.Style.FILL
-        canvas.drawRect(x - w / 2f, y - h / 2f, x + w / 2f, y + h / 2f, paint)
-        paint.style = Paint.Style.STROKE
-    }
-
     private fun nib(x: Float, y: Float) {
         val rx = style.sizePx * 0.55f
         val ry = (style.sizePx * 0.15f).coerceAtLeast(0.7f)
-        canvas.save()
-        canvas.translate(x, y)
-        canvas.rotate(-36f)
+        target.save()
+        target.translate(x, y)
+        target.rotate(-36f)
         oval.set(-rx, -ry, rx, ry)
-        paint.style = Paint.Style.FILL
-        canvas.drawOval(oval, paint)
-        canvas.restore()
-        paint.style = Paint.Style.STROKE
+        target.drawOval(oval, paint)
+        target.restore()
     }
 
     private fun cluster(x: Float, y: Float, token: Int) {
         val spread = style.sizePx * 0.52f
         val radius = (style.sizePx * 0.075f).coerceAtLeast(0.6f)
         val count = (4f + style.sizePx / 8f).toInt().coerceIn(4, 12)
-        paint.style = Paint.Style.FILL
         for (k in 0 until count) {
             val ang = unitHash(seed, token, k) * 6.2831855f
             val dist = sqrt(unitHash(seed, token, k + 40)) * spread
             paint.alpha = (fade * (0.25f + 0.75f * unitHash(seed, token, k + 80)) * 255f).toInt().coerceIn(1, 255)
-            canvas.drawCircle(x + cos(ang) * dist, y + sin(ang) * dist, radius, paint)
+            target.drawCircle(x + cos(ang) * dist, y + sin(ang) * dist, radius, paint)
         }
-        paint.style = Paint.Style.STROKE
-    }
-
-    private fun grain(x: Float, y: Float, seg: Int) {
-        paint.style = Paint.Style.FILL
-        for (k in 0 until 3) {
-            val ox = (unitHash(seed, seg, 10 + k) - 0.5f) * style.sizePx * 0.9f
-            val oy = (unitHash(seed, seg, 20 + k) - 0.5f) * style.sizePx * 0.9f
-            paint.alpha = (fade * unitHash(seed, seg, 30 + k) * 120f).toInt().coerceIn(0, 255)
-            if (paint.alpha == 0) continue
-            canvas.drawCircle(x + ox, y + oy, (style.sizePx * 0.06f).coerceAtLeast(0.4f), paint)
-        }
-        paint.style = Paint.Style.STROKE
-    }
-
-    private fun applyAlpha(seg: Int) {
-        val scale = when {
-            style.erase -> 1f
-            style.kind == BrushKind.Pencil -> 0.55f + 0.45f * unitHash(seed, seg, 1)
-            style.kind == BrushKind.Marker -> 0.62f
-            style.kind == BrushKind.Highlighter -> 0.34f
-            style.kind == BrushKind.Watercolor -> 0.22f
-            else -> 1f
-        }
-        paint.alpha = if (layer != null) 255 else (fade * scale * 255f).toInt().coerceIn(1, 255)
     }
 
     private fun spacing(): Float {
@@ -396,17 +290,36 @@ internal class StrokePainter(
     }
 }
 
+/** Draws a whole stroke whose points are already in ink pixels. */
+internal fun drawStrokePx(canvas: Canvas, style: StrokeStyle, seed: Int, xs: FloatArray, ys: FloatArray, n: Int) {
+    if (n <= 0) return
+    if (isStampStyle(style)) {
+        val painter = StampPainter(canvas, style, seed)
+        painter.start(xs[0], ys[0])
+        for (i in 1 until n) painter.extend(xs[i], ys[i])
+        painter.finish()
+    } else {
+        PathBrush(style, seed).draw(canvas, xs, ys, n)
+    }
+}
+
 internal fun replayStroke(canvas: Canvas, stroke: DrawStroke, side: Int) {
     val pts = stroke.points
     if (pts.isEmpty() || side <= 1) return
-    val painter = StrokePainter(
+    val xs = FloatArray(pts.size)
+    val ys = FloatArray(pts.size)
+    for (i in pts.indices) {
+        xs[i] = pts[i].x * side
+        ys[i] = pts[i].y * side
+    }
+    drawStrokePx(
         canvas,
         StrokeStyle(stroke.kind, stroke.colorArgb, stroke.sizePx, stroke.opacity, stroke.erase),
         stroke.seed,
+        xs,
+        ys,
+        pts.size,
     )
-    painter.start(pts[0].x * side, pts[0].y * side)
-    for (i in 1 until pts.size) painter.extend(pts[i].x * side, pts[i].y * side)
-    painter.finish()
 }
 
 /** A short sample of [kind] in [colorArgb], for the brush sheet. */
@@ -425,12 +338,9 @@ internal fun brushPreviewBitmap(kind: BrushKind, colorArgb: Int): Bitmap {
             BrushKind.Pencil -> 5f
             else -> 7f
         }
-        val painter = StrokePainter(canvas, StrokeStyle(kind, colorArgb, size, 1f, false), 11)
-        val xs = floatArrayOf(10f, 36f, 70f, 108f, 156f)
-        val ys = floatArrayOf(40f, 18f, 36f, 16f, 30f)
-        painter.start(xs[0], ys[0])
-        for (i in 1 until xs.size) painter.extend(xs[i], ys[i])
-        painter.finish()
+        val xs = floatArrayOf(10f, 28f, 50f, 70f, 90f, 108f, 132f, 156f)
+        val ys = floatArrayOf(40f, 22f, 16f, 30f, 38f, 24f, 14f, 30f)
+        drawStrokePx(canvas, StrokeStyle(kind, colorArgb, size, 1f, false), 11, xs, ys, xs.size)
         bitmap
     } catch (_: Exception) {
         bitmap
@@ -468,12 +378,6 @@ private fun capFor(style: StrokeStyle): Paint.Cap {
         BrushKind.Marker, BrushKind.Highlighter -> Paint.Cap.SQUARE
         else -> Paint.Cap.ROUND
     }
-}
-
-private fun blur(radius: Float, cap: Float): BlurMaskFilter? = try {
-    BlurMaskFilter(radius.coerceIn(1f, cap), BlurMaskFilter.Blur.NORMAL)
-} catch (_: Exception) {
-    null
 }
 
 private fun lighten(color: Int, towardWhite: Float): Int {

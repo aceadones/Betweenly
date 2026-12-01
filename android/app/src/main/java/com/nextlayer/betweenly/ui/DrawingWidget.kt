@@ -116,9 +116,12 @@ class DrawingWidget : AppWidgetProvider() {
                     views.setImageViewBitmap(R.id.widget_drawing, bitmap)
                     views.setViewVisibility(R.id.widget_drawing, View.VISIBLE)
                     views.setViewVisibility(R.id.widget_drawing_empty, View.GONE)
+                    // The picture carries its own paper (white, cream, dark, or none), so nothing is painted behind it.
+                    views.setInt(R.id.widget_drawing_root, "setBackgroundResource", 0)
                 } else {
                     views.setViewVisibility(R.id.widget_drawing, View.GONE)
                     views.setViewVisibility(R.id.widget_drawing_empty, View.VISIBLE)
+                    views.setInt(R.id.widget_drawing_root, "setBackgroundResource", R.drawable.widget_background)
                 }
                 views.setOnClickPendingIntent(R.id.widget_drawing_root, openActivity(context))
                 manager.updateAppWidget(id, views)
@@ -143,15 +146,15 @@ class DrawingWidget : AppWidgetProvider() {
                 val maxDp = options.getInt(maxKey, 0).takeIf { it > 0 } ?: minDp
                 return maxOf(minDp, maxDp).coerceIn(110, 500)
             }
-            // The image sits inside a 10dp margin, so the bitmap matches that box.
+            // The picture fills the whole widget, paper colour included.
             val wDp = (bound(
                 AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,
                 AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH,
-            ) - 20).coerceAtLeast(90)
+            )).coerceAtLeast(90)
             val hDp = (bound(
                 AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,
                 AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,
-            ) - 20).coerceAtLeast(90)
+            )).coerceAtLeast(90)
             var width = (wDp * density).toInt().coerceAtLeast(48)
             var height = (hDp * density).toInt().coerceAtLeast(48)
             while (width.toLong() * height.toLong() * 4L > MAX_BITMAP_BYTES && (width > 48 || height > 48)) {
@@ -180,6 +183,8 @@ class DrawingWidget : AppWidgetProvider() {
                 val dh = decoded.height * scale
                 val left = (width - dw) / 2f
                 val top = (height - dh) / 2f
+                // The whole widget takes the paper colour; transparent paper leaves it clear.
+                DrawStore.paperFill(context)?.let { canvas.drawColor(it) }
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                 canvas.drawBitmap(decoded, null, RectF(left, top, left + dw, top + dh), paint)
                 round(canvas, width, height, radius)

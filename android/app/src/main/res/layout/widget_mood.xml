@@ -5,50 +5,115 @@
     android:layout_height="match_parent"
     android:gravity="center"
     android:orientation="horizontal"
-    android:padding="10dp"
-    android:weightSum="2">
+    android:padding="8dp">
     <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
+            android:layout_width="0dp"
+        android:layout_height="match_parent"
         android:layout_weight="1"
         android:gravity="center"
         android:orientation="vertical">
-        <TextView
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+            <TextView
             android:id="@+id/mood_me"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textSize="40sp"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fontFamily="sans-serif"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textColor="#FFFFFF"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="10sp"
+            android:autoSizeMaxTextSize="90sp"
+            android:autoSizeStepGranularity="1sp"
             android:text="·" />
+            <ImageView
+                android:id="@+id/mood_me_img"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:padding="4dp"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
+        </FrameLayout>
         <TextView
             android:id="@+id/mood_me_name"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:includeFontPadding="false"
             android:maxLines="1"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp"
-            android:shadowColor="#99000000"
-            android:shadowRadius="6" />
+            android:ellipsize="end"
+            android:textColor="#CCFFFFFF"
+            android:textSize="10sp"
+            android:textAllCaps="true"
+            android:letterSpacing="0.12"
+            android:shadowColor="#55000000" android:shadowDy="1" android:shadowRadius="4" />
     </LinearLayout>
-    <LinearLayout
-        android:layout_width="0dp"
+
+    <TextView
+        android:id="@+id/mood_mid"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:fontFamily="sans-serif"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="#FF6B87"
+        android:textSize="14sp"
+        android:text="♥" />
+    <LinearLayout
+            android:layout_width="0dp"
+        android:layout_height="match_parent"
         android:layout_weight="1"
         android:gravity="center"
         android:orientation="vertical">
-        <TextView
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+            <TextView
             android:id="@+id/mood_her"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textSize="40sp"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fontFamily="sans-serif"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textColor="#FFFFFF"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="10sp"
+            android:autoSizeMaxTextSize="90sp"
+            android:autoSizeStepGranularity="1sp"
             android:text="·" />
+            <ImageView
+                android:id="@+id/mood_her_img"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:padding="4dp"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
+        </FrameLayout>
         <TextView
             android:id="@+id/mood_her_name"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:includeFontPadding="false"
             android:maxLines="1"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp"
-            android:shadowColor="#99000000"
-            android:shadowRadius="6" />
+            android:ellipsize="end"
+            android:textColor="#CCFFFFFF"
+            android:textSize="10sp"
+            android:textAllCaps="true"
+            android:letterSpacing="0.12"
+            android:shadowColor="#55000000" android:shadowDy="1" android:shadowRadius="4" />
     </LinearLayout>
+
 </LinearLayout>

@@ -17,7 +17,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,117 +38,112 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.nextlayer.betweenly.R
+import com.nextlayer.betweenly.UpdateDl
+import com.nextlayer.betweenly.UpdateDownload
+import com.nextlayer.betweenly.UpdateFailure
 import com.nextlayer.betweenly.UpdateInfo
 import com.nextlayer.betweenly.Updater
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import java.io.File
-import kotlin.coroutines.cancellation.CancellationException
+
+/** One line for why the last try failed. */
+@Composable
+private fun failureText(why: UpdateFailure): String = stringResource(
+    when (why) {
+        UpdateFailure.Network -> R.string.update_reason_network
+        UpdateFailure.Server -> R.string.update_reason_server
+        UpdateFailure.Hash -> R.string.update_reason_hash
+        UpdateFailure.Signer -> R.string.update_reason_signer
+    },
+)
+
+/** Progress bar and one status line for [UpdateDl.Running]. */
+@Composable
+private fun RunningStatus(run: UpdateDl.Running) {
+    val pct = (run.progress * 100f).toInt()
+    LinearProgressIndicator(
+        progress = { run.progress.coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth(),
+        color = LdColors.onGlass,
+        trackColor = Color.White.copy(alpha = 0.22f),
+    )
+    Text(
+        when {
+            run.verifying -> stringResource(R.string.update_verifying)
+            run.attempt > 1 -> stringResource(R.string.update_progress_try, run.attempt, 4)
+            else -> stringResource(R.string.update_downloading_pct, pct)
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = LdColors.onGlassMuted,
+    )
+}
 
 /**
- * "Update available" with Download and Install. The APK is checked by [Updater]
- * before Install is enabled.
+ * "Update available" with Download and Install. The APK is checked by [Updater] before Install
+ * is enabled. The download itself is [UpdateDownload]: one at a time for the whole app, so this
+ * banner and the dialog show the same progress and cannot start two.
  *
  * DATA-FLOW: the download is the published APK from the relay or a public GitHub release, not encrypted, no user data.
  */
 @Composable
 fun UpdateBanner(info: UpdateInfo, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var downloading by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf(0f) }
-    var path by rememberSaveable { mutableStateOf<String?>(null) }
+    val dl by UpdateDownload.state.collectAsState()
     var error by remember { mutableStateOf<String?>(null) }
-    val apk = path?.let { File(it) }?.takeIf { it.isFile }
-    val label = info.versionName.ifBlank { info.versionCode.toString() }
+    val mine = info.identity()
+    val running = (dl as? UpdateDl.Running)?.takeIf { it.identity == mine }
+    val failed = (dl as? UpdateDl.Failed)?.takeIf { it.identity == mine }
+    val apk = (dl as? UpdateDl.Ready)?.takeIf { it.identity == mine }?.let { File(it.path) }?.takeIf { it.isFile }
 
     Column(
         modifier = modifier.fillMaxWidth().ldGlass().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Text(
+            stringResource(R.string.update_available, info.versionName.ifBlank { info.versionCode.toString() }),
+            style = MaterialTheme.typography.titleMedium,
+            color = LdColors.onGlass,
+        )
+        if (info.notes.isNotBlank()) {
             Text(
-                stringResource(R.string.update_available, label),
-                style = MaterialTheme.typography.titleMedium,
-                color = LdColors.onGlass,
+                info.notes,
+                style = MaterialTheme.typography.bodySmall,
+                color = LdColors.onGlassMuted,
+                maxLines = 6,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (info.notes.isNotBlank()) {
-                Text(
-                    info.notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LdColors.onGlassMuted,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (downloading) {
-                LinearProgressIndicator(
-                    progress = { progress.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = LdColors.onGlass,
-                    trackColor = Color.White.copy(alpha = 0.22f),
-                )
-            }
-            error?.let { message ->
-                Text(
-                    message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFFFB4AB),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LdButton(
-                    text = stringResource(R.string.update_download),
-                    loading = downloading,
-                    onClick = {
-                        if (downloading) return@LdButton
-                        downloading = true
-                        error = null
-                        progress = 0f
-                        scope.launch {
-                            var last = 0L
-                            val file = try {
-                                // DATA-FLOW: APK bytes and the published hash, from the relay, not encrypted, no user data.
-                                Updater.downloadAndVerify(context, info) { value ->
-                                    val now = SystemClock.uptimeMillis()
-                                    if (now - last > 80L || value >= 1f) {
-                                        last = now
-                                        val shown = value.coerceIn(0f, 1f)
-                                        scope.launch { progress = shown }
-                                    }
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                null
-                            }
-                            downloading = false
-                            if (file == null) {
-                                path = null
-                                error = context.getString(R.string.update_failed)
-                            } else {
-                                path = file.absolutePath
-                                progress = 1f
-                            }
-                        }
-                    },
-                )
-                LdButton(
-                    text = stringResource(R.string.update_install),
-                    onClick = {
-                        val file = apk ?: return@LdButton
-                        val opened = Updater.install(context, file)
-                        error = if (opened) null else context.getString(R.string.update_allow_install)
-                    },
+        }
+        if (running != null) RunningStatus(running)
+        (error ?: failed?.let { failureText(it.why) })?.let { message ->
+            Text(message, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB4AB))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LdButton(
+                text = stringResource(R.string.update_download),
+                loading = running != null,
+                enabled = apk == null,
+                onClick = {
+                    error = null
+                    // DATA-FLOW: APK bytes and the published hash, from the relay or GitHub, not encrypted, no user data.
+                    UpdateDownload.start(context, info)
+                },
+            )
+            LdButton(
+                text = stringResource(R.string.update_install),
+                onClick = {
+                    val file = apk ?: return@LdButton
+                    val opened = Updater.install(context, file)
+                    error = if (opened) null else context.getString(R.string.update_allow_install)
+                },
                 style = LdButtonStyle.Secondary,
-                enabled = apk != null && !downloading,
+                enabled = apk != null,
             )
         }
     }
 }
 
 /**
- * Dark-glass "Update available" dialog. [onLater] hides it. The APK is checked
- * by [Updater] before the system installer opens.
+ * Glass "Update available" dialog. [onLater] hides it; a download that has started keeps going.
+ * The APK is checked by [Updater] before the system installer opens.
  *
  * DATA-FLOW: the download is the published APK from the relay or a public GitHub
  * release, not encrypted, no user data.
@@ -154,32 +151,35 @@ fun UpdateBanner(info: UpdateInfo, modifier: Modifier = Modifier) {
 @Composable
 fun UpdateAvailableDialog(info: UpdateInfo, onLater: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var job by remember { mutableStateOf<Job?>(null) }
-    var downloading by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf(0f) }
-    var path by rememberSaveable { mutableStateOf<String?>(null) }
+    val dl by UpdateDownload.state.collectAsState()
     var error by remember { mutableStateOf<String?>(null) }
-    val apk = path?.let { File(it) }?.takeIf { it.isFile }
+    var wantInstall by remember { mutableStateOf(false) }
+    val mine = info.identity()
+    val running = (dl as? UpdateDl.Running)?.takeIf { it.identity == mine }
+    val failed = (dl as? UpdateDl.Failed)?.takeIf { it.identity == mine }
+    val apk = (dl as? UpdateDl.Ready)?.takeIf { it.identity == mine }?.let { File(it.path) }?.takeIf { it.isFile }
     val quiet = remember { MutableInteractionSource() }
 
-    fun dismiss() {
-        job?.cancel()
-        job = null
-        onLater()
-    }
-
     fun install(file: File) {
+        wantInstall = false
         val opened = Updater.install(context, file)
         if (opened) {
-            dismiss()
+            onLater()
         } else {
             error = context.getString(R.string.update_allow_install_again)
         }
     }
 
+    // The person tapped Update while the file was still coming: open the installer as soon as it is ready.
+    LaunchedEffect(apk, wantInstall) {
+        if (wantInstall && apk != null) install(apk)
+    }
+    LaunchedEffect(failed) {
+        if (failed != null) wantInstall = false
+    }
+
     Dialog(
-        onDismissRequest = { dismiss() },
+        onDismissRequest = { onLater() },
         properties = DialogProperties(
             dismissOnBackPress = true,
             dismissOnClickOutside = false,
@@ -201,7 +201,7 @@ fun UpdateAvailableDialog(info: UpdateInfo, onLater: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.5f))
-                .clickable(interactionSource = quiet, indication = null) { dismiss() },
+                .clickable(interactionSource = quiet, indication = null) { onLater() },
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -227,69 +227,31 @@ fun UpdateAvailableDialog(info: UpdateInfo, onLater: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (downloading) {
-                    LinearProgressIndicator(
-                        progress = { progress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = LdColors.onGlass,
-                        trackColor = Color.White.copy(alpha = 0.22f),
-                    )
-                }
-                error?.let { message ->
-                    Text(
-                        message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFFFB4AB),
-                    )
+                if (running != null) RunningStatus(running)
+                (error ?: failed?.let { failureText(it.why) })?.let { message ->
+                    Text(message, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB4AB))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     LdButton(
                         text = stringResource(R.string.update_later),
-                        onClick = { dismiss() },
+                        onClick = { onLater() },
                         style = LdButtonStyle.Secondary,
                         modifier = Modifier.weight(1f),
                     )
                     LdButton(
                         text = stringResource(R.string.update_now),
-                        loading = downloading,
+                        loading = running != null,
                         onClick = {
-                            if (downloading) return@LdButton
+                            if (running != null) return@LdButton
+                            error = null
                             val ready = apk
                             if (ready != null) {
                                 install(ready)
                                 return@LdButton
                             }
-                            downloading = true
-                            error = null
-                            progress = 0f
-                            job = scope.launch {
-                                var last = 0L
-                                val file = try {
-                                    // DATA-FLOW: APK bytes and the published hash, from the relay or GitHub, not encrypted, no user data.
-                                    Updater.downloadAndVerify(context, info) { value ->
-                                        val now = SystemClock.uptimeMillis()
-                                        if (now - last > 80L || value >= 1f) {
-                                            last = now
-                                            val shown = value.coerceIn(0f, 1f)
-                                            scope.launch { progress = shown }
-                                        }
-                                    }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    null
-                                }
-                                downloading = false
-                                job = null
-                                if (file == null) {
-                                    path = null
-                                    error = context.getString(R.string.update_failed)
-                                } else {
-                                    path = file.absolutePath
-                                    progress = 1f
-                                    install(file)
-                                }
-                            }
+                            wantInstall = true
+                            // DATA-FLOW: APK bytes and the published hash, from the relay or GitHub, not encrypted, no user data.
+                            UpdateDownload.start(context, info)
                         },
                         modifier = Modifier.weight(1f),
                     )

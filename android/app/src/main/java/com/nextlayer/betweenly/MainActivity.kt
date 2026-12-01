@@ -38,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import com.nextlayer.betweenly.ui.UpdateAvailableDialog
 import kotlin.coroutines.cancellation.CancellationException
 import androidx.lifecycle.LifecycleEventObserver
@@ -83,6 +84,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLock.init(this)
+        lifecycleScope.launch {
+            // Hide the app's picture in the recent-apps list while the lock is on.
+            AppLock.enabled.collect { on ->
+                if (Build.VERSION.SDK_INT >= 33) {
+                    setRecentsScreenshotEnabled(!on)
+                } else if (on) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+        }
+        overLock(intent?.getBooleanExtra(EXTRA_RING, false) == true)
         PetReminder.schedule(this)
         applySystemBars()
         if (Store.isPaired(this)) UiFlags.setOnboardingDone(this)
@@ -104,13 +119,50 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        overLock(intent.getBooleanExtra(EXTRA_RING, false))
         route = intent.getStringExtra(EXTRA_OPEN)
         routeEvent.intValue = routeEvent.intValue + 1
     }
 
+    private var overLockOn = false
+    private var overLockWatch: kotlinx.coroutines.Job? = null
+
+    /**
+     * Shows the app over the lock screen and wakes the screen, but only while the "ring" alarm is
+     * going off on this phone, so you can stop it. Any other time the lock screen stays in front:
+     * the chat is private. Once the alarm ends, the app is put behind the lock screen again.
+     */
+    private fun overLock(on: Boolean) {
+        val allow = on && RingService.running
+        if (allow == overLockOn && !allow) return
+        overLockOn = allow
+        setShowWhenLocked(allow)
+        setTurnScreenOn(allow)
+        overLockWatch?.cancel()
+        overLockWatch = null
+        if (allow) {
+            overLockWatch = lifecycleScope.launch {
+                while (RingService.running) kotlinx.coroutines.delay(1000)
+                overLock(false)
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppLock.onReturn(this)
+    }
+
+    override fun onStop() {
+        AppLock.onLeave(this)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        if (!RingService.running) overLock(false)
         AppState.foreground = true
+        Touch.replayPending(this)
     }
 
     override fun onPause() {
@@ -134,6 +186,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN = "open"
+        const val EXTRA_RING = "ring_screen"
     }
 }
 
@@ -152,10 +205,13 @@ private enum class Screen {
     Todo,
     Mood,
     Game,
+    DotsBoxes,
     Letters,
+    Touch,
+    Settings,
 }
 
-private enum class Tab { Activity, Chat, Location, Profile }
+private enum class Tab { Activity, Chat, Reels, Moments, Location, Profile }
 
 @Composable
 private fun Root(startOpen: String?) {
@@ -179,6 +235,10 @@ private fun Root(startOpen: String?) {
             "chat" -> {
                 screenName = Screen.Main.name
                 tabName = Tab.Chat.name
+            }
+            "reels" -> {
+                screenName = Screen.Main.name
+                tabName = if (Store.reelsTab(context)) Tab.Reels.name else Tab.Chat.name
             }
             "activity" -> {
                 screenName = Screen.Main.name
@@ -205,8 +265,7 @@ private fun Root(startOpen: String?) {
         active = screen != Screen.Onboarding && screen != Screen.Pair && screen != Screen.Privacy,
     )
 
-    val leave = screen == Screen.Privacy || screen == Screen.Camera || screen == Screen.Track ||
-        screen == Screen.Drawing || screen == Screen.SavedDrawings
+    val leave = screen != Screen.Main && screen != Screen.Onboarding && screen != Screen.Pair
     BackHandler(enabled = leave) {
         screenName = if (screen == Screen.Privacy) privacyFrom else Screen.Main.name
     }
@@ -264,7 +323,19 @@ private fun Root(startOpen: String?) {
             Screen.Todo -> com.nextlayer.betweenly.ui.TodoScreen(onBack = { screenName = Screen.Main.name })
             Screen.Mood -> com.nextlayer.betweenly.ui.MoodScreen(onBack = { screenName = Screen.Main.name })
             Screen.Game -> com.nextlayer.betweenly.ui.GameScreen(onBack = { screenName = Screen.Main.name })
+            Screen.DotsBoxes -> com.nextlayer.betweenly.ui.DotsBoxesScreen(onBack = { screenName = Screen.Main.name })
+            Screen.Touch -> com.nextlayer.betweenly.ui.TouchScreen(onBack = { screenName = Screen.Main.name })
             Screen.Letters -> com.nextlayer.betweenly.ui.LettersScreen(onBack = { screenName = Screen.Main.name })
+            Screen.Settings -> ProfileScreen(
+                settings = true,
+                onBack = { screenName = Screen.Main.name },
+                onPrivacy = {
+                    privacyFrom = Screen.Settings.name
+                    screenName = Screen.Privacy.name
+                },
+                onUnpaired = { screenName = Screen.Pair.name },
+                onSavedDrawings = {},
+            )
             Screen.SavedDrawings -> com.nextlayer.betweenly.ui.SavedDrawingsScreen(
                 onBack = { screenName = Screen.Main.name },
             )
@@ -275,9 +346,11 @@ private fun Root(startOpen: String?) {
                 onCamera = { screenName = Screen.Camera.name },
                 onOpenDrawing = { screenName = Screen.Drawing.name },
                 onOpenPet = { screenName = Screen.Pet.name },
-                onOpenFrame = { screenName = Screen.Frame.name },
+                onOpenFrame = { tabName = Tab.Moments.name },
                 onOpenFeature = { screenName = it },
                 onSavedDrawings = { screenName = Screen.SavedDrawings.name },
+                onOpenSettings = { screenName = Screen.Settings.name },
+                onSeeAllPosts = { tabName = Tab.Moments.name },
                 onPrivacy = {
                     privacyFrom = Screen.Main.name
                     screenName = Screen.Privacy.name
@@ -301,6 +374,9 @@ private fun Root(startOpen: String?) {
             },
         )
     }
+    com.nextlayer.betweenly.ui.PinResetRequestPrompt()
+    // Last, so it sits on top of everything and covers it while the app is locked.
+    com.nextlayer.betweenly.ui.AppLockGate()
     }
 }
 
@@ -315,13 +391,22 @@ private fun MainShell(
     onOpenFrame: () -> Unit,
     onOpenFeature: (String) -> Unit,
     onSavedDrawings: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onSeeAllPosts: () -> Unit,
     onPrivacy: () -> Unit,
     onUnpaired: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val unread by ChatStore.unreadCount.collectAsState()
+    val reelUnread by ChatStore.reelUnreadCount.collectAsState()
+    val storeRev by Store.changes.collectAsState()
+    val reelsApart = remember(storeRev) { Store.reelsTab(context) }
     LaunchedEffect(Unit) { ChatStore.loadUnread(context) }
+    // The Reels tab was switched off while it was open: fall back to the chat, where reels now live.
+    LaunchedEffect(reelsApart, tab) { if (!reelsApart && tab == Tab.Reels) onTab(Tab.Chat) }
     val fullChat = tab == Tab.Chat
+    // Phone back from Chat, Location or Profile goes to Activity before it can leave the app.
+    BackHandler(enabled = tab != Tab.Activity) { onTab(Tab.Activity) }
     val tabSlide = with(LocalDensity.current) { 24.dp.roundToPx() }
     Scaffold(
         containerColor = Color.Transparent,
@@ -344,6 +429,19 @@ private fun MainShell(
                         tab == Tab.Chat,
                         badge = if (tab == Tab.Chat) 0 else unread,
                     ) { onTab(Tab.Chat) },
+                ) + (if (reelsApart) listOf(
+                    LdTab(
+                        stringResource(R.string.tab_reels),
+                        Lu.Play,
+                        tab == Tab.Reels,
+                        badge = if (tab == Tab.Reels) 0 else reelUnread,
+                    ) { onTab(Tab.Reels) },
+                ) else emptyList()) + listOf(
+                    LdTab(
+                        stringResource(R.string.tab_moments),
+                        Lu.Image,
+                        tab == Tab.Moments,
+                    ) { onTab(Tab.Moments) },
                     LdTab(
                         stringResource(R.string.tab_location),
                         Lu.MapPin,
@@ -355,6 +453,8 @@ private fun MainShell(
                         tab == Tab.Profile,
                     ) { onTab(Tab.Profile) },
                 ),
+                // Six tabs do not fit with names, so with the Reels tab on only the icons show.
+                labels = !reelsApart,
             )
         },
     ) { padding ->
@@ -382,11 +482,19 @@ private fun MainShell(
                         onBack = { onTab(Tab.Activity) },
                         onOpenCamera = onCamera,
                     )
+                    Tab.Reels -> ChatScreen(
+                        onBack = { onTab(Tab.Activity) },
+                        onOpenCamera = onCamera,
+                        reels = true,
+                    )
+                    Tab.Moments -> com.nextlayer.betweenly.ui.FrameScreen(onBack = { onTab(Tab.Activity) })
                     Tab.Location -> HomeScreen(onTrack = onTrack)
                     Tab.Profile -> ProfileScreen(
                         onPrivacy = onPrivacy,
                         onUnpaired = onUnpaired,
                         onSavedDrawings = onSavedDrawings,
+                        onOpenSettings = onOpenSettings,
+                        onSeeAllPosts = onSeeAllPosts,
                     )
                 }
             }
@@ -448,6 +556,15 @@ private fun InboxPump(active: Boolean) {
     LaunchedEffect(resumeTick) {
         if (resumeTick == 0 || !Store.isPaired(context)) return@LaunchedEffect
         pullInbox(context)
+        // Messages that arrived while this app was being updated or closed may not have been confirmed
+        // yet. Send those delivery receipts now, so the sender's tick turns double.
+        try {
+            val recent = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ChatStore.list(context).takeLast(60) }
+            com.nextlayer.betweenly.ui.ChatController.syncDelivery(context, recent)
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
     LaunchedEffect(shouldPoll) {
         if (!shouldPoll) return@LaunchedEffect
@@ -459,7 +576,8 @@ private fun InboxPump(active: Boolean) {
             val period = if (AppState.fastPoll) 2_000L else 5_000L
             if (elapsed >= period) {
                 elapsed = 0L
-                pullInbox(context)
+                // The open chat already polls every 1 to 4 seconds. A second poller only queues behind it.
+                if (!AppState.chatOpen) pullInbox(context)
             }
         }
     }
@@ -485,6 +603,7 @@ private fun startRoute(context: android.content.Context, open: String?): Start {
     }
     val tab = when (open) {
         "chat" -> Tab.Chat
+        "reels" -> if (Store.reelsTab(context)) Tab.Reels else Tab.Chat
         "activity", "draw" -> Tab.Activity
         "settings" -> Tab.Profile
         else -> Tab.Location
@@ -502,7 +621,7 @@ private fun screenForward(from: Screen, to: Screen): Boolean {
         Screen.Onboarding -> 0
         Screen.Pair -> 1
         Screen.Main -> 2
-        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Game, Screen.Letters -> 3
+        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Game, Screen.DotsBoxes, Screen.Letters, Screen.Touch, Screen.Settings -> 3
     }
     return depth(to) >= depth(from)
 }

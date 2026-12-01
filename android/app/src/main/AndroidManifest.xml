@@ -3,6 +3,7 @@
 
     <!-- Relay, FCM, update downloads. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- One-shot and live location. Coarse is the fallback if fine is denied. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -67,12 +68,27 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Share button target: sends a link or text to the partner with no screen. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/app_name"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Betweenly.Share">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 
@@ -146,15 +162,19 @@
                 android:resource="@xml/drawing_widget_info" />
         </receiver>
 
-        <receiver android:name=".ui.PetWidgetProvider" android:exported="true" android:label="@string/widget_pet_name">
+        <receiver android:name=".ui.PetWidgetProvider" android:exported="true" android:icon="@drawable/ic_widget_app" android:label="@string/widget_pet_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pet_info" />
         </receiver>
-        <receiver android:name=".ui.CountdownWidgetProvider" android:exported="true" android:label="@string/widget_countdown_name">
+        <receiver android:name=".ui.CountdownWidgetProvider" android:exported="true" android:icon="@drawable/ic_widget_app" android:label="@string/widget_countdown_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_countdown_info" />
         </receiver>
-        <receiver android:name=".ui.MoodWidgetProvider" android:exported="true" android:label="@string/widget_mood_name">
+        <receiver android:name=".ui.TimeWidgetProvider" android:exported="true" android:icon="@drawable/ic_widget_app" android:label="@string/widget_time_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_time_info" />
+        </receiver>
+        <receiver android:name=".ui.MoodWidgetProvider" android:exported="true" android:icon="@drawable/ic_widget_app" android:label="@string/widget_mood_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mood_info" />
         </receiver>
@@ -176,5 +196,8 @@
                 android:resource="@xml/file_paths" />
         </provider>
     <receiver android:name=".PetReminderReceiver" android:exported="false" />
+    <receiver android:name=".NoticeReplyReceiver" android:exported="false" />
+    <receiver android:name=".BackupAlarmReceiver" android:exported="false" />
+    <service android:name=".BackupJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

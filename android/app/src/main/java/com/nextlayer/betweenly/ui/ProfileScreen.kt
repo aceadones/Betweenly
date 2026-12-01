@@ -1,5 +1,14 @@
 package com.nextlayer.betweenly.ui
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.nextlayer.betweenly.ChatMessage
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,6 +31,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -69,6 +79,7 @@ import com.nextlayer.betweenly.ChatStore
 import com.nextlayer.betweenly.DrawSend
 import com.nextlayer.betweenly.DrawStore
 import com.nextlayer.betweenly.Outbox
+import com.nextlayer.betweenly.ProblemReport
 import com.nextlayer.betweenly.R
 import com.nextlayer.betweenly.SavedDrawing
 import com.nextlayer.betweenly.Store
@@ -95,37 +106,14 @@ fun ProfileScreen(
     onPrivacy: () -> Unit,
     onUnpaired: () -> Unit,
     onSavedDrawings: () -> Unit,
+    settings: Boolean = false,
+    onBack: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onSeeAllPosts: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val revision by Store.changes.collectAsState()
-    val drawRev by DrawStore.changes.collectAsState()
-    var name by rememberSaveable { mutableStateOf(Store.myName(context)) }
     var confirm by rememberSaveable { mutableStateOf(false) }
-    var checking by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf<String?>(null) }
-    var statusError by remember { mutableStateOf(false) }
-    val offer by UpdatePrompt.info.collectAsState()
-    val safety = remember(revision) { Store.safetyNumber(context) }
-    val drawings = remember(drawRev) { DrawStore.list(context) }
-    val animationsOn by Store.animationsFlow(context).collectAsState()
-
-    fun sendProfile() {
-        scope.launch {
-            val ok = try {
-                // DATA-FLOW: my name and photo, encrypted, to my partner, with an empty wake ping.
-                Outbox.sendProfile(context, wake = true)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                false
-            }
-            snackbar.showSnackbar(
-                context.getString(if (ok) R.string.profile_sent else R.string.profile_failed),
-            )
-        }
-    }
 
     if (confirm) {
         AlertDialog(
@@ -169,238 +157,353 @@ fun ProfileScreen(
         )
     }
 
-    val gridState = rememberLazyGridState()
-    val collapse by remember {
-        derivedStateOf {
-            if (gridState.firstVisibleItemIndex > 0) 1f
-            else (gridState.firstVisibleItemScrollOffset / 160f).coerceIn(0f, 1f)
-        }
-    }
+    val scroll = rememberScrollState()
+    val collapse by remember { derivedStateOf { (scroll.value / 160f).coerceIn(0f, 1f) } }
+    val barTitle = stringResource(if (settings) R.string.settings_title else R.string.profile_title)
 
     Scaffold(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.appear(0), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(R.string.profile_title), style = LdType.Lead, color = LdColors.colors.ink)
-                    MyPhoto(name.ifBlank { stringResource(R.string.partner_fallback) }) { jpeg ->
-                        val clean = name.trim()
-                        if (clean.isNotEmpty()) Store.setMyName(context, clean)
-                        Store.setMyAvatar(context, jpeg)
-                        sendProfile()
-                    }
-                    UnderlineNameField(
-                        value = name,
-                        onValue = { value ->
-                            if (value.length <= 80) name = value.replace("\n", " ")
-                        },
-                        label = stringResource(R.string.name_label),
-                        onDone = {
-                            val clean = name.trim()
-                            if (clean.isEmpty()) return@UnderlineNameField
-                            Store.setMyName(context, clean)
-                            sendProfile()
-                        },
-                    )
-                    PrimaryPill(
-                        text = stringResource(R.string.save_name),
-                        onClick = {
-                            val clean = name.trim()
-                            if (clean.isEmpty()) return@PrimaryPill
-                            Store.setMyName(context, clean)
-                            sendProfile()
-                        },
-                        enabled = name.trim().isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+        Box(Modifier.fillMaxSize().padding(padding).then(if (settings) Modifier.statusBarsPadding() else Modifier).imePadding()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scroll)
+                    .padding(start = 16.dp, end = 16.dp, top = if (settings) 16.dp else 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (settings) {
+                    SettingsContent(snackbar, onBack, onPrivacy, onRelinked = onUnpaired) { confirm = true }
+                } else {
+                    ProfileContent(snackbar, onSavedDrawings, onOpenSettings, onSeeAllPosts)
                 }
             }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                GlassGroup(
-                    Modifier
-                        .appear(1)
-                        .clickable(role = Role.Button, onClick = onSavedDrawings),
-                ) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        LuIcon(Lu.Image, contentDescription = null, tint = surfaceInk(), size = 20.dp)
-                        Text(
-                            stringResource(R.string.draw_saved_title),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = surfaceInk(),
-                            maxLines = 1,
+            if (collapse > 0.02f) {
+                Text(
+                    barTitle,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = collapse
+                            val scale = 0.94f + 0.06f * collapse
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                        }
+                        .background(LdColors.colors.skyMid.copy(alpha = 0.94f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
                         )
-                        Text(
-                            stringResource(R.string.draw_saved_count, drawings.size),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = surfaceInk(muted = true),
-                        )
-                        LuIcon(Lu.ChevronRight, contentDescription = null, tint = surfaceInk(), size = 18.dp)
-                    }
-                }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                GlassGroup(Modifier.appear(1)) {
-                    SectionLabel(Lu.Sparkles, stringResource(R.string.appearance_section))
-                    ToggleRow(
-                        title = stringResource(R.string.reduce_animations),
-                        help = stringResource(R.string.reduce_animations_help),
-                        checked = !animationsOn,
-                        enabled = true,
-                        icon = Lu.Sparkles,
-                        onCheckedChange = { reduce -> Store.setAnimationsEnabled(context, !reduce) },
-                    )
-                }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                NotificationSettings(snackbar, Modifier.appear(2))
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                GlassGroup(Modifier.appear(3)) {
-                    SectionLabel(Lu.ShieldCheck, stringResource(R.string.pair_safety_title))
-                    Text(
-                        safety.ifBlank { stringResource(R.string.safety_missing) },
-                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace),
-                        color = surfaceInk(),
-                    )
-                    HelpDot(stringResource(R.string.safety_help))
-                }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                GlassGroup(Modifier.appear(4)) {
-                    SectionLabel(Lu.RefreshCw, stringResource(R.string.check_updates))
-                    SecondaryPill(
-                        text = stringResource(R.string.check_updates),
-                        onClick = {
-                            if (checking) return@SecondaryPill
-                            checking = true
-                            scope.launch {
-                                val result = try {
-                                    // DATA-FLOW: update metadata from the relay, and from GitHub only when that repo is public. Not encrypted. No pair data.
-                                    Updater.check(context, force = true)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    UpdateCheck.Error
-                                }
-                                when (result) {
-                                    is UpdateCheck.Available -> {
-                                        UpdatePrompt.publish(result.info, dialog = true)
-                                        status = null
-                                        statusError = false
-                                    }
-                                    UpdateCheck.UpToDate -> {
-                                        UpdatePrompt.clear()
-                                        status = context.getString(R.string.update_latest)
-                                        statusError = false
-                                    }
-                                    UpdateCheck.Error -> {
-                                        status = context.getString(R.string.update_unreachable)
-                                        statusError = true
-                                    }
-                                }
-                                checking = false
-                            }
-                        },
-                        enabled = !checking,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (checking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.dp,
-                            color = LdColors.onGlass,
-                        )
-                    }
-                    status?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (statusError) Color(0xFFFFB4AB) else surfaceInk(),
-                        )
-                    }
-                    offer?.let { UpdateBanner(it) }
-                    BrandMark(Modifier.padding(top = 8.dp), size = 56.dp)
-                    Text(
-                        stringResource(R.string.about_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = surfaceInk(),
-                    )
-                    Text(
-                        stringResource(R.string.about_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = surfaceInk(muted = true),
-                    )
-                    Text(
-                        stringResource(R.string.version_line, BuildConfig.VERSION_NAME),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = surfaceInk(muted = true),
-                    )
-                    Text(
-                        stringResource(R.string.privacy_see),
-                        color = LdColors.onGlass,
-                        textDecoration = TextDecoration.Underline,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clickable(role = Role.Button, onClick = onPrivacy)
-                            .padding(vertical = 12.dp),
-                    )
-                }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                DestructiveBlock(
-                    title = stringResource(R.string.unpair),
-                    icon = Lu.Trash2,
-                    onClick = { confirm = true },
-                    modifier = Modifier.appear(5),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    style = LdType.PageTitle,
+                    color = LdColors.colors.ink,
                 )
             }
         }
-        val barClicks = remember { MutableInteractionSource() }
-        if (collapse > 0.02f) {
-            Text(
-                stringResource(R.string.profile_title),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        alpha = collapse
-                        val scale = 0.94f + 0.06f * collapse
-                        scaleX = scale
-                        scaleY = scale
-                        transformOrigin = TransformOrigin(0f, 0.5f)
-                    }
-                    .background(LdColors.colors.skyMid.copy(alpha = 0.94f))
-                    .clickable(
-                        interactionSource = barClicks,
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                style = LdType.PageTitle,
-                color = LdColors.colors.ink,
+    }
+}
+
+/** The Profile tab: photo and name, my posts, saved drawings, and the way into Settings. */
+@Composable
+private fun ProfileContent(
+    snackbar: SnackbarHostState,
+    onSavedDrawings: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onSeeAllPosts: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val drawRev by DrawStore.changes.collectAsState()
+    val drawings = remember(drawRev) { DrawStore.list(context) }
+    var name by rememberSaveable { mutableStateOf(Store.myName(context)) }
+    var nameSaved by remember { mutableStateOf(Store.myName(context)) }
+
+    fun sendProfile() {
+        scope.launch {
+            val ok = try {
+                // DATA-FLOW: my name and photo, encrypted, to my partner, with an empty wake ping.
+                Outbox.sendProfile(context, wake = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            snackbar.showSnackbar(
+                context.getString(if (ok) R.string.profile_sent else R.string.profile_failed),
             )
         }
+    }
+
+    fun saveName() {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        Store.setMyName(context, clean)
+        nameSaved = clean
+        sendProfile()
+    }
+
+    Text(
+        stringResource(R.string.profile_title),
+        modifier = Modifier.appear(0).padding(start = 4.dp, bottom = 4.dp),
+        style = LdType.Lead,
+        color = LdColors.colors.ink,
+    )
+
+    // Hero: photo, name, and the one field.
+    CompositionLocalProvider(LocalOnGlass provides true) {
+        Column(
+            Modifier
+                .appear(0)
+                .fillMaxWidth()
+                .ldGlass(RoundedCornerShape(LdRadius.card))
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            MyPhoto(name.ifBlank { stringResource(R.string.partner_fallback) }) { jpeg ->
+                val clean = name.trim()
+                if (clean.isNotEmpty()) {
+                    Store.setMyName(context, clean)
+                    nameSaved = clean
+                }
+                Store.setMyAvatar(context, jpeg)
+                sendProfile()
+            }
+            Text(
+                nameSaved.ifBlank { stringResource(R.string.partner_fallback) },
+                modifier = Modifier.padding(top = 16.dp),
+                style = MaterialTheme.typography.headlineSmall,
+                color = LdColors.onGlass,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            SettingsFieldWithSave(
+                label = stringResource(R.string.name_label),
+                value = name,
+                onValue = { value -> if (value.length <= 80) name = value.replace("\n", " ") },
+                saveText = stringResource(R.string.save_name),
+                canSave = name.trim().isNotEmpty() && name.trim() != nameSaved.trim(),
+                onSave = { saveName() },
+                modifier = Modifier.padding(top = 20.dp),
+            )
         }
     }
+
+    MyPostsGrid(onSeeAll = onSeeAllPosts)
+
+    SettingsSection(null, Modifier.appear(2)) {
+        SettingsRow(
+            title = stringResource(R.string.draw_saved_title),
+            icon = Lu.Image,
+            onClick = onSavedDrawings,
+            trailing = {
+                Text(
+                    stringResource(R.string.draw_saved_count, drawings.size),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = surfaceInk(muted = true),
+                )
+                Spacer(Modifier.width(6.dp))
+                SettingsChevron()
+            },
+        )
+        SettingsDivider()
+        SettingsRow(
+            title = stringResource(R.string.settings_title),
+            icon = Lu.Settings,
+            onClick = onOpenSettings,
+            trailing = { SettingsChevron() },
+        )
+    }
+}
+
+/** Settings page. Sections: Appearance, Notifications, Privacy and security, About and updates, Unpair. */
+@Composable
+private fun SettingsContent(
+    snackbar: SnackbarHostState,
+    onBack: () -> Unit,
+    onPrivacy: () -> Unit,
+    onRelinked: () -> Unit,
+    onUnpair: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val revision by Store.changes.collectAsState()
+    val safety = remember(revision) { Store.safetyNumber(context) }
+    val animationsOn by Store.animationsFlow(context).collectAsState()
+    val saver = Store.glassSaverFlow(context).collectAsState().value != false
+    val offer by UpdatePrompt.info.collectAsState()
+    var checking by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var statusError by remember { mutableStateOf(false) }
+
+    Row(Modifier.appear(0).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlassIconButton(onClick = onBack, icon = Lu.ArrowLeft, description = stringResource(R.string.back))
+        Text(stringResource(R.string.settings_title), style = LdType.Lead, color = LdColors.colors.ink)
+    }
+
+    // Appearance
+    val styleKeys = listOf("off", "blur", "glass")
+    SettingsSection(stringResource(R.string.appearance_section), Modifier.appear(1)) {
+        SettingsRow(
+            title = stringResource(R.string.surface_style),
+            icon = Lu.Palette,
+            help = stringResource(R.string.surface_help),
+        )
+        SettingsSegmented(
+            options = listOf(
+                stringResource(R.string.surface_off),
+                stringResource(R.string.surface_blur),
+                stringResource(R.string.surface_glass),
+            ),
+            selectedIndex = styleKeys.indexOf(LdColors.surfaceChosen).let { if (it < 0) 2 else it },
+            onSelect = { Store.setSurfaceStyle(context, styleKeys[it]) },
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+        if (LdColors.surfaceChosen == "off") CardColorRow()
+        SettingsDivider()
+        SettingsSwitchRow(
+            title = stringResource(R.string.glass_saver),
+            checked = saver,
+            onCheckedChange = { Store.setGlassSaver(context, it) },
+            icon = Lu.BatteryCharging,
+            help = stringResource(R.string.glass_saver_help),
+        )
+        SettingsDivider()
+        SettingsSwitchRow(
+            title = stringResource(R.string.reduce_animations),
+            checked = !animationsOn,
+            onCheckedChange = { reduce -> Store.setAnimationsEnabled(context, !reduce) },
+            icon = Lu.Pause,
+            help = stringResource(R.string.reduce_animations_help),
+        )
+    }
+    SettingsSection(stringResource(R.string.settings_background_section)) {
+        BackgroundColorRow()
+        AppBackgroundPicker()
+    }
+
+    EmojiStyleSettings(snackbar, Modifier.appear(2))
+    ReelSettings(Modifier.appear(2))
+    NotificationSettings(snackbar, Modifier.appear(2))
+    AppLockSettings(snackbar, Modifier.appear(2))
+    BackupSettings(snackbar, onRelinked = onRelinked, modifier = Modifier.appear(2))
+
+    // Privacy and security
+    SettingsSection(stringResource(R.string.settings_privacy_section), Modifier.appear(3)) {
+        SettingsRow(
+            title = stringResource(R.string.pair_safety_title),
+            icon = Lu.ShieldCheck,
+            help = stringResource(R.string.safety_help),
+        )
+        Text(
+            safety.ifBlank { stringResource(R.string.safety_missing) },
+            modifier = Modifier
+                .padding(bottom = 12.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(surfaceInk().copy(alpha = 0.08f))
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace),
+            color = surfaceInk(),
+            textAlign = TextAlign.Center,
+        )
+        SettingsDivider()
+        SettingsRow(
+            title = stringResource(R.string.privacy_see),
+            icon = Lu.Lock,
+            onClick = onPrivacy,
+            trailing = { SettingsChevron() },
+        )
+    }
+
+    // About and updates
+    offer?.let { UpdateBanner(it, Modifier.appear(4)) }
+    SettingsSection(stringResource(R.string.settings_about_section), Modifier.appear(4)) {
+        SettingsRow(
+            title = stringResource(R.string.check_updates),
+            icon = Lu.RefreshCw,
+            subtitle = status ?: stringResource(R.string.version_line, BuildConfig.VERSION_NAME),
+            subtitleColor = if (statusError) Color(0xFFFFB4AB) else null,
+            enabled = !checking,
+            onClick = {
+                if (checking) return@SettingsRow
+                checking = true
+                scope.launch {
+                    val result = try {
+                        // DATA-FLOW: update metadata from the relay, and from GitHub only when that repo is public. Not encrypted. No pair data.
+                        Updater.check(context, force = true)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        UpdateCheck.Error
+                    }
+                    when (result) {
+                        is UpdateCheck.Available -> {
+                            UpdatePrompt.publish(result.info, dialog = true)
+                            status = null
+                            statusError = false
+                        }
+                        UpdateCheck.UpToDate -> {
+                            UpdatePrompt.clear()
+                            status = context.getString(R.string.update_latest)
+                            statusError = false
+                        }
+                        UpdateCheck.Error -> {
+                            status = context.getString(R.string.update_unreachable)
+                            statusError = true
+                        }
+                    }
+                    checking = false
+                }
+            },
+            trailing = {
+                if (checking) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LdColors.onGlass)
+                } else {
+                    SettingsChevron()
+                }
+            },
+        )
+        if (ProblemReport.last(context).isNotEmpty()) {
+            SettingsDivider()
+            SettingsRow(
+                title = stringResource(R.string.problem_copy),
+                icon = Lu.Copy,
+                onClick = {
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Betweenly report", ProblemReport.last(context)))
+                    android.widget.Toast.makeText(context, context.getString(R.string.problem_copied), android.widget.Toast.LENGTH_SHORT).show()
+                },
+                trailing = { SettingsChevron() },
+            )
+        }
+    }
+
+    // Footer
+    Column(
+        Modifier.appear(5).fillMaxWidth().padding(vertical = 12.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BrandMark(size = 48.dp)
+        Text(
+            stringResource(R.string.about_body),
+            style = MaterialTheme.typography.bodySmall,
+            color = LdColors.colors.inkMuted,
+            textAlign = TextAlign.Center,
+        )
+    }
+
+    DestructiveBlock(
+        title = stringResource(R.string.unpair),
+        icon = Lu.Trash2,
+        onClick = onUnpair,
+        modifier = Modifier.appear(5),
+    )
 }
 
 @Composable
@@ -433,7 +536,7 @@ private fun MyPhoto(name: String, onPicked: (ByteArray) -> Unit) {
     ) {
         Box(
             modifier = Modifier
-                .size(132.dp)
+                .size(128.dp)
                 .clickable(
                     enabled = !busy,
                     onClickLabel = stringResource(R.string.profile_edit_photo),
@@ -446,7 +549,7 @@ private fun MyPhoto(name: String, onPicked: (ByteArray) -> Unit) {
                 revision = revision,
                 load = { Store.myAvatar(context) },
                 name = name,
-                size = 120.dp,
+                size = 116.dp,
             )
             Box(
                 modifier = Modifier
@@ -479,3 +582,63 @@ private fun MyPhoto(name: String, onPicked: (ByteArray) -> Unit) {
     }
 }
 
+
+
+/** My latest nine photo-frame posts in a 3 by 3 grid, and a row to see them all. */
+@Composable
+private fun MyPostsGrid(onSeeAll: () -> Unit) {
+    val context = LocalContext.current
+    val rev by ChatStore.changes.collectAsState()
+    var mine by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var archivedOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(rev) {
+        mine = withContext(Dispatchers.IO) {
+            ChatStore.list(context)
+                .filter { it.outgoing && it.json.optInt("fr") == 1 && it.json.optString("t") == "att" && it.json.optInt("arch") != 1 }
+                .sortedByDescending { it.ts }
+                .take(9)
+        }
+    }
+    SettingsSection(stringResource(R.string.profile_posts), Modifier.appear(1)) {
+        if (mine.isEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LuIcon(Lu.ImagePlus, contentDescription = null, tint = surfaceInk(muted = true), size = 28.dp)
+                Text(
+                    stringResource(R.string.profile_posts_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = surfaceInk(muted = true),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else {
+            Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                mine.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { post ->
+                            FramePhoto(post, Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(14.dp)), fixed = true)
+                        }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+        SettingsDivider(indent = 0.dp)
+        SettingsRow(
+            title = stringResource(R.string.profile_see_all_posts),
+            onClick = onSeeAll,
+            trailing = { SettingsChevron() },
+        )
+        SettingsDivider(indent = 0.dp)
+        SettingsRow(
+            title = stringResource(R.string.frame_archived_title),
+            icon = Lu.Archive,
+            onClick = { archivedOpen = true },
+            trailing = { SettingsChevron() },
+        )
+    }
+    if (archivedOpen) ArchivedPosts(onClose = { archivedOpen = false })
+}

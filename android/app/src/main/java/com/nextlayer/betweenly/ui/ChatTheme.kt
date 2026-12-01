@@ -1,15 +1,9 @@
 package com.nextlayer.betweenly.ui
 
-import android.content.Context
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.nextlayer.betweenly.Store
 import kotlin.math.pow
 
 /**
@@ -25,6 +19,8 @@ object ChatTheme {
     val swatch = RoundedCornerShape(12.dp)
     val photoMax = 300.dp
     val stickerMax = 180.dp
+    /** The longest side of a sticker or GIF is never shown smaller than this, so tiny ones stay easy to see. */
+    val stickerMin = 120.dp
 
     /** Solid wallpaper choices, in the same order as Store's "color:0" … "color:5". */
     val wallpapers: List<Color> = LdColors.wallpapers
@@ -33,35 +29,23 @@ object ChatTheme {
     val viewerContent = LdColors.cameraContent
 
     @Composable
-    fun mine(): Color = rememberBubbleLook().minePaint()
+    fun mine(): Color = rememberBubbleSpec(outgoing = true).plate
 
     @Composable
     fun onMine(): Color = ink(outgoing = true)
 
     @Composable
-    fun theirs(): Color = rememberBubbleLook().theirsPaint()
+    fun theirs(): Color = rememberBubbleSpec(outgoing = false).plate
 
     @Composable
     fun onTheirs(): Color = ink(outgoing = false)
 
-    /** White, navy, or black, whichever clears the bubble fill. At least one of white or black is above 4.5:1. */
+    /** The ink of the bubble style: white, navy, or black, whichever clears the fill by 4.5:1. */
     @Composable
-    fun ink(outgoing: Boolean): Color {
-        val look = rememberBubbleLook()
-        if (outgoing && look.mine == 0 && !look.mineGlass) return Color.White
-        if (!outgoing && look.theirs == 0 && look.theirsGlass) return LdColors.onGlass
-        val bg = if (outgoing) look.minePaint() else look.theirsPaint()
-        return contrastInk(bg)
-    }
+    fun ink(outgoing: Boolean): Color = rememberBubbleSpec(outgoing).ink
 
     @Composable
-    fun meta(outgoing: Boolean): Color {
-        val look = rememberBubbleLook()
-        if (outgoing && look.mine == 0 && !look.mineGlass) return LdColors.onMineMuted
-        if (!outgoing && look.theirs == 0 && look.theirsGlass) return LdColors.onGlassMuted
-        val bg = if (outgoing) look.minePaint() else look.theirsPaint()
-        return contrastMeta(bg, contrastInk(bg))
-    }
+    fun meta(outgoing: Boolean): Color = rememberBubbleSpec(outgoing).meta
 
     @Composable
     fun timestamp(): Color = meta(outgoing = false)
@@ -73,34 +57,6 @@ object ChatTheme {
         val luminance = color.red * 0.299f + color.green * 0.587f + color.blue * 0.114f
         return if (luminance > 0.62f) LdColors.navy else LdColors.white
     }
-}
-
-/** Local bubble colors. 0 keeps the built-in mine gradient or their dark glass. */
-internal data class BubbleLook(
-    val mine: Int,
-    val theirs: Int,
-    val mineGlass: Boolean,
-    val theirsGlass: Boolean,
-) {
-    fun minePaint(): Color = if (mine == 0) LdColors.bubbleMineStart else Color(mine)
-
-    fun theirsPaint(): Color = if (theirs == 0) Color(0xFF2A1218) else Color(theirs)
-
-    companion object {
-        fun read(context: Context): BubbleLook = BubbleLook(
-            mine = Store.chatBubbleMine(context),
-            theirs = Store.chatBubbleTheirs(context),
-            mineGlass = Store.chatBubbleMineGlass(context),
-            theirsGlass = Store.chatBubbleTheirsGlass(context),
-        )
-    }
-}
-
-@Composable
-internal fun rememberBubbleLook(): BubbleLook {
-    val context = LocalContext.current
-    val rev by Store.changes.collectAsState()
-    return remember(rev) { BubbleLook.read(context) }
 }
 
 private fun channelLinear(value: Float): Float {

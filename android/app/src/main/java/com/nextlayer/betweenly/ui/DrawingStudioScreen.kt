@@ -8,6 +8,16 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.onClick as semanticsOnClick
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -77,12 +87,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nextlayer.betweenly.AppScope
+import com.nextlayer.betweenly.DrawNotes
 import com.nextlayer.betweenly.DrawSend
 import com.nextlayer.betweenly.DrawStore
 import com.nextlayer.betweenly.R
 import com.nextlayer.betweenly.Store
 import com.nextlayer.betweenly.ui.icons.Lu
 import com.nextlayer.betweenly.ui.icons.LuIcon
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -138,6 +150,9 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     var flushOn by remember { mutableStateOf(true) }
     var switching by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    var layerMenu by remember { mutableIntStateOf(-1) }
+    var confirmDeleteLayer by remember { mutableIntStateOf(-1) }
+    var dragLayer by remember { mutableIntStateOf(-1) }
     var drewNow by remember { mutableStateOf(false) }
     var drewToken by remember { mutableIntStateOf(0) }
     val partnerSlot = remember { arrayOfNulls<Bitmap>(1) }
@@ -146,6 +161,9 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     var keepFile by remember { mutableStateOf(false) }
     val keepNow = rememberUpdatedState(keepFile)
     val localJump = remember { intArrayOf(0) }
+    // Set by Discard. Plain memory, not state, so no pending recomposition can race it:
+    // once true, nothing may write or delete this phone's layer file again.
+    val discarded = remember { BooleanArray(1) }
     val modeNow = rememberUpdatedState(mode)
     val flushNow = rememberUpdatedState(flushOn)
     val hydratedNow = rememberUpdatedState(hydrated)
@@ -155,6 +173,8 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     var wheel by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var savedOpen by remember { mutableStateOf(false) }
+    var commentsKey by remember { mutableStateOf<String?>(null) }
+    val drawNotesRev by DrawNotes.changes.collectAsState()
     var confirm by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf(false) }
     var block by remember { mutableStateOf(false) }
@@ -199,6 +219,22 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     fun showNotice(text: String, ok: Boolean) {
         noticeSeq[0] += 1
         notice = Notice(noticeSeq[0], text, ok)
+    }
+    val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) { decodePhoto(app, uri) }
+            if (bmp != null) {
+                val before = model.layerCount
+                if (!model.beginPlace(bmp)) {
+                    showNotice(context.getString(R.string.draw_photo_limit), false)
+                } else if (model.layerCount > before) {
+                    showNotice(context.getString(R.string.draw_photo_new_layer), true)
+                }
+            } else showNotice(context.getString(R.string.draw_image_failed), false)
+        }
     }
     fun closeWheel() {
         focus.clearFocus()
@@ -272,6 +308,27 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             busy = null
             if (ok) {
                 model.markSaved(gen)
+                // What was just saved or sent is now the drawing Discard returns to.
+                val layer = try {
+                    model.exportLayer()
+                } catch (_: Exception) {
+                    null
+                } catch (_: OutOfMemoryError) {
+                    null
+                }
+                val sharedAtSave = shared
+                try {
+                    withContext(Dispatchers.IO) {
+                        if (layer != null) DrawStore.writeMine(app, sharedAtSave, layer)
+                        DrawStore.commitBase(app, sharedAtSave)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Discard then falls back to the last autosaved layer.
+                } finally {
+                    if (layer != null && !layer.isRecycled) layer.recycle()
+                }
                 try {
                     DrawingWidget.updateAll(app)
                 } catch (_: Exception) {
@@ -317,8 +374,11 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 withContext(Dispatchers.IO) {
                     if (bmp == null) DrawStore.deleteMine(app, leavingShared)
                     else DrawStore.writeMine(app, leavingShared, bmp)
+                    // Leaving a page keeps it as drawn, so Discard on the other page never touches it.
+                    DrawStore.commitBase(app, leavingShared)
                 }
                 val loaded = withContext(Dispatchers.IO) {
+                    DrawStore.commitBase(app, next == CanvasMode.Shared)
                     val file = DrawStore.mineFile(app, next == CanvasMode.Shared)
                     if (file == null) {
                         null
@@ -439,7 +499,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     DisposableEffect(model) {
         onDispose {
             partnerSlot[0]?.let { recycleLater(view, it) }
-            if (!hydratedNow.value || !flushNow.value) return@onDispose
+            if (!hydratedNow.value || !flushNow.value || discarded[0]) return@onDispose
             val keepShared = modeNow.value == CanvasMode.Shared
             val bmp = try {
                 model.exportLayer()
@@ -468,6 +528,8 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         val savedMode = withContext(Dispatchers.IO) { DrawPrefs.readMode(app) }
         val savedPage = withContext(Dispatchers.IO) { DrawStore.page(app) }
         val (loaded, failed) = withContext(Dispatchers.IO) {
+            // What is on disk now is the committed drawing. Discard comes back to it.
+            DrawStore.commitBase(app, savedMode == CanvasMode.Shared)
             val file = DrawStore.mineFile(app, savedMode == CanvasMode.Shared)
             if (file == null) {
                 null to false
@@ -488,11 +550,11 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         hydrated = true
     }
     LaunchedEffect(model.frame, mode, hydrated, flushOn) {
-        if (!hydrated || !flushOn || model.drawing) return@LaunchedEffect
+        if (!hydrated || !flushOn || discarded[0] || model.drawing) return@LaunchedEffect
         val keepShared = mode == CanvasMode.Shared
         val retain = keepFile
         val bmp = try {
-            model.exportLayer()
+            model.exportLayer(commit = false)
         } catch (_: Exception) {
             null
         } catch (_: OutOfMemoryError) {
@@ -563,11 +625,12 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             val remote = disk != localJump[0]
             page = disk
             model.wipe()
+            withContext(Dispatchers.IO) { DrawStore.commitBase(app, true) }
             if (remote) showNotice(context.getString(R.string.draw_new_page_done), true)
         }
     }
 
-    val drawingOn = hydrated && !block && !confirm && !confirmClear && !viewer && busy == null && !switching
+    val drawingOn = hydrated && !block && !confirm && !confirmClear && confirmDeleteLayer < 0 && !viewer && busy == null && !switching
     val sheetBottom = if (dockTopRoot.isNaN()) {
         96.dp
     } else {
@@ -580,6 +643,8 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     }
     val menuTop = with(density) { (moreBottomRoot - rootOrigin.y).toDp() + 4.dp }.coerceAtLeast(0.dp)
     val menuEnd = with(density) { (rootOrigin.x + rootWidth - moreRightRoot).toDp() }.coerceIn(8.dp, 72.dp)
+    LaunchedEffect(model.drawing) { if (model.drawing) layerMenu = -1 }
+    LaunchedEffect(model.layerCount) { if (layerMenu >= model.layerCount) layerMenu = -1 }
     val canSend = model.canExport && busy == null && !switching
     val canSave = busy == null && !switching && (model.canExport || (shared && partnerBmp != null))
 
@@ -591,6 +656,9 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 leaveAfterSave = false
             }
             confirmClear -> confirmClear = false
+            confirmDeleteLayer >= 0 -> confirmDeleteLayer = -1
+            model.eyedrop -> model.setEyedrop(false)
+            layerMenu >= 0 -> layerMenu = -1
             wheel -> closeWheel()
             sheet != null -> {
                 focus.clearFocus()
@@ -601,10 +669,13 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         }
     }
 
+    var paperRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    var rootCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     Box(
         Modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
+                rootCoords = coords
                 val p = coords.positionInRoot()
                 if ((rootOrigin - p).getDistance() > 0.5f) rootOrigin = p
                 val w = coords.size.width.coerceAtLeast(1)
@@ -613,6 +684,17 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 if (rootHeight != h) rootHeight = h
             },
     ) {
+        // The page is drawn on the whole screen, behind the bars, so zooming in is never cut off by a box.
+        if (paperRect.width > 1f) {
+            StudioPaper(
+                model = model,
+                partner = if (shared) partnerBmp else null,
+                enabled = drawingOn,
+                page = paperRect,
+                modifier = Modifier.fillMaxSize(),
+                onPicked = { persist() },
+            )
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -640,6 +722,11 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                     sheet = null
                     menu = !menu
                 },
+                comments = remember(drawNotesRev, shared) { DrawNotes.count(context, if (shared) DrawNotes.sharedKey(context) else "sep") },
+                onComments = {
+                    menu = false
+                    commentsKey = if (shared) DrawNotes.sharedKey(context) else "sep"
+                },
             )
             PaperRow(model.paper) { kind ->
                 model.setPaper(kind)
@@ -658,7 +745,13 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             Box(
                 Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .onGloballyPositioned { c ->
+                        val rc = rootCoords
+                        val p = if (rc != null && rc.isAttached) rc.localPositionOf(c, Offset.Zero) else c.positionInRoot() - rootOrigin
+                        val r = androidx.compose.ui.geometry.Rect(p, androidx.compose.ui.geometry.Size(c.size.width.toFloat(), c.size.height.toFloat()))
+                        if (r != paperRect) paperRect = r
+                    },
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val side = minOf(maxWidth, maxHeight).coerceAtLeast(48.dp)
@@ -668,12 +761,6 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                             .size(side)
                             .align(Alignment.Center),
                     ) {
-                        StudioPaper(
-                            model = model,
-                            partner = if (shared) partnerBmp else null,
-                            enabled = drawingOn,
-                            modifier = Modifier.fillMaxSize(),
-                        )
                         DrewChipFade(
                             visible = shared && drewNow,
                             name = who,
@@ -700,6 +787,36 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                         viewer = true
                     })
                 }
+                LayerRow(
+                    count = model.layerCount,
+                    active = model.activeLayer,
+                    hidden = { !model.layerVisible(it) },
+                    lifted = dragLayer,
+                    onLayer = {
+                        model.selectLayer(it)
+                        if (layerMenu >= 0) layerMenu = it
+                    },
+                    onAdd = {
+                        if (!model.addLayer()) {
+                            showNotice(context.getString(R.string.draw_layer_limit), false)
+                        } else {
+                            showNotice(context.getString(R.string.draw_layer_hint), true)
+                        }
+                    },
+                    onLongStart = { i ->
+                        model.selectLayer(i)
+                        dragLayer = i
+                        layerMenu = -1
+                    },
+                    onMove = { from, to ->
+                        model.moveLayer(from, to)
+                        dragLayer = to
+                    },
+                    onLongEnd = { i, moved ->
+                        dragLayer = -1
+                        if (!moved) layerMenu = i
+                    },
+                )
                 DockRow(
                     model = model,
                     sheet = sheet,
@@ -711,6 +828,13 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                     onEraser = {
                         model.setEraser(!model.eraser)
                         persist()
+                    },
+                    onImage = {
+                        focus.clearFocus()
+                        sheet = null
+                        wheel = false
+                        menu = false
+                        imagePicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
                     onSave = {
                         leaveAfterSave = false
@@ -773,6 +897,15 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                                     if (old == null || (old - next).getDistance() > 1f) wheelAt = next
                                 },
                                 onWheel = { wheel = true },
+                                onEyedrop = {
+                                    focus.clearFocus()
+                                    sheet = null
+                                    wheel = false
+                                    menu = false
+                                    layerMenu = -1
+                                    model.setEyedrop(true)
+                                    showNotice(context.getString(R.string.draw_eyedropper_hint), true)
+                                },
                             )
                             DrawSheet.Size -> SizeSheet(
                                 model = model,
@@ -792,6 +925,26 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         }
         if (wheel) {
             Scrim(bottom = scrimBottom) { closeWheel() }
+        }
+        AnimatedVisibility(
+            visible = layerMenu in 0 until model.layerCount,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = sheetBottom + 52.dp),
+        ) {
+            val li = layerMenu.coerceIn(0, (model.layerCount - 1).coerceAtLeast(0))
+            LayerMenu(
+                index = li,
+                visible = model.layerVisible(li),
+                opacity = model.layerOpacity(li),
+                canDelete = model.layerCount > 1,
+                onVisible = { model.setLayerVisible(li, it) },
+                onOpacity = { model.setLayerOpacity(li, it) },
+                onDelete = { confirmDeleteLayer = li },
+                onClose = { layerMenu = -1 },
+            )
         }
         PopIn(
             visible = wheel,
@@ -835,6 +988,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                         confirmClear = true
                     } else {
                         keepFile = false
+                        DrawNotes.clear(context, "sep")
                         model.clear()
                     }
                 },
@@ -865,15 +1019,19 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                     export(send = false)
                 },
                 onDiscard = {
+                    // Only the changes since the last open, save or send go. The drawing that
+                    // was already sent or saved comes back from its baseline file.
                     val dropShared = shared
+                    discarded[0] = true
                     flushOn = false
                     model.wipe()
-                    scope.launch(Dispatchers.IO) {
+                    // AppScope, not the screen's scope: closing cancels that one mid-restore.
+                    AppScope.scope.launch(Dispatchers.IO) {
                         try {
-                            DrawStore.deleteMine(app, dropShared)
+                            DrawStore.restoreBase(app, dropShared)
                             DrawingWidget.updateAll(app)
                         } catch (_: Exception) {
-                            // Closing still leaves the canvas. The file is removed on the next open if this failed.
+                            // The next open shows whatever layer file is on disk.
                         }
                     }
                     confirm = false
@@ -909,7 +1067,32 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 onClear = {
                     confirmClear = false
                     keepFile = false
+                    // A cleared drawing loses its comments, here and on my partner's phone.
+                    AppScope.scope.launch { DrawNotes.clearSharedEverywhere(context) }
                     model.clear()
+                },
+            )
+        }
+        if (confirmDeleteLayer >= 0) {
+            DimScrim { confirmDeleteLayer = -1 }
+        }
+        PopIn(
+            visible = confirmDeleteLayer >= 0,
+            origin = TransformOrigin(0.5f, 0.4f),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 32.dp)
+                .fillMaxWidth(),
+        ) {
+            DeleteLayerDialog(
+                number = confirmDeleteLayer + 1,
+                onCancel = { confirmDeleteLayer = -1 },
+                onDelete = {
+                    val i = confirmDeleteLayer
+                    confirmDeleteLayer = -1
+                    layerMenu = -1
+                    keepFile = false
+                    if (i >= 0) model.deleteLayer(i)
                 },
             )
         }
@@ -919,6 +1102,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         if (savedOpen) {
             SavedDrawingsOverlay(onClose = { savedOpen = false })
         }
+        commentsKey?.let { DrawCommentsSheet(it, onClose = { commentsKey = null }) }
     }
 }
 
@@ -973,6 +1157,8 @@ private fun StudioBar(
     onMore: (Offset, IntSize) -> Unit,
     menuOpen: Boolean,
     onMenu: () -> Unit,
+    comments: Int,
+    onComments: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -1009,12 +1195,12 @@ private fun StudioBar(
                 onClick = onMenu,
             )
         }
-        ModeRow(mode = mode, page = page, onMode = onMode)
+        ModeRow(mode = mode, page = page, onMode = onMode, comments = comments, onComments = onComments)
     }
 }
 
 @Composable
-private fun ModeRow(mode: CanvasMode, page: Int, onMode: (CanvasMode) -> Unit) {
+private fun ModeRow(mode: CanvasMode, page: Int, onMode: (CanvasMode) -> Unit, comments: Int, onComments: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1050,6 +1236,14 @@ private fun ModeRow(mode: CanvasMode, page: Int, onMode: (CanvasMode) -> Unit) {
                 maxLines = 1,
             )
         }
+        Spacer(Modifier.weight(1f))
+        // Comments sit right under the More button, with a dot when there are some.
+        ToolButton(
+            icon = Lu.MessageCircle,
+            description = stringResource(R.string.draw_comments),
+            dot = if (comments > 0) LdColors.primary else null,
+            onClick = onComments,
+        )
     }
 }
 
@@ -1213,6 +1407,7 @@ private fun DockRow(
     onPlace: (DrawSheet, Offset, IntSize) -> Unit,
     onTool: (DrawSheet) -> Unit,
     onEraser: () -> Unit,
+    onImage: () -> Unit,
     onSave: () -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1261,6 +1456,11 @@ private fun DockRow(
             highlighted = model.eraser,
             onClick = onEraser,
         )
+        ToolButton(
+            icon = Lu.ImagePlus,
+            description = stringResource(R.string.draw_add_image),
+            onClick = onImage,
+        )
         Spacer(Modifier.width(8.dp))
         ToolButton(
             icon = Lu.Save,
@@ -1270,6 +1470,243 @@ private fun DockRow(
             onClick = onSave,
         )
         SendButton(enabled = canSend, spinning = busy == Busy.Send, onClick = onSend)
+    }
+}
+
+@Composable
+private fun LayerRow(
+    count: Int,
+    active: Int,
+    hidden: (Int) -> Boolean,
+    lifted: Int,
+    onLayer: (Int) -> Unit,
+    onAdd: () -> Unit,
+    onLongStart: (Int) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onLongEnd: (Int, Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.35f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(LAYER_GAP),
+    ) {
+        LuIcon(Lu.Layers, null, tint = Color.White, size = 18.dp)
+        Text(stringResource(R.string.draw_layers), style = LdType.Caption, color = Color.White)
+        for (i in 0 until count) {
+            LayerChip(
+                label = (i + 1).toString(),
+                selected = i == active,
+                hidden = hidden(i),
+                lifted = i == lifted,
+                index = i,
+                count = count,
+                onClick = { onLayer(i) },
+                onLongStart = onLongStart,
+                onMove = onMove,
+                onLongEnd = onLongEnd,
+            )
+        }
+        if (count < 3) LayerChip(label = "+", selected = false, onClick = onAdd)
+    }
+}
+
+private val LAYER_CHIP = 36.dp
+private val LAYER_GAP = 6.dp
+
+/**
+ * A layer button. Tap selects. Hold, then drag sideways to reorder; hold and let go to open the layer's menu.
+ * The "+" chip is a plain button.
+ */
+@Composable
+private fun LayerChip(
+    label: String,
+    selected: Boolean,
+    hidden: Boolean = false,
+    lifted: Boolean = false,
+    index: Int = -1,
+    count: Int = 0,
+    onClick: () -> Unit,
+    onLongStart: (Int) -> Unit = {},
+    onMove: (Int, Int) -> Unit = { _, _ -> },
+    onLongEnd: (Int, Boolean) -> Unit = { _, _ -> },
+) {
+    val interaction = remember(label) { MutableInteractionSource() }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val click = rememberUpdatedState(onClick)
+    val start = rememberUpdatedState(onLongStart)
+    val move = rememberUpdatedState(onMove)
+    val end = rememberUpdatedState(onLongEnd)
+    val countNow = rememberUpdatedState(count)
+    val reorderable = index >= 0
+    var base = Modifier
+        .pressScale(interaction)
+        .size(LAYER_CHIP)
+        .graphicsLayer {
+            val s = if (lifted) 1.18f else 1f
+            scaleX = s
+            scaleY = s
+            alpha = if (hidden) 0.5f else 1f
+        }
+        .clip(CircleShape)
+        .background(if (selected) LdColors.white.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.12f))
+        .border(
+            if (lifted) 2.dp else 1.dp,
+            Color.White.copy(alpha = if (lifted) 0.9f else 0.2f),
+            CircleShape,
+        )
+    base = if (!reorderable) {
+        base.clickable(
+            interactionSource = interaction,
+            indication = LocalIndication.current,
+            role = Role.Button,
+            onClick = onClick,
+        )
+    } else {
+        base
+            .semantics {
+                role = Role.Button
+                semanticsOnClick { click.value(); true }
+                onLongClick { start.value(index); end.value(index, false); true }
+            }
+            .pointerInput(Unit) {
+                val step = (LAYER_CHIP + LAYER_GAP).toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val long = awaitLongPressOrCancellation(down.id)
+                    if (long == null) {
+                        val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                        if (up != null && !up.pressed) click.value()
+                        return@awaitEachGesture
+                    }
+                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    var cur = index
+                    start.value(index)
+                    var dx = 0f
+                    var reordered = false
+                    drag(down.id) { change ->
+                        dx += change.positionChange().x
+                        val target = (index + (dx / step).roundToInt()).coerceIn(0, (countNow.value - 1).coerceAtLeast(0))
+                        if (target != cur) {
+                            move.value(cur, target)
+                            cur = target
+                            reordered = true
+                        }
+                        change.consume()
+                    }
+                    end.value(cur, reordered)
+                }
+            }
+    }
+    Box(modifier = base, contentAlignment = Alignment.Center) {
+        if (hidden) {
+            LuIcon(Lu.EyeOff, null, tint = if (selected) LdColors.navy else LdColors.onGlass, size = 18.dp)
+        } else {
+            Text(label, style = LdType.Caption, color = if (selected) LdColors.navy else LdColors.onGlass, maxLines = 1)
+        }
+    }
+}
+
+/** Options for one layer: hide it, fade it, or delete it. */
+@Composable
+private fun LayerMenu(
+    index: Int,
+    visible: Boolean,
+    opacity: Float,
+    canDelete: Boolean,
+    onVisible: (Boolean) -> Unit,
+    onOpacity: (Float) -> Unit,
+    onDelete: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val shape = RoundedCornerShape(LdRadius.card)
+    val percent = (opacity * 100f).roundToInt().coerceIn(5, 100)
+    Column(
+        modifier = Modifier
+            .padding(horizontal = 16.dp)
+            .widthIn(max = 340.dp)
+            .fillMaxWidth()
+            .darkGlass(shape)
+            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.draw_layer_n, index + 1),
+                style = LdType.Title,
+                color = LdColors.onGlass,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) { LuIcon(Lu.X, stringResource(R.string.draw_img_done), tint = LdColors.onGlass, size = 20.dp) }
+        }
+        MenuRow(
+            icon = if (visible) Lu.EyeOff else Lu.Eye,
+            label = stringResource(if (visible) R.string.draw_layer_hide else R.string.draw_layer_show),
+            enabled = true,
+            onClick = { onVisible(!visible) },
+        )
+        Text(
+            stringResource(R.string.draw_layer_opacity, percent),
+            style = LdType.Caption,
+            color = LdColors.onGlassMuted,
+            modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+        )
+        androidx.compose.material3.Slider(
+            value = percent.toFloat(),
+            onValueChange = { onOpacity(it.roundToInt().coerceIn(5, 100) / 100f) },
+            valueRange = 5f..100f,
+            colors = sliderColors(),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        )
+        if (canDelete) {
+            MenuRow(
+                icon = Lu.Trash2,
+                label = stringResource(R.string.draw_layer_delete),
+                enabled = true,
+                onClick = onDelete,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeleteLayerDialog(number: Int, onCancel: () -> Unit, onDelete: () -> Unit) {
+    val shape = RoundedCornerShape(LdRadius.card)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .darkGlass(shape)
+            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(stringResource(R.string.draw_layer_delete_title, number), style = LdType.Title, color = LdColors.onGlass)
+        Text(stringResource(R.string.draw_layer_delete_body), style = LdType.Body, color = LdColors.onGlassMuted)
+        DialogButton(
+            text = stringResource(R.string.draw_cancel),
+            style = LdButtonStyle.Primary,
+            enabled = true,
+            onClick = onCancel,
+        )
+        DialogButton(
+            text = stringResource(R.string.draw_layer_delete),
+            style = LdButtonStyle.Tertiary,
+            enabled = true,
+            contentColor = Color(0xFFFFB4AB),
+            onClick = onDelete,
+        )
     }
 }
 
@@ -1591,4 +2028,23 @@ private fun Rise(content: @Composable () -> Unit) {
         label = "rise",
     )
     Box(Modifier.graphicsLayer { translationY = ty.toPx() }) { content() }
+}
+
+/** Decodes a picked photo (EXIF-aware) to at most 1024 px on its long edge. Null if it cannot be read. */
+private fun decodePhoto(context: android.content.Context, uri: android.net.Uri): Bitmap? {
+    return try {
+        val source = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+        android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            val longEdge = maxOf(info.size.width, info.size.height)
+            if (longEdge > 1024) {
+                val f = 1024f / longEdge
+                decoder.setTargetSize((info.size.width * f).toInt().coerceAtLeast(1), (info.size.height * f).toInt().coerceAtLeast(1))
+            }
+        }
+    } catch (_: Exception) {
+        null
+    } catch (_: OutOfMemoryError) {
+        null
+    }
 }

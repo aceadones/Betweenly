@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Lets the partner show up in the Share sheet as a direct target. -->
+    <share-target android:targetClass="com.nextlayer.betweenly.ShareActivity">
+        <data android:mimeType="text/plain" />
+        <category android:name="com.nextlayer.betweenly.category.SHARE" />
+    </share-target>
+</shortcuts>

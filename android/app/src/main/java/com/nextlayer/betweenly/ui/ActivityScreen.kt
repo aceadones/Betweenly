@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.nextlayer.betweenly.ui
 
 import android.graphics.Bitmap
@@ -6,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,10 +21,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +32,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +44,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -53,6 +58,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -67,12 +73,61 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.unit.Dp
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+
+/** Which activities this phone pinned to the top rack. Stored on this phone only, so each person has their own. */
+internal object ActivityPins {
+    private const val FILE = "activity_pins"
+    private const val KEY = "ids"
+    private val flow = kotlinx.coroutines.flow.MutableStateFlow<List<String>?>(null)
+
+    fun state(context: android.content.Context): kotlinx.coroutines.flow.StateFlow<List<String>> {
+        val app = context.applicationContext
+        if (flow.value == null) flow.value = read(app)
+        @Suppress("UNCHECKED_CAST")
+        return flow as kotlinx.coroutines.flow.StateFlow<List<String>>
+    }
+
+    fun toggle(context: android.content.Context, id: String) {
+        val app = context.applicationContext
+        val now = flow.value ?: read(app)
+        val next = if (id in now) now - id else now + id
+        flow.value = next
+        try {
+            app.getSharedPreferences(FILE, android.content.Context.MODE_PRIVATE).edit().putString(KEY, next.joinToString(",")).apply()
+        } catch (_: Exception) {
+            // The rack still shows for this session.
+        }
+    }
+
+    private fun read(app: android.content.Context): List<String> = try {
+        app.getSharedPreferences(FILE, android.content.Context.MODE_PRIVATE).getString(KEY, "")
+            .orEmpty().split(',').filter { it.isNotBlank() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private class ActItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val onClick: () -> Unit,
+    val media: @Composable () -> Unit,
+)
+
 /**
- * Activity is a hub. Drawing opens in this app. Duet opens the other app, or
- * its install page. The card reads Duet when this screen resumes, and when
- * Duet pushes a new line. It does not poll.
+ * Activity is a hub: today's mood and the countdown on top, a rack of the activities this phone
+ * pinned (hold any tile to pin it), then sections (Create together, Games, Plan). Moments lives in
+ * the dock, and the pet opens from the pet itself.
  *
- * DATA-FLOW: none. A Duet tap is a local intent. Install hands a URL to the browser.
+ * DATA-FLOW: none. Pins are kept in this phone's preferences.
  */
 @Composable
 fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpenFrame: () -> Unit = {}, onOpenFeature: (String) -> Unit = {}) {
@@ -88,9 +143,6 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
         onDispose { lifecycle.removeObserver(observer) }
     }
     val storeRev by Store.changes.collectAsState()
-    val duetRev by DuetState.changes.collectAsState()
-    val duetNow = remember(resumeTick, duetRev) { DuetState.fresh(context) }
-    val duetInstalled = remember(resumeTick) { DuetBridge.installed(context) }
     val drawRev by DrawStore.changes.collectAsState()
     val partnerFile = remember(drawRev, storeRev) { DrawStore.latestFromPartner(context) }
     val showPreview = remember(drawRev, storeRev) { DrawStore.hasPreview(context) }
@@ -129,116 +181,346 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
         partnerFile != null -> stringResource(R.string.draw_partner)
         else -> stringResource(R.string.activity_draw_help)
     }
-    val cards = HubCard.entries
+    val pins by remember { ActivityPins.state(context) }.collectAsState()
+
+    val draw = ActItem("draw", stringResource(R.string.activity_draw), drawSubtitle, onOpenDrawing) {
+        DrawMedia(thumb = thumb, waiting = showPreview && thumb == null)
+    }
+    val letters = ActItem("letters", stringResource(R.string.letters_title), stringResource(R.string.letters_card_sub), { onOpenFeature("Letters") }) {
+        ArtMedia(R.drawable.act_letters, Color(0xFFFFE3E7), Color(0xFFFF9FB0), 6.dp)
+    }
+    val touch = ActItem("touch", stringResource(R.string.touch_title), stringResource(R.string.touch_card_sub), { onOpenFeature("Touch") }) { TouchMedia() }
+    val xo = ActItem("xo", stringResource(R.string.xo_title), stringResource(R.string.xo_card_sub), { onOpenFeature("Game") }) {
+        ArtMedia(R.drawable.act_xo, Color(0xFFFFE3E7), Color(0xFFFF9FB0))
+    }
+    val dab = ActItem("dab", stringResource(R.string.dab_title), stringResource(R.string.dab_card_sub), { onOpenFeature("DotsBoxes") }) { DotsMedia() }
+    val lists = ActItem("todo", stringResource(R.string.todo_title), stringResource(R.string.todo_card_sub), { onOpenFeature("Todo") }) { ListsMedia() }
+    val all = listOf(draw, letters, touch, xo, dab, lists)
+    val pinned = pins.mapNotNull { id -> all.firstOrNull { it.id == id } }
+    val pinOf: (ActItem) -> () -> Unit = { item ->
+        {
+            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            ActivityPins.toggle(context, item.id)
+        }
+    }
+    val bigH = 244.dp
     Scaffold(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                stringResource(R.string.tab_activity),
-                style = LdType.Display,
-                color = LdColors.colors.ink,
-            )
-            val petRev by com.nextlayer.betweenly.PetStore.changes.collectAsState()
-            val petState = remember(petRev, resumeTick) { com.nextlayer.betweenly.PetStore.state(context) }
-            cards.chunked(2).forEachIndexed { rowIndex, rowCards ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                rowCards.forEachIndexed { colIndex, card ->
-                    val index = rowIndex * 2 + colIndex
-                    Box(Modifier.weight(1f)) {
-                        when (card) {
-                            HubCard.Draw -> HubTile(
-                                title = stringResource(R.string.activity_draw),
-                                subtitle = drawSubtitle,
-                                index = index,
-                                onClick = onOpenDrawing,
-                            ) {
-                                DrawMedia(thumb = thumb, waiting = showPreview && thumb == null)
-                            }
-                            HubCard.Pet -> HubTile(
-                                title = com.nextlayer.betweenly.PetStore.look(context).name.ifBlank { stringResource(R.string.pet_title) },
-                                subtitle = if (petState.streak > 0) {
-                                    stringResource(R.string.pet_streak_n, petState.streak)
-                                } else {
-                                    stringResource(R.string.pet_card_sub)
-                                },
-                                index = index,
-                                onClick = onOpenPet,
-                            ) {
-                                PetMedia(streak = petState.streak)
-                            }
-                            HubCard.Frame -> HubTile(
-                                title = stringResource(R.string.frame_title),
-                                subtitle = stringResource(R.string.frame_card_sub),
-                                index = index,
-                                onClick = onOpenFrame,
-                            ) {
-                                ArtMedia(R.drawable.act_frame, Color(0xFFFFE3E7), Color(0xFFFF9FB0))
-                            }
-                            HubCard.Todo -> HubTile(stringResource(R.string.todo_title), stringResource(R.string.todo_card_sub), index, { onOpenFeature("Todo") }) {
-                                ListsMedia()
-                            }
-                            HubCard.Countdown -> HubTile(stringResource(R.string.cd_title), stringResource(R.string.cd_card_sub), index, { onOpenFeature("Countdown") }) {
-                                ArtMedia(R.drawable.act_cd, Color(0xFFFFE3E7), Color(0xFFFF9FB0))
-                            }
-                            HubCard.Mood -> HubTile(stringResource(R.string.mood_title), stringResource(R.string.mood_card_sub), index, { onOpenFeature("Mood") }) {
-                                MoodMedia()
-                            }
-                            HubCard.Game -> HubTile(stringResource(R.string.xo_title), stringResource(R.string.xo_card_sub), index, { onOpenFeature("Game") }) {
-                                ArtMedia(R.drawable.act_xo, Color(0xFFFFE3E7), Color(0xFFFF9FB0))
-                            }
-                            HubCard.Letters -> HubTile(stringResource(R.string.letters_title), stringResource(R.string.letters_card_sub), index, { onOpenFeature("Letters") }) {
-                                ArtMedia(R.drawable.act_letters, Color(0xFFFFE3E7), Color(0xFFFF9FB0))
-                            }
-                            HubCard.Duet -> HubTile(
-                                title = stringResource(R.string.duet_title),
-                                subtitle = if (!duetInstalled) {
-                                    stringResource(R.string.duet_install)
-                                } else if (duetNow != null && (duetNow.playing || duetNow.title.isNotBlank())) {
-                                    duetChip(duetInstalled, duetNow)
-                                } else {
-                                    stringResource(R.string.duet_card_sub)
-                                },
-                                index = index,
-                                onClick = { DuetBridge.open(context) },
-                            ) {
-                                ArtMedia(R.drawable.act_duet, Color(0xFF3A1220), Color(0xFF8A2A45))
-                            }
+            item(key = "title") {
+                Text(
+                    stringResource(R.string.tab_activity),
+                    modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 4.dp),
+                    style = LdType.Display,
+                    color = LdColors.colors.ink,
+                )
+            }
+            item(key = "hero") {
+                Row(Modifier.fillMaxWidth().height(124.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MoodGlance(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = { onOpenFeature("Mood") },
+                    )
+                    CountdownGlance(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        refresh = resumeTick,
+                        onClick = { onOpenFeature("Countdown") },
+                    )
+                }
+            }
+            item(key = "h_pinned") { SectionHeader(stringResource(R.string.act_sec_pinned)) }
+            item(key = "pinned") {
+                if (pinned.isEmpty()) {
+                    Text(
+                        stringResource(R.string.act_pin_hint),
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                        style = LdType.Caption,
+                        color = LdColors.colors.inkMuted,
+                    )
+                } else {
+                    androidx.compose.foundation.lazy.LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(horizontal = 0.dp),
+                    ) {
+                        items(pinned.size, key = { pinned[it].id }) { i ->
+                            val item = pinned[i]
+                            PinTile(item, onClick = item.onClick, onLong = pinOf(item))
                         }
                     }
                 }
-                if (rowCards.size == 1) Spacer(Modifier.weight(1f))
             }
+            item(key = "h_create") { SectionHeader(stringResource(R.string.act_sec_create)) }
+            item(key = "create") {
+                Row(Modifier.fillMaxWidth().height(bigH), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BentoTile(
+                        title = draw.title,
+                        subtitle = draw.subtitle,
+                        large = true,
+                        index = 2,
+                        onClick = draw.onClick,
+                        onLong = pinOf(draw),
+                        pinned = "draw" in pins,
+                        modifier = Modifier.weight(1.15f).fillMaxHeight(),
+                    ) { draw.media() }
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        BentoTile(
+                            title = letters.title,
+                            subtitle = letters.subtitle,
+                            large = false,
+                            index = 3,
+                            onClick = letters.onClick,
+                            onLong = pinOf(letters),
+                            pinned = "letters" in pins,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        ) { letters.media() }
+                        BentoTile(
+                            title = touch.title,
+                            subtitle = touch.subtitle,
+                            large = false,
+                            index = 4,
+                            onClick = touch.onClick,
+                            onLong = pinOf(touch),
+                            pinned = "touch" in pins,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        ) { touch.media() }
+                    }
+                }
+            }
+            item(key = "h_games") { SectionHeader(stringResource(R.string.act_sec_games)) }
+            item(key = "games") {
+                Row(Modifier.fillMaxWidth().height(196.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BentoTile(
+                        title = xo.title,
+                        subtitle = xo.subtitle,
+                        large = true,
+                        index = 5,
+                        onClick = xo.onClick,
+                        onLong = pinOf(xo),
+                        pinned = "xo" in pins,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    ) { xo.media() }
+                    BentoTile(
+                        title = dab.title,
+                        subtitle = dab.subtitle,
+                        large = true,
+                        index = 6,
+                        onClick = dab.onClick,
+                        onLong = pinOf(dab),
+                        pinned = "dab" in pins,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    ) { dab.media() }
+                }
+            }
+            item(key = "h_plan") { SectionHeader(stringResource(R.string.act_sec_plan)) }
+            item(key = "plan") {
+                WideTile(
+                    title = lists.title,
+                    subtitle = lists.subtitle,
+                    onClick = lists.onClick,
+                    onLong = pinOf(lists),
+                    pinned = "todo" in pins,
+                    modifier = Modifier.fillMaxWidth().height(112.dp),
+                ) { lists.media() }
             }
         }
     }
 }
 
-/** Today's two moods side by side. */
+/** A 1 by 1 tile for the pinned rack. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun MoodMedia() {
-    val items by rememberShared("mood")
-    fun emoji(mine: Boolean): String = moodEmoji(moodNowKey(items, mine)) ?: "\u00B7"
+private fun PinTile(item: ActItem, onClick: () -> Unit, onLong: () -> Unit) {
+    val interaction = remember(item.id) { MutableInteractionSource() }
+    val shape = RoundedCornerShape(LdRadius.card)
+    val mediaShape = RoundedCornerShape(LdRadius.inner(LdRadius.card, 6.dp))
+    Column(
+        modifier = Modifier
+            .width(116.dp)
+            .pressScale(interaction)
+            .ldGlass(shape, strong = true)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLong,
+            )
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(Modifier.size(104.dp).clip(mediaShape)) { item.media() }
+        Text(
+            item.title,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            style = MaterialTheme.typography.titleSmall,
+            color = LdColors.onGlass,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** A tiny grid of dots with a few lines and a closed box. */
+@Composable
+private fun DotsMedia() {
     Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFF3C4), Color(0xFFFFCF5C)))),
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFE3E7), Color(0xFFFF9FB0)))),
         contentAlignment = Alignment.Center,
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(emoji(true), style = androidx.compose.material3.MaterialTheme.typography.displaySmall)
-            Text(emoji(false), style = androidx.compose.material3.MaterialTheme.typography.displaySmall)
+        Canvas(Modifier.fillMaxSize().padding(18.dp)) {
+            val n = 3
+            val step = minOf(size.width, size.height) / n
+            val ox = (size.width - step * n) / 2f
+            val oy = (size.height - step * n) / 2f
+            fun p(r: Int, c: Int) = Offset(ox + c * step, oy + r * step)
+            drawRect(Color(0x55D62448), p(0, 0), Size(step, step))
+            val red = Color(0xFFD62448)
+            val blue = Color(0xFF3A7BD5)
+            val w = step * 0.09f
+            drawLine(red, p(0, 0), p(0, 1), w, StrokeCap.Round)
+            drawLine(red, p(1, 0), p(1, 1), w, StrokeCap.Round)
+            drawLine(red, p(0, 0), p(1, 0), w, StrokeCap.Round)
+            drawLine(red, p(0, 1), p(1, 1), w, StrokeCap.Round)
+            drawLine(blue, p(1, 1), p(1, 2), w, StrokeCap.Round)
+            drawLine(blue, p(1, 2), p(2, 2), w, StrokeCap.Round)
+            drawLine(blue, p(2, 0), p(2, 1), w, StrokeCap.Round)
+            for (r in 0..n) for (c in 0..n) drawCircle(Color.White, step * 0.075f, p(r, c))
         }
     }
+}
+
+@Composable
+private fun PinBadge(modifier: Modifier) {
+    Box(
+        modifier.size(22.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        LuIcon(Lu.Pin, contentDescription = null, tint = Color.White, size = 13.dp)
+    }
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text.uppercase(),
+        modifier = Modifier.padding(start = 6.dp, top = 22.dp, bottom = 0.dp),
+        style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.4.sp),
+        color = LdColors.colors.inkMuted,
+        maxLines = 1,
+    )
+}
+
+/** Today's two moods at a glance. */
+@Composable
+private fun MoodGlance(modifier: Modifier, onClick: () -> Unit) {
+    val items by rememberShared("mood")
+    val mineItem = moodNowItem(items, true)
+    val hersItem = moodNowItem(items, false)
+    val mine = moodEmoji(mineItem?.d?.optString("m"))
+    val hers = moodEmoji(hersItem?.d?.optString("m"))
+    GlanceTile(modifier, onClick) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                stringResource(R.string.act_mood_today),
+                style = LdType.Caption,
+                color = LdColors.onGlassMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (mine == null && hers == null) {
+                // Nothing yet today: an inviting line instead of two empty dots.
+                Text(
+                    stringResource(R.string.act_mood_empty),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = LdColors.onGlass,
+                    maxLines = 2,
+                )
+            } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                for ((emoji, item) in listOf(mine to mineItem, hers to hersItem)) {
+                    val key = item?.d?.optString("m")
+                    if (item != null && MoodStickers.isSticker(key)) {
+                        MoodPic(item.id, key!!, item.d.optString("img"), Modifier.size(44.dp))
+                    } else {
+                        Text(emoji ?: "\u2014", style = MaterialTheme.typography.headlineMedium, color = LdColors.onGlassMuted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Days until you meet, or days together. */
+@Composable
+private fun CountdownGlance(modifier: Modifier, refresh: Int, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val items by rememberShared("cd")
+    val glance = remember(items, refresh) {
+        val today = LocalDate.now()
+        val all = Countdowns.entries(context, items)
+        val irl = all.firstOrNull { it.key == Countdowns.IRL }?.date
+        val met = all.firstOrNull { it.key == Countdowns.MET }?.date
+        when {
+            irl != null && irl.isAfter(today) -> Triple(ChronoUnit.DAYS.between(today, irl), 0, true)
+            met != null && !met.isAfter(today) -> Triple(ChronoUnit.DAYS.between(met, today), 1, true)
+            else -> Triple(0L, 2, false)
+        }
+    }
+    GlanceTile(modifier, onClick) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                stringResource(R.string.cd_title),
+                style = LdType.Caption,
+                color = LdColors.onGlassMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (glance.third) {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        glance.first.toString(),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = LdColors.onGlass,
+                        maxLines = 1,
+                    )
+                    Text(
+                        stringResource(if (glance.second == 0) R.string.act_cd_to_go else R.string.act_cd_since_met),
+                        modifier = Modifier.padding(bottom = 4.dp),
+                        style = LdType.Caption,
+                        color = LdColors.onGlassMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Text(
+                    stringResource(R.string.act_cd_none),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = LdColors.onGlass,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlanceTile(modifier: Modifier, onClick: () -> Unit, content: @Composable () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(LdRadius.card)
+    Box(
+        modifier
+            .pressScale(interaction)
+            .ldGlass(shape, strong = true)
+            .clip(shape)
+            .clickable(interactionSource = interaction, indication = LocalIndication.current, role = Role.Button, onClick = onClick)
+            .padding(14.dp),
+    ) { content() }
 }
 
 /** The first list and its first few entries. */
@@ -270,7 +552,7 @@ private fun ListsMedia() {
 
 /** Generated 3D icon on a soft gradient. */
 @Composable
-private fun ArtMedia(res: Int, top: Color, bottom: Color) {
+private fun ArtMedia(res: Int, top: Color, bottom: Color, pad: Dp = 14.dp) {
     Box(
         Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, bottom))),
         contentAlignment = Alignment.Center,
@@ -279,44 +561,8 @@ private fun ArtMedia(res: Int, top: Color, bottom: Color) {
             painter = androidx.compose.ui.res.painterResource(res),
             contentDescription = null,
             contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().padding(14.dp),
+            modifier = Modifier.fillMaxSize().padding(pad),
         )
-    }
-}
-
-@Composable
-private fun EmojiMedia(emoji: String, top: Color, bottom: Color) {
-    Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, bottom))),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(emoji, style = androidx.compose.material3.MaterialTheme.typography.displayMedium)
-    }
-}
-
-@Composable
-private fun FrameMedia() {
-    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-        drawRect(Brush.verticalGradient(listOf(Color(0xFFFFE3E7), Color(0xFFFF9FB0))))
-        val w = size.width
-        val h = size.height
-        // A picture frame with a sun and hills.
-        val fx = w * 0.16f
-        val fy = h * 0.16f
-        val fw = w * 0.68f
-        val fh = h * 0.68f
-        drawRoundRect(Color(0xFFFFFFFF), androidx.compose.ui.geometry.Offset(fx, fy), androidx.compose.ui.geometry.Size(fw, fh), androidx.compose.ui.geometry.CornerRadius(w * 0.05f))
-        drawRoundRect(Brush.verticalGradient(listOf(Color(0xFFFFD1DA), Color(0xFFFF8FA3))), androidx.compose.ui.geometry.Offset(fx + w * 0.04f, fy + w * 0.04f), androidx.compose.ui.geometry.Size(fw - w * 0.08f, fh - w * 0.08f), androidx.compose.ui.geometry.CornerRadius(w * 0.03f))
-        drawCircle(Color(0xFFFFF3C4), w * 0.07f, androidx.compose.ui.geometry.Offset(fx + fw * 0.7f, fy + fh * 0.3f))
-        val hill = androidx.compose.ui.graphics.Path().apply {
-            moveTo(fx + w * 0.04f, fy + fh - w * 0.04f)
-            lineTo(fx + fw * 0.35f, fy + fh * 0.55f)
-            lineTo(fx + fw * 0.6f, fy + fh * 0.78f)
-            lineTo(fx + fw * 0.78f, fy + fh * 0.62f)
-            lineTo(fx + fw - w * 0.04f, fy + fh - w * 0.04f)
-            close()
-        }
-        drawPath(hill, Color(0xFFD62448).copy(alpha = 0.75f))
     }
 }
 
@@ -349,7 +595,37 @@ private fun PetMedia(streak: Int, skinRev: Int = 0) {
     }
 }
 
-private enum class HubCard { Draw, Pet, Frame, Todo, Countdown, Mood, Game, Letters, Duet }
+@Composable
+private fun TouchMedia() {
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "beat")
+    val k by pulse.animateFloat(
+        1f, 1.18f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.keyframes {
+                durationMillis = 1100
+                1f at 0
+                1.18f at 120
+                1.02f at 260
+                1.12f at 380
+                1f at 560
+            },
+        ),
+        label = "k",
+    )
+    Box(
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFE3E7), Color(0xFFFF9FB0)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        com.nextlayer.betweenly.ui.icons.LuIcon(
+            com.nextlayer.betweenly.ui.icons.Lu.Heart,
+            contentDescription = null,
+            tint = Color(0xFFD62448),
+            size = 88.dp,
+            modifier = Modifier.graphicsLayer { scaleX = k; scaleY = k },
+        )
+    }
+}
+
 
 @Composable
 private fun duetChip(installed: Boolean, now: DuetState.Now?): String {
@@ -364,32 +640,39 @@ private fun duetChip(installed: Boolean, now: DuetState.Now?): String {
     }
 }
 
+/**
+ * A bento tile: art on top, then the title. [large] tiles also show a subtitle and a chevron;
+ * small tiles keep to the title so two of them fit beside one large tile.
+ */
 @Composable
-private fun HubTile(
+private fun BentoTile(
     title: String,
     subtitle: String,
+    large: Boolean,
     index: Int,
     onClick: () -> Unit,
+    onLong: (() -> Unit)? = null,
+    pinned: Boolean = false,
+    modifier: Modifier = Modifier,
     media: @Composable () -> Unit,
 ) {
     val interaction = remember(title) { MutableInteractionSource() }
     val shape = RoundedCornerShape(LdRadius.card)
     val mediaShape = RoundedCornerShape(LdRadius.inner(LdRadius.card, 8.dp))
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
+        modifier = modifier
             .appear(index)
             .pressScale(interaction)
             .ldGlass(shape, strong = true)
-            .clickable(
+            .combinedClickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 role = Role.Button,
                 onClick = onClick,
+                onLongClick = onLong,
             )
             .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (large) 8.dp else 4.dp),
     ) {
         Box(
             modifier = Modifier
@@ -398,6 +681,7 @@ private fun HubTile(
                 .clip(mediaShape),
         ) {
             media()
+            if (pinned) PinBadge(Modifier.align(Alignment.TopEnd).padding(6.dp))
         }
         Column(
             Modifier
@@ -412,23 +696,66 @@ private fun HubTile(
                 Text(
                     title,
                     modifier = Modifier.weight(1f),
-                    style = LdType.Title,
+                    style = if (large) LdType.Title else MaterialTheme.typography.titleSmall,
                     color = LdColors.onGlass,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                LuIcon(Lu.ChevronRight, contentDescription = null, tint = LdColors.onGlass, size = 18.dp)
+                if (large) LuIcon(Lu.ChevronRight, contentDescription = null, tint = LdColors.onGlass, size = 18.dp)
             }
-            Text(
-                subtitle,
-                style = LdType.Caption,
-                color = LdColors.onGlassMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (large) {
+                Text(
+                    subtitle,
+                    style = LdType.Caption,
+                    color = LdColors.onGlassMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
+
+/** A full-width tile: art on the left, text on the right. */
+@Composable
+private fun WideTile(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    onLong: (() -> Unit)? = null,
+    pinned: Boolean = false,
+    modifier: Modifier = Modifier,
+    media: @Composable () -> Unit,
+) {
+    val interaction = remember(title) { MutableInteractionSource() }
+    val shape = RoundedCornerShape(LdRadius.card)
+    val mediaShape = RoundedCornerShape(LdRadius.inner(LdRadius.card, 8.dp))
+    Row(
+        modifier = modifier
+            .pressScale(interaction)
+            .ldGlass(shape, strong = true)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLong,
+            )
+            .padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.fillMaxHeight().aspectRatio(1.25f).clip(mediaShape)) { media() }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = LdType.Title, color = LdColors.onGlass, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = LdType.Caption, color = LdColors.onGlassMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (pinned) PinBadge(Modifier)
+        LuIcon(Lu.ChevronRight, contentDescription = null, tint = LdColors.onGlass, size = 18.dp)
+        Spacer(Modifier.width(6.dp))
+    }
+}
+
 
 @Composable
 private fun DrawMedia(thumb: Bitmap?, waiting: Boolean) {
@@ -486,84 +813,5 @@ private fun EmptyDrawingArt() {
             ),
             style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
-    }
-}
-
-@Composable
-private fun DuetMedia(playing: Boolean) {
-    Canvas(Modifier.fillMaxSize().background(LdColors.navy)) {
-        drawRect(
-            Brush.linearGradient(
-                listOf(Color(0xFF3A1220), LdColors.deep, LdColors.primary),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height),
-            ),
-        )
-        val disc = Offset(size.width * 0.42f, size.height * 0.42f)
-        val radius = size.minDimension * 0.30f
-        drawCircle(LdColors.glow.copy(alpha = 0.34f), radius * 1.45f, disc)
-        drawCircle(Color(0xFF12060C), radius, disc)
-        drawCircle(
-            Color.White.copy(alpha = 0.22f),
-            radius * 0.72f,
-            disc,
-            style = Stroke(width = 1.4.dp.toPx()),
-        )
-        drawCircle(
-            Color.White.copy(alpha = 0.14f),
-            radius * 0.46f,
-            disc,
-            style = Stroke(width = 1.dp.toPx()),
-        )
-        drawCircle(LdColors.glow, radius * 0.16f, disc)
-        drawCircle(Color(0xFF12060C), radius * 0.045f, disc)
-        val note = size.minDimension * 0.20f
-        val head = Offset(size.width * 0.66f, size.height * 0.58f)
-        drawOval(
-            color = Color.White.copy(alpha = 0.92f),
-            topLeft = Offset(head.x - note * 0.22f, head.y - note * 0.12f),
-            size = Size(note * 0.46f, note * 0.28f),
-        )
-        drawLine(
-            color = Color.White.copy(alpha = 0.92f),
-            start = Offset(head.x + note * 0.22f, head.y),
-            end = Offset(head.x + note * 0.22f, head.y - note * 0.85f),
-            strokeWidth = note * 0.08f,
-            cap = StrokeCap.Round,
-        )
-        val flag = Path().apply {
-            moveTo(head.x + note * 0.22f, head.y - note * 0.85f)
-            quadraticBezierTo(
-                head.x + note * 0.85f,
-                head.y - note * 0.62f,
-                head.x + note * 0.28f,
-                head.y - note * 0.28f,
-            )
-        }
-        drawPath(
-            flag,
-            Color.White.copy(alpha = 0.92f),
-            style = Stroke(width = note * 0.07f, cap = StrokeCap.Round),
-        )
-        val levels = if (playing) {
-            floatArrayOf(0.55f, 0.95f, 0.42f, 0.78f, 0.5f)
-        } else {
-            floatArrayOf(0.28f, 0.46f, 0.22f, 0.36f, 0.24f)
-        }
-        val barW = size.width * 0.055f
-        val gap = size.width * 0.03f
-        val total = levels.size * barW + (levels.size - 1) * gap
-        var x = (size.width - total) / 2f
-        val base = size.height * 0.90f
-        levels.forEach { level ->
-            val barH = size.height * 0.20f * level
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.90f),
-                topLeft = Offset(x, base - barH),
-                size = Size(barW, barH),
-                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
-            )
-            x += barW + gap
-        }
     }
 }

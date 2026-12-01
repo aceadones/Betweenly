@@ -51,6 +51,7 @@ object PetReminder {
     fun fire(context: Context) {
         val app = context.applicationContext
         try {
+            if (NoticeMute.allMuted(app)) return
             val st = PetStore.state(app)
             if (st.streak <= 0 || (st.mineToday && st.theirsToday)) return
             val manager = app.getSystemService(NotificationManager::class.java) ?: return

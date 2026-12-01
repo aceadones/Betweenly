@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center_vertical|start"
+    android:orientation="vertical"
+    android:padding="12dp">
+    <View
+        android:id="@+id/cd_bar"
+        android:layout_width="28dp"
+        android:layout_height="3dp"
+        android:layout_marginBottom="8dp"
+        android:background="#FF6B87" />
+    <TextView
+        android:id="@+id/cd_num"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fontFamily="sans-serif-thin"
+        android:gravity="start|bottom"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="#FFFFFF"
+        android:autoSizeTextType="uniform"
+        android:autoSizeMinTextSize="14sp"
+        android:autoSizeMaxTextSize="200sp"
+        android:autoSizeStepGranularity="1sp"
+        android:shadowColor="#55000000" android:shadowDy="1" android:shadowRadius="4" />
+    <TextView
+        android:id="@+id/cd_unit"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-medium"
+        android:gravity="start"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="#FF6B87"
+        android:textSize="11sp"
+        android:textAllCaps="true"
+        android:letterSpacing="0.22"
+        android:shadowColor="#55000000" android:shadowDy="1" android:shadowRadius="4"
+        android:layout_marginTop="4dp" />
+    <TextView
+        android:id="@+id/cd_cap"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-light"
+        android:gravity="start"
+        android:includeFontPadding="false"
+        android:maxLines="2"
+        android:textColor="#E6FFFFFF"
+        android:textSize="13sp"
+        android:shadowColor="#55000000" android:shadowDy="1" android:shadowRadius="4"
+        android:layout_marginTop="2dp" />
+</LinearLayout>

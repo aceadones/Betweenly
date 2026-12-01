@@ -13,6 +13,10 @@ import androidx.compose.foundation.content.TransferableContent
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -44,9 +48,22 @@ fun ChatInputField(
     onKeyboardSend: () -> Unit,
     onImage: (ByteArray, String) -> Unit,
     modifier: Modifier = Modifier,
+    focusTick: Int = 0,
 ) {
     val context = LocalContext.current
     val image = rememberUpdatedState(onImage)
+    val field = remember { arrayOfNulls<EditText>(1) }
+    // A reply (swipe or menu) bumps the tick: focus the field and open the keyboard.
+    LaunchedEffect(focusTick) {
+        if (focusTick <= 0) return@LaunchedEffect
+        // One frame so the field is laid out and attached after the reply bar appears.
+        withFrameNanos { }
+        val edit = field[0] ?: return@LaunchedEffect
+        if (edit.requestFocus()) {
+            context.getSystemService(InputMethodManager::class.java)
+                ?.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
     AndroidView(
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -79,6 +96,7 @@ fun ChatInputField(
             }
         },
         update = { edit ->
+            field[0] = edit
             edit.onTextChanged = onText
             edit.onKeyboardSend = onKeyboardSend
             edit.onImage = image.value

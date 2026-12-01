@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_bg_title">App background</string>
+    <string name="app_bg_help">Put one of your photos behind the whole app. It stays on this phone and is never sent.</string>
+    <string name="app_bg_choose">Choose photo</string>
+    <string name="app_bg_change">Change photo</string>
+    <string name="app_bg_reset">Reset to default</string>
+    <string name="app_bg_blur">Blur</string>
+    <string name="app_bg_dim">Dim</string>
+    <string name="app_bg_failed">Could not use that photo.</string>
+    <string name="app_bg_default_label">Default background</string>
+    <string name="update_progress_try">Trying again (%1$d of %2$d)</string>
+    <string name="update_failed_reason">Update failed: %1$s</string>
+    <string name="update_reason_network">No connection. Tap to try again.</string>
+    <string name="update_reason_server">The update server did not answer. Tap to try again.</string>
+    <string name="update_reason_hash">The download was damaged. Tap to try again.</string>
+    <string name="update_reason_signer">This file is not signed by the same developer, so it was not installed.</string>
+    <string name="update_downloading_pct">Downloading %1$d%%</string>
+    <string name="update_verifying">Checking the file</string>
+</resources>

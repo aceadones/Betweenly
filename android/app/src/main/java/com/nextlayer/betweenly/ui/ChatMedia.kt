@@ -537,6 +537,21 @@ object ChatMedia {
     }
 
     private fun thumbBase64(src: Bitmap): String {
+        // A picture with a see-through background (a sticker) keeps it: a JPEG preview would turn it black.
+        if (src.hasAlpha()) {
+            var e = min(160, max(src.width, src.height)).coerceAtLeast(1)
+            while (e >= 48) {
+                val scaled = if (max(src.width, src.height) <= e) src else scaleDown(src, e)
+                try {
+                    val out = java.io.ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    if (out.size() <= THUMB_MAX) return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                } finally {
+                    if (scaled !== src && !scaled.isRecycled) scaled.recycle()
+                }
+                e = e * 3 / 4
+            }
+        }
         var edge = min(240, max(src.width, src.height)).coerceAtLeast(1)
         var guard = 0
         while (guard < 5) {

@@ -297,6 +297,13 @@ fun TrackScreen(onBack: () -> Unit) {
 @Composable
 private fun PartnerBattery(loc: PartnerLoc, now: Long) {
     val context = LocalContext.current
+    partnerLocalTime(context, now)?.let {
+        Text(
+            stringResource(R.string.partner_sheet_time, it),
+            style = MaterialTheme.typography.bodyMedium,
+            color = LdColors.onGlass,
+        )
+    }
     val seenAt = batterySeenAt(loc.bat, loc.batSeen, loc.lastSeen)
     val fresh = loc.bat in 0..100 && !batteryIsStale(seenAt, now)
     Text(

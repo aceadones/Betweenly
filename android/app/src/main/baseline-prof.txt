@@ -1,0 +1,10 @@
+# Startup profile: tells Android to pre-compile the app and Compose so a cold
+# open (after the system closed the app) is fast. Wildcards cover everything.
+HSPLcom/nextlayer/betweenly/**;->**(**)**
+HSPLandroidx/compose/**;->**(**)**
+HSPLandroidx/activity/**;->**(**)**
+HSPLandroidx/lifecycle/**;->**(**)**
+HSPLandroidx/core/**;->**(**)**
+HSPLkotlinx/coroutines/**;->**(**)**
+Lcom/nextlayer/betweenly/**;
+Landroidx/compose/**;

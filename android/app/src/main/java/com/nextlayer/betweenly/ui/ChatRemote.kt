@@ -15,7 +15,7 @@ import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.cancellation.CancellationException
 
 /** One GIF. [previewUrl] is the grid thumb. [sendUrl] is the file we encrypt. */
-class GifHit(val id: String, val previewUrl: String, val sendUrl: String)
+class GifHit(val id: String, val previewUrl: String, val sendUrl: String, val smallUrl: String = "", val animUrl: String = "")
 
 /** One page from a GIF search. [hasNext] is false when the provider says to stop. */
 class GifPage(val hits: List<GifHit>, val hasNext: Boolean)
@@ -28,7 +28,7 @@ interface GifProvider {
     fun ready(): Boolean
 
     /** Null when the request failed. An empty page is a real answer. */
-    suspend fun load(context: Context, query: String, page: Int): GifPage?
+    suspend fun load(context: Context, query: String, page: Int, stickers: Boolean = false): GifPage?
 
     suspend fun bytes(url: String, max: Int): ByteArray?
 }
@@ -48,14 +48,15 @@ class KlipyProvider : GifProvider {
 
     override fun ready(): Boolean = BuildConfig.KLIPY_API_KEY.isNotEmpty()
 
-    override suspend fun load(context: Context, query: String, page: Int): GifPage? = withContext(Dispatchers.IO) {
+    override suspend fun load(context: Context, query: String, page: Int, stickers: Boolean): GifPage? = withContext(Dispatchers.IO) {
         val key = BuildConfig.KLIPY_API_KEY
         if (key.isEmpty() || !key.matches(KEY)) return@withContext GifPage(emptyList(), false)
         val term = query.filter { it >= ' ' }.trim().take(40)
         val index = page.coerceAtLeast(1)
-        val cacheKey = "$term#$index"
+        val cacheKey = (if (stickers) "s:" else "g:") + "$term#$index"
         synchronized(lock) { pages[cacheKey] }?.let { return@withContext it }
-        val path = if (term.isEmpty()) "gifs/trending" else "gifs/search"
+        val kind = if (stickers) "stickers" else "gifs"
+        val path = if (term.isEmpty()) "$kind/trending" else "$kind/search"
         val q = if (term.isEmpty()) "" else "&q=" + URLEncoder.encode(term, "UTF-8")
         val customer = URLEncoder.encode(customerId(context), "UTF-8")
         // DATA-FLOW: the search term (empty for trending) and a random per-install customer id
@@ -64,7 +65,7 @@ class KlipyProvider : GifProvider {
         val url = "https://api.klipy.com/api/v1/" + key + "/" + path +
             "?page=" + index + "&per_page=24&customer_id=" + customer + q
         val body = httpsBytes(url, 512 * 1024, "application/json") ?: return@withContext null
-        val parsed = parse(body)
+        val parsed = parse(body, stickers)
         synchronized(lock) { pages[cacheKey] = parsed }
         parsed
     }
@@ -80,7 +81,7 @@ class KlipyProvider : GifProvider {
         data
     }
 
-    private fun parse(body: ByteArray): GifPage {
+    private fun parse(body: ByteArray, stickers: Boolean): GifPage {
         val root = try {
             JSONObject(String(body, Charsets.UTF_8))
         } catch (_: Exception) {
@@ -94,21 +95,69 @@ class KlipyProvider : GifProvider {
         for (i in 0 until list.length()) {
             val item = list.optJSONObject(i) ?: continue
             val file = item.optJSONObject("file") ?: continue
-            val preview = fileUrl(file, "sm") ?: fileUrl(file, "xs") ?: continue
-            val send = fileUrl(file, "md") ?: fileUrl(file, "hd") ?: preview
+            val preview = fileUrl(file, "sm", stickers) ?: fileUrl(file, "xs", stickers) ?: continue
+            // A sticker is previewed as its still picture but sent as the animated one (webp, else gif) when it has one.
+            val send = (if (stickers) animatedUrl(file) else null)
+                ?: fileUrl(file, "md", stickers) ?: fileUrl(file, "hd", stickers) ?: preview
             if (!preview.startsWith("https://") || !send.startsWith("https://")) continue
             val id = when (val raw = item.opt("id")) {
                 null, JSONObject.NULL -> ""
                 else -> raw.toString()
             }.ifBlank { item.optString("slug") }.ifBlank { preview }
-            out.add(GifHit(id, preview, send))
+            val small = if (stickers) smallAnimatedUrl(file) else ""
+            val anim = if (stickers) gridAnimatedUrl(file) else ""
+            out.add(GifHit(id, preview, send, small, anim))
         }
         return GifPage(out, hasNext)
     }
 
+    /** The small animated webp (else gif) shown in the search grid so stickers move. Capped so a page stays light. */
+    private fun gridAnimatedUrl(file: JSONObject): String {
+        for (size in arrayOf("xs", "sm")) {
+            val bucket = file.optJSONObject(size) ?: continue
+            for (type in arrayOf("webp", "gif")) {
+                val o = bucket.optJSONObject(type) ?: continue
+                val u = o.optString("url")
+                if (u.startsWith("https://") && o.optInt("size", 0) in 1..160_000) return u
+            }
+        }
+        return ""
+    }
+
+    /** The extra-small animated webp (about 10 to 50 KB), small enough to ride inside a mood record. */
+    private fun smallAnimatedUrl(file: JSONObject): String {
+        val bucket = file.optJSONObject("xs") ?: return ""
+        for (type in arrayOf("webp", "gif")) {
+            val o = bucket.optJSONObject(type) ?: continue
+            val u = o.optString("url")
+            if (u.startsWith("https://") && o.optInt("size", 0) in 1..36_000) return u
+        }
+        return ""
+    }
+
+    /** The medium animated webp (transparent, small), else the medium gif. Null when the sticker has neither. */
+    private fun animatedUrl(file: JSONObject): String? {
+        for (size in arrayOf("md", "sm")) {
+            val bucket = file.optJSONObject(size) ?: continue
+            for (type in arrayOf("webp", "gif")) {
+                val u = bucket.optJSONObject(type)?.optString("url").orEmpty()
+                if (u.startsWith("https://")) return u
+            }
+        }
+        return null
+    }
+
     /** Prefer gif, then webp, inside one size bucket. Missing buckets are skipped. */
-    private fun fileUrl(file: JSONObject, size: String): String? {
+    private fun fileUrl(file: JSONObject, size: String, stickers: Boolean = false): String? {
         val bucket = file.optJSONObject(size) ?: return null
+        if (stickers) {
+            // Stickers: the still picture first (small, transparent), then the animated one.
+            for (type in arrayOf("png", "webp", "gif")) {
+                val u = bucket.optJSONObject(type)?.optString("url").orEmpty()
+                if (u.startsWith("https://")) return u
+            }
+            return null
+        }
         val gif = bucket.optJSONObject("gif")?.optString("url").orEmpty()
         if (gif.startsWith("https://")) return gif
         val webp = bucket.optJSONObject("webp")?.optString("url").orEmpty()

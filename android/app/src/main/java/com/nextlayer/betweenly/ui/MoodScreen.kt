@@ -1,349 +1,278 @@
 package com.nextlayer.betweenly.ui
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.delay
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.nextlayer.betweenly.AppScope
 import com.nextlayer.betweenly.R
 import com.nextlayer.betweenly.Shared
 import com.nextlayer.betweenly.SharedItem
 import com.nextlayer.betweenly.Store
+import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.YearMonth
-import java.time.format.TextStyle
-import java.util.Locale
+import java.time.ZoneId
+import java.time.ZoneOffset
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** A mood and its emoji. The key is what is stored and sent. */
-private class Mood(val key: String, val emoji: String, val label: Int)
+/** A mood and its emoji. The key is what is stored and sent. [label] is 0 for the extra emoji. */
+internal class Mood(val key: String, val emoji: String, val label: Int)
 
-private val moods = listOf(
-    Mood("happy", "😊", R.string.mood_happy),
-    Mood("love", "😍", R.string.mood_love),
-    Mood("cuddly", "🥰", R.string.mood_cuddly),
-    Mood("flirty", "😏", R.string.mood_flirty),
-    Mood("horny", "🥵", R.string.mood_horny),
-    Mood("sleepy", "😴", R.string.mood_sleepy),
-    Mood("bored", "😒", R.string.mood_bored),
-    Mood("angry", "😡", R.string.mood_angry),
-    Mood("sad", "😢", R.string.mood_sad),
-    Mood("anxious", "😰", R.string.mood_anxious),
+internal val moods = listOf(
+    Mood("happy", "\uD83D\uDE0A", R.string.mood_happy),
+    Mood("love", "\uD83D\uDE0D", R.string.mood_love),
+    Mood("cuddly", "\uD83E\uDD70", R.string.mood_cuddly),
+    Mood("flirty", "\uD83D\uDE0F", R.string.mood_flirty),
+    Mood("horny", "\uD83E\uDD75", R.string.mood_horny),
+    Mood("sleepy", "\uD83D\uDE34", R.string.mood_sleepy),
+    Mood("bored", "\uD83D\uDE12", R.string.mood_bored),
+    Mood("angry", "\uD83D\uDE21", R.string.mood_angry),
+    Mood("sad", "\uD83D\uDE22", R.string.mood_sad),
+    Mood("anxious", "\uD83D\uDE30", R.string.mood_anxious),
 )
 
-private fun moodOf(key: String?): Mood? = moods.firstOrNull { it.key == key }
+/** More emoji behind the plus. Their key is the emoji itself. */
+internal val extraEmoji: List<String> = listOf(
+    "\uD83D\uDE02", "\uD83E\uDD79", "\uD83D\uDE0E", "\uD83E\uDD17", "\uD83D\uDE18", "\uD83E\uDD12", "\uD83D\uDE2D",
+    "\uD83D\uDE44", "\uD83E\uDD14", "\uD83D\uDE24", "\uD83E\uDD71", "\uD83E\uDD29", "\uD83D\uDE0C", "\uD83D\uDE07",
+    "\uD83D\uDE2C", "\uD83E\uDD2F", "\uD83E\uDD73", "\uD83D\uDE0B", "\uD83D\uDC94", "\uD83D\uDD25", "\uD83D\uDCA4",
+    "\u2615", "\uD83C\uDF55", "\uD83C\uDFAE", "\uD83D\uDCAA", "\uD83C\uDFC3", "\uD83D\uDEC1", "\uD83C\uDF77",
+    "\uD83C\uDFAC", "\uD83C\uDF27", "\u2728", "\uD83D\uDE08", "\uD83E\uDEE0", "\uD83D\uDE35", "\uD83E\uDD2D", "\uD83E\uDEF6",
+)
+
+internal fun moodOf(key: String?): Mood? {
+    if (key.isNullOrBlank()) return null
+    // A picture sticker: widgets and month cells show a heart in its place.
+    if (MoodStickers.isSticker(key)) return Mood(key, "\uD83D\uDC9E", 0)
+    moods.firstOrNull { it.key == key }?.let { return it }
+    // Extra emoji are stored as the emoji itself. Anything with plain letters is an unknown word.
+    return if (key.none { it in 'a'..'z' || it in 'A'..'Z' }) Mood(key, key, 0) else null
+}
 
 /** The emoji for a stored mood word, for widgets and cards. */
 fun moodEmoji(key: String?): String? = moodOf(key)?.emoji
 
-/** A stored mood slot: one person, one local day, one hour (0 to 23). */
-private fun SharedItem.isSlot() = d.has("hr") && d.has("day")
+/**
+ * When a mood record happened, in epoch millis. New records carry "at". Old hourly records carry
+ * "day" and "hr" in their owner's local time, so they land half way through that hour.
+ */
+internal fun momentOf(item: SharedItem, partnerMin: Int?): Long? {
+    val at = item.d.optLong("at", 0L)
+    if (at > 0L) return at
+    val day = item.d.optString("day")
+    if (day.isEmpty() || !item.d.has("hr")) return null
+    val zone: ZoneId = if (!item.mine && partnerMin != null) ZoneOffset.ofTotalSeconds(partnerMin * 60) else ZoneId.systemDefault()
+    return try {
+        LocalDate.parse(day).atTime(item.d.optInt("hr").coerceIn(0, 23), 30).atZone(zone).toInstant().toEpochMilli()
+    } catch (_: Exception) {
+        null
+    }
+}
 
-/** The newest mood a person set on [day], by the hour it belongs to. */
-private fun latestOn(items: List<SharedItem>, day: LocalDate, mine: Boolean): String? =
-    items.filter { it.mine == mine && it.isSlot() && it.d.optString("day") == day.toString() }
-        .maxWithOrNull(compareBy({ it.d.optInt("hr") }, { it.ts }))?.d?.optString("m")
+/** The mood for a widget or card: the latest one of today. Data format is unchanged for old readers. */
+fun moodNowKey(items: List<SharedItem>, mine: Boolean): String? {
+    val zone = ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+    var best = Long.MIN_VALUE
+    var key: String? = null
+    for (it in items) {
+        if (it.mine != mine) continue
+        val m = it.d.optString("m")
+        if (m.isEmpty()) continue
+        val at = momentOf(it, null) ?: continue
+        if (Instant.ofEpochMilli(at).atZone(zone).toLocalDate() != today) continue
+        if (at >= best) { best = at; key = m }
+    }
+    return key
+}
 
-/** The mood for a widget or card: the latest of today. */
-fun moodNowKey(items: List<SharedItem>, mine: Boolean): String? = latestOn(items, LocalDate.now(), mine)
+/** Like [moodNowKey], but the whole record, so a sticker's picture can be shown. */
+fun moodNowItem(items: List<SharedItem>, mine: Boolean): SharedItem? {
+    val zone = ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+    var best = Long.MIN_VALUE
+    var out: SharedItem? = null
+    for (it in items) {
+        if (it.mine != mine) continue
+        if (it.d.optString("m").isEmpty()) continue
+        val at = momentOf(it, null) ?: continue
+        if (Instant.ofEpochMilli(at).atZone(zone).toLocalDate() != today) continue
+        if (at >= best) { best = at; out = it }
+    }
+    return out
+}
+
+/** The previous day stays editable until 2 am of the next day. */
+private fun canEditDay(day: LocalDate, today: LocalDate, hourNow: Int): Boolean =
+    day == today || (day == today.minusDays(1) && hourNow < 2)
 
 /**
- * A mood timeline. Each day runs from 12 am to 12 am in 24 hourly slots, yours and your partner's side
- * by side. Tap an emoji and it is registered in the current hour; choosing another in the same hour
- * replaces it, and you can remove it. The month view shows each day's latest mood for both of you.
+ * The mood timeline. One day runs from 12 am to 12 am in my time, with her local time beside it. Each
+ * tap on an emoji sticks a sticker at the exact moment; your stickers sit in your lane and hers in hers.
+ * Swipe or use the arrows to change day. Today is the newest day, and the day before stays editable
+ * until 2 am. Only the timeline card scrolls, and it opens on the current time.
  *
- * DATA-FLOW: a day, an hour and a mood word, encrypted, to the partner via the relay.
+ * DATA-FLOW: a mood word and a timestamp (plus the old day and hour fields), encrypted, to the partner via the relay.
  */
 @Composable
 fun MoodScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val items by rememberShared("mood")
-    val today = LocalDate.now()
-    var nowHour by remember { mutableStateOf(LocalTime.now().hour) }
+    val zone = remember { ZoneId.systemDefault() }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000)
-            nowHour = LocalTime.now().hour
+            nowMs = System.currentTimeMillis()
         }
     }
-    var month by remember { mutableStateOf(YearMonth.from(today)) }
+    val nowZ = Instant.ofEpochMilli(nowMs).atZone(zone)
+    val today = nowZ.toLocalDate()
+    val partnerMin = remember(nowMs / 60_000) { Store.partnerTzMinutes(context) }
+    // Minutes her clock is ahead of mine (negative when behind). Null until her time zone is known.
+    val diffMin: Int? = partnerMin?.let { it - zone.rules.getOffset(Instant.ofEpochMilli(nowMs)).totalSeconds / 60 }
+
     var picked by remember { mutableStateOf(today) }
-    var dayView by remember { mutableStateOf(true) }
-    var selHr by remember { mutableStateOf<Int?>(null) }
+    var monthOpen by remember { mutableStateOf(false) }
+    var month by remember { mutableStateOf(YearMonth.from(today)) }
+    var info by remember { mutableStateOf<String?>(null) }
     val me = Store.myName(context).ifBlank { stringResource(R.string.you) }
     val her = Store.partnerName(context).ifBlank { stringResource(R.string.partner_default) }
 
-    fun slot(day: LocalDate, hr: Int, mine: Boolean): SharedItem? =
-        items.filter { it.mine == mine && it.isSlot() && it.d.optString("day") == day.toString() && it.d.optInt("hr") == hr }
-            .maxByOrNull { it.ts }
+    val stickers = remember(items, partnerMin) { buildStickers(items, partnerMin, zone) }
+    val editable = canEditDay(picked, today, nowZ.hour)
 
-    val effHr = selHr ?: if (picked == today) nowHour else 12
-    val canEdit = picked < today || (picked == today && effHr <= nowHour)
+    fun go(day: LocalDate) {
+        if (day > today || day == picked) return
+        picked = day
+        info = null
+    }
+    val goUpdated = rememberUpdatedState<(Int) -> Unit> { step -> go(picked.plusDays(step.toLong())) }
 
-    fun setMood(key: String?) {
-        if (!canEdit) return
-        val existing = slot(picked, effHr, true)
-        AppScope.scope.launch {
-            if (key == null) {
-                items.filter { it.mine && it.isSlot() && it.d.optString("day") == picked.toString() && it.d.optInt("hr") == effHr }
-                    .forEach { Shared.remove(context, "mood", it.id) }
-            } else {
-                val d = JSONObject().put("day", picked.toString()).put("hr", effHr).put("m", key)
-                Shared.put(context, "mood", existing?.id, d)
-            }
-        }
+    fun add(key: String, img: String? = null) {
+        if (!editable) return
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        val at = if (picked == today) System.currentTimeMillis()
+        else picked.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 60_000L
+        val z = Instant.ofEpochMilli(at).atZone(zone)
+        val d = JSONObject().put("m", key).put("at", at).put("day", z.toLocalDate().toString()).put("hr", z.hour)
+        if (img != null) d.put("img", img)
+        AppScope.scope.launch { Shared.put(context, "mood", null, d) }
+    }
+
+    fun remove(s: Sticker) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        info = null
+        AppScope.scope.launch { Shared.remove(context, "mood", s.id) }
     }
 
     FeatureScaffold(stringResource(R.string.mood_title), onBack) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(true to R.string.mood_day, false to R.string.mood_month).forEach { (isDay, label) ->
-                    val on = dayView == isDay
-                    Text(
-                        stringResource(label),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (on) LdColors.primary else Color(0x14808080))
-                            .clickable { dayView = isDay }
-                            .padding(vertical = 10.dp),
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (on) Color.White else LdColors.colors.ink,
-                    )
-                }
-            }
-            if (dayView) {
-            val current = slot(picked, effHr, true)?.d?.optString("m")
-            Text(
-                stringResource(R.string.mood_for_hour, hourLabel(effHr)),
-                style = MaterialTheme.typography.titleMedium,
-                color = LdColors.colors.ink,
+            MoodDateBar(
+                day = picked,
+                today = today,
+                monthOpen = monthOpen,
+                onPrev = { go(picked.minusDays(1)) },
+                onNext = { go(picked.plusDays(1)) },
+                onToggleMonth = { month = YearMonth.from(picked); monthOpen = !monthOpen },
             )
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                moods.forEach { m ->
-                    val on = current == m.key
-                    val scale by animateFloatAsState(if (on) 1.12f else 1f, Motion.spring(), label = "moodScale")
-                    Column(
-                        Modifier
-                            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (canEdit) 1f else 0.4f }
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (on) Color(0x33D62448) else Color(0x14808080))
-                            .then(if (on) Modifier.border(2.dp, LdColors.primary, RoundedCornerShape(16.dp)) else Modifier)
-                            .clickable(enabled = canEdit) { setMood(if (on) null else m.key) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(m.emoji, style = MaterialTheme.typography.headlineSmall)
-                        Text(stringResource(m.label), style = MaterialTheme.typography.labelSmall, color = LdColors.colors.ink)
-                    }
-                }
-            }
-            if (current != null && canEdit) {
-                Text(
-                    stringResource(R.string.mood_remove),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { setMood(null) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = LdColors.primary,
-                )
-            }
-            }
-            if (dayView) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "‹",
-                        modifier = Modifier.clickable { picked = picked.minusDays(1); selHr = null }.padding(horizontal = 14.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = LdColors.colors.ink,
-                    )
-                    Text(
-                        picked.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) + ", " + picked.dayOfMonth + " " +
-                            picked.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
-                        modifier = Modifier.weight(1f),
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = LdColors.colors.ink,
-                    )
-                    Text(
-                        "›",
-                        modifier = Modifier
-                            .clickable(enabled = picked < today) { picked = picked.plusDays(1); selHr = null }
-                            .padding(horizontal = 14.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = if (picked < today) LdColors.colors.ink else LdColors.colors.inkMuted,
-                    )
-                }
-                Row(Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.weight(0.8f))
-                    Text(me, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge, color = LdColors.colors.inkMuted, maxLines = 1)
-                    Text(her, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge, color = LdColors.colors.inkMuted, maxLines = 1)
-                }
-                Column(
-                    Modifier.fillMaxWidth().ldGlass(RoundedCornerShape(LdRadius.card)).padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    for (hr in 0..23) {
-                        val future = picked > today || (picked == today && hr > nowHour)
-                        val a = moodOf(slot(picked, hr, true)?.d?.optString("m"))
-                        val b = moodOf(slot(picked, hr, false)?.d?.optString("m"))
-                        val sel = hr == effHr
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) Color(0x26D62448) else Color.Transparent)
-                                .then(if (picked == today && hr == nowHour) Modifier.border(1.5.dp, LdColors.primary, RoundedCornerShape(10.dp)) else Modifier)
-                                .clickable(enabled = !future) { selHr = hr },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                hourLabel(hr),
-                                Modifier.weight(0.8f).padding(start = 8.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (future) LdColors.onGlassMuted.copy(alpha = 0.4f) else LdColors.onGlassMuted,
-                            )
-                            Text(a?.emoji ?: "·", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge, color = LdColors.onGlass)
-                            Text(b?.emoji ?: "·", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge, color = LdColors.onGlass)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(90.dp))
-            } else {
-                MonthGrid(
+            MoodChooser(enabled = editable, onPick = { k, img -> add(k, img) })
+            Text(
+                info ?: stringResource(if (editable) R.string.mood_hint else R.string.mood_read_only),
+                style = MaterialTheme.typography.labelMedium,
+                color = LdColors.colors.inkMuted,
+                maxLines = 1,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            )
+            if (monthOpen) {
+                MoodMonthPanel(
                     month = month,
                     today = today,
                     picked = picked,
+                    stickers = stickers,
+                    zone = zone,
                     onMonth = { month = it },
-                    onPick = { picked = it; selHr = null; dayView = true },
-                    mood = { day, mine -> moodOf(latestOn(items, day, mine)) },
+                    onPick = { go(it); monthOpen = false },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
-                Spacer(Modifier.height(90.dp))
-            }
-        }
-    }
-}
-
-private fun hourLabel(hr: Int): String = "%02d:00".format(hr)
-
-@Composable
-private fun MonthGrid(
-    month: YearMonth,
-    today: LocalDate,
-    picked: LocalDate,
-    onMonth: (YearMonth) -> Unit,
-    onPick: (LocalDate) -> Unit,
-    mood: (LocalDate, Boolean) -> Mood?,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "‹",
-            modifier = Modifier.clickable { onMonth(month.minusMonths(1)) }.padding(horizontal = 14.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.headlineMedium,
-            color = LdColors.colors.ink,
-        )
-        Text(
-            month.month.getDisplayName(TextStyle.FULL, Locale.getDefault()) + " " + month.year,
-            modifier = Modifier.weight(1f),
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.titleMedium,
-            color = LdColors.colors.ink,
-        )
-        Text(
-            "›",
-            modifier = Modifier.clickable { onMonth(month.plusMonths(1)) }.padding(horizontal = 14.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.headlineMedium,
-            color = LdColors.colors.ink,
-        )
-    }
-    Row(Modifier.fillMaxWidth()) {
-        for (i in 0..6) {
-            val dow = java.time.DayOfWeek.of((i + 6) % 7 + 1)
-            Text(
-                dow.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.labelSmall,
-                color = LdColors.colors.inkMuted,
-            )
-        }
-    }
-    val lead = month.atDay(1).dayOfWeek.value % 7 // Sunday first
-    val rows = (lead + month.lengthOfMonth() + 6) / 7
-    Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (r in 0 until rows) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (c in 0..6) {
-                    val n = r * 7 + c - lead + 1
-                    if (n < 1 || n > month.lengthOfMonth()) {
-                        Box(Modifier.weight(1f).aspectRatio(0.72f))
-                    } else {
-                        val day = month.atDay(n)
-                        Column(
-                            Modifier
-                                .weight(1f)
-                                .aspectRatio(0.72f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (day == picked) Color(0x33D62448) else Color(0x10808080))
-                                .then(if (day == today) Modifier.border(1.5.dp, LdColors.primary, RoundedCornerShape(10.dp)) else Modifier)
-                                .clickable { onPick(day) }
-                                .padding(vertical = 3.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.SpaceEvenly,
-                        ) {
-                            Text("$n", style = MaterialTheme.typography.labelSmall, color = LdColors.colors.inkMuted)
-                            Text(mood(day, true)?.emoji ?: "·", style = MaterialTheme.typography.bodyMedium)
-                            Text(mood(day, false)?.emoji ?: "·", style = MaterialTheme.typography.bodyMedium)
-                        }
+            } else {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .pointerInput(Unit) {
+                            var acc = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { acc = 0f },
+                                onDragEnd = {
+                                    if (acc > 90f) goUpdated.value(-1) else if (acc < -90f) goUpdated.value(1)
+                                    acc = 0f
+                                },
+                                onDragCancel = { acc = 0f },
+                            ) { _, dx -> acc += dx }
+                        },
+                ) {
+                    AnimatedContent(
+                        targetState = picked,
+                        transitionSpec = {
+                            val d = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(tween<IntOffset>(Motion.MED)) { it / 6 * d } + fadeIn(tween(Motion.MED))) togetherWith
+                                (slideOutHorizontally(tween<IntOffset>(Motion.FAST)) { -it / 6 * d } + fadeOut(tween(Motion.FAST)))
+                        },
+                        label = "moodDay",
+                    ) { day ->
+                        MoodTimeline(
+                            day = day,
+                            today = today,
+                            nowMs = nowMs,
+                            zone = zone,
+                            diffMin = diffMin,
+                            stickers = stickers,
+                            meName = me,
+                            herName = her,
+                            editable = canEditDay(day, today, nowZ.hour),
+                            onInfo = { info = it },
+                            onRemove = { remove(it) },
+                        )
                     }
                 }
             }
+            Box(Modifier.padding(bottom = 8.dp))
         }
     }
 }

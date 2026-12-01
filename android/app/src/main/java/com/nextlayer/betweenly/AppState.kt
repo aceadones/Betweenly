@@ -17,6 +17,10 @@ object AppState {
     @Volatile
     var chatOpen: Boolean = false
 
+    /** True while the Reels tab is on screen (the Reels tab setting). */
+    @Volatile
+    var reelsOpen: Boolean = false
+
     /**
      * While true, [MainActivity] pulls the inbox every 2 seconds instead of 5.
      * Duet sets this for a listen-together session. It carries no message contents.

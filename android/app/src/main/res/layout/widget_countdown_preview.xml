@@ -2,28 +2,34 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_solid"
+    android:background="@drawable/widget_bg_rose"
     android:gravity="center"
     android:orientation="vertical"
     android:padding="12dp">
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-medium"
+        android:includeFontPadding="false"
+        android:text="UNTIL WE MEET"
+        android:textColor="#CCFFFFFF"
+        android:textSize="10sp"
+        android:letterSpacing="0.16" />
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-black"
+        android:includeFontPadding="false"
         android:text="42"
         android:textColor="#FFFFFF"
-        android:textSize="44sp"
-        android:textStyle="bold" />
+        android:textSize="64sp" />
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="days to go"
-        android:textColor="#FFFFFF"
-        android:textSize="16sp" />
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:text="Until we meet"
-        android:textColor="#E6FFFFFF"
-        android:textSize="11sp" />
+        android:fontFamily="sans-serif-medium"
+        android:includeFontPadding="false"
+        android:text="DAYS"
+        android:textColor="#FFC9D4"
+        android:textSize="12sp"
+        android:letterSpacing="0.22" />
 </LinearLayout>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Activity hub sections -->
+    <string name="act_sec_today">Today</string>
+    <string name="act_sec_create">Create together</string>
+    <string name="act_sec_play">Play</string>
+    <string name="act_sec_plan">Plan</string>
+    <string name="act_mood_today">Mood today</string>
+    <string name="act_cd_none">Set a date</string>
+    <string name="act_cd_to_go">to go</string>
+    <string name="act_cd_since_met">together</string>
+    <string name="act_cd_since_last">since we met</string>
+
+    <!-- Photo frame is now called Moments -->
+    <string name="moments_title">Moments</string>
+    <string name="moments_card_sub">Post photos for each other</string>
+    <string name="moments_photo_cd">Moment photo</string>
+
+    <!-- Touch -->
+    <string name="touch_sending">Sending…</string>
+    <string name="touch_sent_to">Sent to %s</string>
+    <string name="touch_failed">Could not send. Try again.</string>
+    <string name="touch_trace_empty">Your rhythm shows here</string>
+    <string name="touch_partner_pulse">%s is sending a heartbeat</string>
+    <string name="touch_heart_cd">Heart. Press and release to send a heartbeat.</string>
+
+    <!-- X and O -->
+    <string name="xo_score_cd">%1$s has %2$d wins</string>
+    <string name="xo_board_cd">X and O board</string>
+    <string name="act_mood_empty">How do you feel? Tap to add</string>
+</resources>

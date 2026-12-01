@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mood_now">Now</string>
+    <string name="mood_today">Today</string>
+    <string name="mood_yesterday">Yesterday</string>
+    <string name="mood_hint">Tap an emoji to stick it at this moment. Hold yours to remove it.</string>
+    <string name="mood_read_only">This day is read only.</string>
+    <string name="mood_more">More emoji</string>
+    <string name="mood_prev_day">Previous day</string>
+    <string name="mood_next_day">Next day</string>
+    <string name="mood_pick_day">Pick a day</string>
+    <string name="mood_removed">Removed</string>
+    <string name="mood_her_time_fmt">%1$s there</string>
+    <string name="mood_stickers">Stickers</string>
+    <string name="mood_stickers_search">Search stickers</string>
+</resources>
