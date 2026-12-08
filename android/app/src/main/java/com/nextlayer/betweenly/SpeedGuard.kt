@@ -19,7 +19,9 @@ object SpeedGuard {
     private const val COOLDOWN_MS = 5 * 60_000L
     val choices = listOf(0, 60, 80, 100, 120)
 
+    private const val OVER_MS = 60_000L
     @Volatile private var lastAlertAt = 0L
+    @Volatile private var overSince = 0L
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -43,10 +45,19 @@ object SpeedGuard {
     /** Called with each live fix on the phone that is moving. */
     fun check(context: Context, loc: Location) {
         val limit = myLimit(context)
-        if (limit <= 0 || !loc.hasSpeed()) return
+        if (limit <= 0 || !loc.hasSpeed()) {
+            overSince = 0L
+            return
+        }
         val kmh = (loc.speed * 3.6f).toInt()
         val now = System.currentTimeMillis()
-        if (kmh <= limit || now - lastAlertAt < COOLDOWN_MS) return
+        if (kmh <= limit) {
+            overSince = 0L
+            return
+        }
+        // Only after a full minute over the limit, then once every 5 minutes while still over it.
+        if (overSince == 0L) overSince = now
+        if (now - overSince < OVER_MS || now - lastAlertAt < COOLDOWN_MS) return
         lastAlertAt = now
         val app = context.applicationContext
         AppScope.scope.launch {

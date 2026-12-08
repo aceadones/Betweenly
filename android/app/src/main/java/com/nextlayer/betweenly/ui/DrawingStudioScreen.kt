@@ -1873,7 +1873,7 @@ private suspend fun loadBoardInto(app: android.content.Context, model: DrawingVi
         if (ok) return false
     }
     val (loaded, failed) = withContext(Dispatchers.IO) {
-        val file = DrawStore.mineFile(app, true)
+        val file = DrawStore.mineFile(app, true) ?: if (model.side >= 0 && DrawStore.board(app) == 0) DrawStore.legacySeparate(app) else null
         if (file == null) {
             null to false
         } else {

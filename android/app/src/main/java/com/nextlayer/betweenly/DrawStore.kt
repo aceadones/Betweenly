@@ -871,6 +871,9 @@ object DrawStore {
     private fun layerFile(context: Context, name: String): File =
         File(sharedFolder(context), name)
 
+    /** The canvas from before drawings became shared-only. Still on disk; the studio opens it when no shared canvas exists yet. */
+    fun legacySeparate(context: Context): File? = synchronized(lock) { separateFile(context).takeIf { it.exists() && it.length() > 0L } }
+
     private fun separateFile(context: Context): File =
         File(root(context), SEPARATE)
 

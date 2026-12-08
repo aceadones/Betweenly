@@ -589,7 +589,7 @@ object ChatStore {
             if (fid.length != 32 || key.isEmpty()) return@withLock null
             failedMut.update { it - safe }
             val plain = try {
-                FileTransfer.downloadParts(context, message.json)
+                FileTransfer.download(context, fid, key)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

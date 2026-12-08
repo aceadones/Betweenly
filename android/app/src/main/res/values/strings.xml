@@ -194,7 +194,7 @@
     <string name="chat_autosave">Save photos and videos to my gallery automatically</string>
     <string name="chat_autosave_help">Photos and videos only. Stickers, GIFs, and other files stay in the chat. Off unless you turn it on.</string>
     <string name="chat_too_large">Too large; record at lower quality</string>
-    <string name="chat_file_too_large">That file is too large (max 64 MB).</string>
+    <string name="chat_file_too_large">That file is too large (max 20 MB).</string>
     <string name="chat_attach_failed">Could not read that attachment.</string>
     <string name="chat_send_failed">Could not send. Hold the message to retry.</string>
     <string name="chat_copy">Copy</string>

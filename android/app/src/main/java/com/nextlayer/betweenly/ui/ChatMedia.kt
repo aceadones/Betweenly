@@ -56,7 +56,7 @@ sealed class ReadBytes {
 object ChatMedia {
     const val MAX_EDGE = 3072
     const val JPEG_QUALITY = 88
-    const val MAX_BYTES = 64 * 1024 * 1024 // a video up to about 5 minutes; sent in 16 MB parts
+    const val MAX_BYTES = 20 * 1024 * 1024
     private const val THUMB_MAX = 8 * 1024
     private const val TINY_BYTES = 300 * 1024
     private val ISO = Charset.forName("ISO-8859-1")
