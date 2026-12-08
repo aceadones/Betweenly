@@ -473,15 +473,13 @@ object ChatController {
                         note(R.string.chat_send_failed)
                         return@launch
                     }
-                    val uploaded = FileTransfer.upload(context, plain)
+                    val uploaded = FileTransfer.uploadParts(context, plain)
                     if (uploaded == null) {
                         ChatStore.setStatus(context, id, ChatStore.FAILED)
                         note(R.string.chat_send_failed)
                         return@launch
                     }
-                    json.put("fid", uploaded.first)
-                    json.put("key", uploaded.second)
-                    json.put("size", plain.size)
+                    FileTransfer.putParts(json, uploaded, plain.size)
                 }
                 if (skipSend(context, id)) return@launch
                 if (!fit(json)) {
@@ -748,7 +746,7 @@ object ChatController {
             com.nextlayer.betweenly.StickerStore.add(context, com.nextlayer.betweenly.StickerStore.Shelf.Recent, prepared.bytes, prepared.mime, prepared.kind)
         }
         val uploaded = try {
-            FileTransfer.upload(context, prepared.bytes)
+            FileTransfer.uploadParts(context, prepared.bytes)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -760,9 +758,7 @@ object ChatController {
             note(R.string.chat_send_failed)
             return
         }
-        json.put("fid", uploaded.first)
-        json.put("key", uploaded.second)
-        json.put("size", prepared.bytes.size)
+        FileTransfer.putParts(json, uploaded, prepared.bytes.size)
         if (skipSend(context, id)) return
         if (!fit(json)) {
             if (skipSend(context, id)) return

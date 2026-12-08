@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notif_speed">Going %1$s km/h, over the limit you set</string>
+    <string name="speed_limit_title">Alert me when they go faster than (km/h)</string>
+    <string name="speed_limit_off">Off</string>
+</resources>

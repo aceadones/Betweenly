@@ -3,6 +3,11 @@ package com.nextlayer.betweenly.ui
 import androidx.compose.runtime.collectAsState
 import android.app.Activity
 import android.content.Context
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.launch
+import com.nextlayer.betweenly.SpeedGuard
 import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -288,7 +293,44 @@ fun TrackScreen(onBack: () -> Unit) {
                         hintColor = LdColors.onGlassMuted,
                     )
                 }
+                SpeedLimitRow()
                 RingButton(snackbar, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedLimitRow() {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var limit by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(SpeedGuard.partnerLimit(context)) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            stringResource(R.string.speed_limit_title),
+            style = MaterialTheme.typography.labelLarge,
+            color = LdColors.onGlassMuted,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SpeedGuard.choices.forEach { v ->
+                val on = v == limit
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (on) LdColors.onGlass else Color.Transparent)
+                        .border(1.dp, LdColors.onGlassMuted, RoundedCornerShape(50))
+                        .clickable {
+                            limit = v
+                            scope.launch { SpeedGuard.setPartnerLimit(context, v) }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        if (v == 0) stringResource(R.string.speed_limit_off) else v.toString(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (on) Color.Black else LdColors.onGlass,
+                    )
+                }
             }
         }
     }

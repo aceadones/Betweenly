@@ -195,6 +195,7 @@ class LiveLocationService : Service() {
 
     private fun onFix(loc: Location) {
         lastFix = loc
+        SpeedGuard.check(applicationContext, loc)
         val now = System.currentTimeMillis()
         if (!shouldSend(loc, now)) return
         lastLat = loc.latitude

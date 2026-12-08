@@ -30,6 +30,9 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 object FileTransfer {
     private const val MAX_FILE = 24 * 1024 * 1024
+
+    /** One relay file holds up to 24 MB. A bigger attachment (a long video) is cut into parts this size. */
+    const val CHUNK = 16 * 1024 * 1024
     private const val CONNECT_MS = 30_000
     private const val READ_MS = 120_000
     private const val USER_AGENT = "Betweenly"
@@ -77,6 +80,51 @@ object FileTransfer {
             return@withContext null
         }
         null
+    }
+
+    /**
+     * Uploads [plain] in parts of [CHUNK] bytes, each sealed with its own key, so a long video fits
+     * the relay's file limit. The first pair goes in the message as fid/key and the rest as "more".
+     * Null when any part fails.
+     */
+    suspend fun uploadParts(context: Context, plain: ByteArray): List<Pair<String, String>>? {
+        if (plain.size <= CHUNK) return upload(context, plain)?.let { listOf(it) }
+        val out = ArrayList<Pair<String, String>>()
+        var at = 0
+        while (at < plain.size) {
+            val end = minOf(plain.size, at + CHUNK)
+            val part = upload(context, plain.copyOfRange(at, end)) ?: return null
+            out.add(part)
+            at = end
+        }
+        return out
+    }
+
+    /** Puts [parts] into a message JSON: the first as fid/key, the rest as a "more" list. */
+    fun putParts(json: org.json.JSONObject, parts: List<Pair<String, String>>, total: Int) {
+        json.put("fid", parts[0].first)
+        json.put("key", parts[0].second)
+        json.put("size", total)
+        json.remove("more")
+        if (parts.size > 1) {
+            val more = org.json.JSONArray()
+            for (i in 1 until parts.size) more.put(org.json.JSONArray().put(parts[i].first).put(parts[i].second))
+            json.put("more", more)
+        }
+    }
+
+    /** Downloads the first part and any "more" parts of a message and joins them. */
+    suspend fun downloadParts(context: Context, json: org.json.JSONObject): ByteArray? {
+        val first = download(context, json.optString("fid").trim().lowercase(), json.optString("key")) ?: return null
+        val more = json.optJSONArray("more") ?: return first
+        val out = java.io.ByteArrayOutputStream(first.size * (more.length() + 1))
+        out.write(first)
+        for (i in 0 until more.length()) {
+            val pair = more.optJSONArray(i) ?: return null
+            val part = download(context, pair.optString(0).trim().lowercase(), pair.optString(1)) ?: return null
+            out.write(part)
+        }
+        return out.toByteArray()
     }
 
     /**

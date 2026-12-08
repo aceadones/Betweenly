@@ -44,6 +44,7 @@ enum class NotifEvent {
     Seen,
     Typing,
     Touch,
+    Speed,
 }
 
 /** Title and body for one local notification. Either string may be blank. */
@@ -117,6 +118,7 @@ fun notificationText(
         NotifEvent.GameMove -> context.getString(R.string.notif_game_move)
         NotifEvent.Letter -> context.getString(R.string.notif_letter)
         NotifEvent.Touch -> context.getString(R.string.notif_touch)
+        NotifEvent.Speed -> context.getString(R.string.notif_speed, detail.ifBlank { "?" })
         NotifEvent.FramePhoto -> context.getString(R.string.notif_frame_photo)
         NotifEvent.Seen -> context.getString(R.string.notif_seen)
         NotifEvent.Typing -> context.getString(R.string.notif_typing)

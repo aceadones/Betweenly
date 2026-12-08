@@ -315,6 +315,8 @@ object Inbox {
                 "profile" -> applyProfile(context, json)
                 "touch" -> Touch.onIncoming(context, json)
                 "kiss" -> Touch.onKiss(context, json)
+                "spdlim" -> SpeedGuard.onLimit(context, json)
+                "spd" -> SpeedGuard.onAlert(context, json)
                 "gc" -> GameChat.onIncoming(context, json)
                 "typing" -> {
                     Typing.onIncoming(json)
