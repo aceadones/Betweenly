@@ -116,6 +116,19 @@ object DrawStore {
         bump()
     }
 
+    @Volatile private var pendingBoard = -1
+
+    /** A widget tap asked for [board]. The studio takes it the next time it opens. */
+    fun requestBoard(board: Int) {
+        pendingBoard = board.coerceIn(0, BOARDS - 1)
+    }
+
+    fun takePendingBoard(): Int? {
+        val v = pendingBoard
+        pendingBoard = -1
+        return if (v >= 0) v else null
+    }
+
     private fun <T> onBoard(board: Int, block: () -> T): T {
         val prev = boardOverride.get()
         boardOverride.set(board.coerceIn(0, BOARDS - 1))

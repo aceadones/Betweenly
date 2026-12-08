@@ -102,28 +102,48 @@ class DrawingWidget : AppWidgetProvider() {
 
         private fun push(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
             val views = RemoteViews(context.packageName, R.layout.widget_drawing)
-            val (width, height, radius) = pixelSize(context, options)
-            val bitmap = try {
-                loadRounded(context, width, height, radius)
-            } catch (_: Exception) {
-                null
-            } catch (_: OutOfMemoryError) {
-                null
-            }
+            val size = pixelSize(context, options)
+            val wide = size.wide
+            val pin = DrawStore.pinned(context)
+            val tiles = ArrayList<Bitmap>(2)
             var handed = false
             try {
-                if (bitmap != null) {
-                    views.setImageViewBitmap(R.id.widget_drawing, bitmap)
+                if (wide) {
+                    // Two boards side by side, each its own tap target.
+                    for (b in 0 until DrawStore.BOARDS) {
+                        val bmp = loadTile(context, size.tileW, size.height, size.radius, b)
+                        tiles.add(bmp)
+                    }
+                    views.setImageViewBitmap(R.id.widget_drawing, tiles[0])
+                    views.setImageViewBitmap(R.id.widget_drawing_b, tiles[1])
                     views.setViewVisibility(R.id.widget_drawing, View.VISIBLE)
+                    views.setViewVisibility(R.id.widget_drawing_b, View.VISIBLE)
                     views.setViewVisibility(R.id.widget_drawing_empty, View.GONE)
+                    views.setOnClickPendingIntent(R.id.widget_drawing, openActivity(context, 0))
+                    views.setOnClickPendingIntent(R.id.widget_drawing_b, openActivity(context, 1))
                 } else {
-                    views.setViewVisibility(R.id.widget_drawing, View.GONE)
-                    views.setViewVisibility(R.id.widget_drawing_empty, View.VISIBLE)
+                    val bmp = try {
+                        loadRounded(context, size.width, size.height, size.radius, pin)
+                    } catch (_: Exception) {
+                        null
+                    } catch (_: OutOfMemoryError) {
+                        null
+                    }
+                    views.setViewVisibility(R.id.widget_drawing_b, View.GONE)
+                    if (bmp != null) {
+                        tiles.add(bmp)
+                        views.setImageViewBitmap(R.id.widget_drawing, bmp)
+                        views.setViewVisibility(R.id.widget_drawing, View.VISIBLE)
+                        views.setViewVisibility(R.id.widget_drawing_empty, View.GONE)
+                    } else {
+                        views.setViewVisibility(R.id.widget_drawing, View.GONE)
+                        views.setViewVisibility(R.id.widget_drawing_empty, View.VISIBLE)
+                    }
                 }
-                views.setOnClickPendingIntent(R.id.widget_drawing_root, openActivity(context))
+                views.setOnClickPendingIntent(R.id.widget_drawing_root, openActivity(context, pin))
                 manager.updateAppWidget(id, views)
-                handed = bitmap != null
-                if (handed && bitmap != null) held.add(bitmap)
+                handed = true
+                held.addAll(tiles)
                 try {
                     manager.notifyAppWidgetViewDataChanged(id, R.id.widget_drawing)
                 } catch (_: Exception) {
@@ -131,19 +151,29 @@ class DrawingWidget : AppWidgetProvider() {
                 }
             } catch (_: Exception) {
                 // Binder limit or a busy launcher. Leave the previous frame in place.
+            } catch (_: OutOfMemoryError) {
+                // Same.
             } finally {
-                if (!handed && bitmap != null && !bitmap.isRecycled) bitmap.recycle()
+                if (!handed) for (bmp in tiles) if (!bmp.isRecycled) bmp.recycle()
             }
         }
 
-        private fun pixelSize(context: Context, options: Bundle): Triple<Int, Int, Float> {
+        private class WidgetSize(
+            val width: Int,
+            val height: Int,
+            val radius: Float,
+            val wide: Boolean,
+            val tileW: Int,
+        )
+
+        private fun pixelSize(context: Context, options: Bundle): WidgetSize {
             val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
             fun bound(minKey: String, maxKey: String): Int {
                 val minDp = options.getInt(minKey, 0).takeIf { it > 0 } ?: 110
                 val maxDp = options.getInt(maxKey, 0).takeIf { it > 0 } ?: minDp
-                return maxOf(minDp, maxDp).coerceIn(110, 500)
+                return maxOf(minDp, maxDp).coerceIn(110, 700)
             }
-            // The image sits inside a 10dp margin, so the bitmap matches that box.
+            // The images sit inside a 10dp margin, so the bitmaps match that box.
             val wDp = (bound(
                 AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,
                 AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH,
@@ -152,20 +182,43 @@ class DrawingWidget : AppWidgetProvider() {
                 AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,
                 AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,
             ) - 20).coerceAtLeast(90)
+            // 4x2 is about 250 x 110 dp. Wide enough for two squares side by side.
+            val wide = wDp.toFloat() / hDp.toFloat() >= 1.75f
+            val tileDp = if (wide) ((wDp - 8) / 2).coerceAtLeast(60) else wDp
             var width = (wDp * density).toInt().coerceAtLeast(48)
             var height = (hDp * density).toInt().coerceAtLeast(48)
+            var tileW = (tileDp * density).toInt().coerceAtLeast(48)
             while (width.toLong() * height.toLong() * 4L > MAX_BITMAP_BYTES && (width > 48 || height > 48)) {
                 width = (width * 9 / 10).coerceAtLeast(48)
                 height = (height * 9 / 10).coerceAtLeast(48)
+                tileW = (tileW * 9 / 10).coerceAtLeast(48)
             }
             val fullW = (wDp * density).coerceAtLeast(1f)
             val radius = 22f * density * (width / fullW)
-            return Triple(width, height, radius)
+            return WidgetSize(width, height, radius, wide, tileW)
         }
 
-        private fun loadRounded(context: Context, width: Int, height: Int, radius: Float): Bitmap? {
+        /** One board as a tile; a board with nothing on it is a faint blank so the pair still reads as two. */
+        private fun loadTile(context: Context, width: Int, height: Int, radius: Float, board: Int): Bitmap {
+            val drawn = try {
+                loadRounded(context, width, height, radius, board)
+            } catch (_: Exception) {
+                null
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+            if (drawn != null) return drawn
+            val blank = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(blank)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            paint.color = 0x22808080
+            canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), radius, radius, paint)
+            return blank
+        }
+
+        private fun loadRounded(context: Context, width: Int, height: Int, radius: Float, board: Int): Bitmap? {
             val edge = min(width, height).coerceAtLeast(1)
-            val decoded = DrawStore.loadPreview(context, edge) ?: return null
+            val decoded = DrawStore.loadPreview(context, edge, board) ?: return null
             if (decoded.width <= 0 || decoded.height <= 0) {
                 if (!decoded.isRecycled) decoded.recycle()
                 return null
@@ -215,9 +268,10 @@ class DrawingWidget : AppWidgetProvider() {
             }
         }
 
-        private fun openActivity(context: Context): PendingIntent {
+        private fun openActivity(context: Context, board: Int): PendingIntent {
             val intent = Intent(context, MainActivity::class.java)
                 .putExtra(MainActivity.EXTRA_OPEN, "draw")
+                .putExtra("board", board)
                 .addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -225,7 +279,7 @@ class DrawingWidget : AppWidgetProvider() {
                 )
             return PendingIntent.getActivity(
                 context,
-                REQUEST_OPEN,
+                REQUEST_OPEN + board,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )

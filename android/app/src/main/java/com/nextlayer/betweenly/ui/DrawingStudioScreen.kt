@@ -460,6 +460,8 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         }
     }
     LaunchedEffect(Unit) {
+        DrawStore.takePendingBoard()?.let { DrawStore.setBoard(app, it) }
+        board = DrawStore.board(app)
         page = withContext(Dispatchers.IO) { DrawStore.page(app) }
         keepFile = loadBoardInto(app, model)
         hydrated = true

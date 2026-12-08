@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity() {
         ChatStore.loadUnread(this)
         WidgetRefresh.ensure(this)
         val open = if (savedInstanceState == null) intent?.getStringExtra(EXTRA_OPEN) else null
+        if (open == "draw") intent?.getIntExtra("board", -1)?.takeIf { it >= 0 }?.let { DrawStore.requestBoard(it) }
         if (savedInstanceState == null) {
             route = open
         }
@@ -105,6 +106,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         route = intent.getStringExtra(EXTRA_OPEN)
+        if (route == "draw") intent.getIntExtra("board", -1).takeIf { it >= 0 }?.let { DrawStore.requestBoard(it) }
         routeEvent.intValue = routeEvent.intValue + 1
     }
 
