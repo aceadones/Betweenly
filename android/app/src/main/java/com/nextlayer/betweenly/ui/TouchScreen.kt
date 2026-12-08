@@ -1,5 +1,9 @@
 package com.nextlayer.betweenly.ui
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.sp
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -124,6 +128,9 @@ fun TouchScreen(onBack: () -> Unit) {
     val kissNow = rememberUpdatedState(kissMode)
     val kissJob = remember { arrayOfNulls<Job>(1) }
     val kissUntil by TouchFx.kissUntil.collectAsState()
+    val partnerKissPos by TouchFx.kissPos.collectAsState()
+    var myKiss by remember { mutableStateOf<Offset?>(null) }
+    var areaSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(kissUntil) {
         while (kissUntil > System.currentTimeMillis()) {
@@ -274,27 +281,49 @@ fun TouchScreen(onBack: () -> Unit) {
                     .fillMaxWidth()
                     .widthIn(max = 360.dp)
                     .aspectRatio(1f)
+                    .onSizeChanged { areaSize = it }
                     .semantics { contentDescription = heartCd; role = Role.Button }
                     .pointerInput(Unit) {
                         var lastUp = 0L
                         awaitEachGesture {
-                            awaitFirstDown()
+                            val first = awaitFirstDown()
                             if (kissNow.value) {
                                 // Live kiss: tell my partner now, keep telling them while I hold, and tell them when I let go.
                                 down = true
                                 heldRef[0] = true
                                 Touch.hold(context, true)
                                 pulseUp(true)
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                myKiss = Offset(first.position.x / w, first.position.y / h)
                                 kissJob[0]?.cancel()
                                 kissJob[0] = scope.launch {
-                                    var first = true
+                                    var firstSend = true
+                                    var lastSent: Offset? = null
+                                    var lastAt = 0L
                                     while (isActive) {
-                                        Touch.sendKiss(context.applicationContext, true, wake = first)
-                                        first = false
-                                        delay(1_500L)
+                                        val at = myKiss
+                                        val now = System.currentTimeMillis()
+                                        val moved = at != null && lastSent.let { l -> l == null || (at - l).getDistance() > 0.02f }
+                                        // Send at once on the first touch and on movement (at most five a second);
+                                        // otherwise repeat every 1.5 s so the kiss stays alive.
+                                        if (firstSend || (moved && now - lastAt >= 200L) || now - lastAt >= 1_500L) {
+                                            Touch.sendKiss(context.applicationContext, true, wake = firstSend, x = at?.x ?: -1f, y = at?.y ?: -1f)
+                                            firstSend = false
+                                            lastSent = at
+                                            lastAt = now
+                                        }
+                                        delay(60L)
                                     }
                                 }
-                                waitForUpOrCancellation()
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull() ?: break
+                                    if (!ch.pressed) break
+                                    myKiss = Offset((ch.position.x / w).coerceIn(0f, 1f), (ch.position.y / h).coerceIn(0f, 1f))
+                                    ch.consume()
+                                }
+                                myKiss = null
                                 down = false
                                 heldRef[0] = false
                                 Touch.hold(context, false)
@@ -340,6 +369,32 @@ fun TouchScreen(onBack: () -> Unit) {
                         rings = rings,
                         sendArc = if (status == ST_WAIT) arc.value else 0f,
                     )
+                }
+                // Lips where the kiss is: under my finger, and where my partner's finger is on their screen.
+                val lipSize = 56.dp
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val lipPx = with(density) { lipSize.roundToPx() }
+                if (areaSize.width > 0) {
+                    val mine = myKiss
+                    if (kissMode && mine != null) {
+                        Text(
+                            "\uD83D\uDC8B",
+                            fontSize = 44.sp,
+                            modifier = Modifier
+                                .offset { androidx.compose.ui.unit.IntOffset((mine.x * areaSize.width - lipPx / 2f).toInt(), (mine.y * areaSize.height - lipPx / 2f).toInt()) }
+                                .graphicsLayer { scaleX = 1f + 0.12f * beat.value; scaleY = 1f + 0.12f * beat.value },
+                        )
+                    }
+                    val theirs = partnerKissPos
+                    if (partnerKissing && theirs != null) {
+                        Text(
+                            "\uD83D\uDC8B",
+                            fontSize = 44.sp,
+                            modifier = Modifier
+                                .offset { androidx.compose.ui.unit.IntOffset((theirs.x * areaSize.width - lipPx / 2f).toInt(), (theirs.y * areaSize.height - lipPx / 2f).toInt()) }
+                                .graphicsLayer { scaleX = 1f + 0.12f * beat.value; scaleY = 1f + 0.12f * beat.value },
+                        )
+                    }
                 }
             }
             Spacer(Modifier.weight(1f))

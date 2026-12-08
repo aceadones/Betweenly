@@ -72,6 +72,7 @@ object Touch {
     }
 
     @Volatile private var kissing = false
+    @Volatile private var lastBuzz = 0L
 
     /**
      * A live kiss: [on] true while my partner holds the kiss button (repeated about every 1.5 seconds as a
@@ -85,6 +86,7 @@ object Touch {
         if (!on) {
             kissing = false
             TouchFx.kissUntil.value = 0L
+            TouchFx.kissPos.value = null
             hold(context, false)
             return
         }
@@ -92,6 +94,9 @@ object Touch {
         val first = !kissing
         kissing = true
         TouchFx.kissUntil.value = now + 3_500L
+        val kx = json.optDouble("x", -1.0).toFloat()
+        val ky = json.optDouble("y", -1.0).toFloat()
+        TouchFx.kissPos.value = if (kx in 0f..1f && ky in 0f..1f) TouchFx.KissPos(kx, ky) else null
         val quiet = try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
             val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
@@ -100,12 +105,23 @@ object Touch {
         } catch (_: Exception) {
             false
         }
-        if (!quiet || AppState.foreground) kissBuzz(context)
+        // Position updates arrive many times a second. The buzz is a 3.5 s one-shot, so renew it only near its end.
+        val buzzDue = first || now - lastBuzz > 2_500L
+        if (buzzDue && (!quiet || AppState.foreground)) {
+            lastBuzz = now
+            kissBuzz(context)
+        }
         if (first && !AppState.foreground) ChatNotifications.onActivity(context, NotifEvent.Touch)
     }
 
-    suspend fun sendKiss(context: Context, on: Boolean, wake: Boolean): Boolean =
-        Outbox.send(context, JSONObject().put("t", "kiss").put("on", on), wake = wake)
+    /** [x] and [y] are where the kiss is, 0..1 of the touch area; leave both at -1 for no position. */
+    suspend fun sendKiss(context: Context, on: Boolean, wake: Boolean, x: Float = -1f, y: Float = -1f): Boolean {
+        val json = JSONObject().put("t", "kiss").put("on", on)
+        if (on && x in 0f..1f && y in 0f..1f) {
+            json.put("x", Math.round(x * 1000f) / 1000.0).put("y", Math.round(y * 1000f) / 1000.0)
+        }
+        return Outbox.send(context, json, wake = wake)
+    }
 
     private fun kissBuzz(context: Context) {
         try {

@@ -20,6 +20,11 @@ object TouchFx {
     /** Until when my partner's live kiss is on (epoch ms). 0 or in the past means not kissing. */
     val kissUntil = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
+    /** Where my partner's kiss is on their screen, as 0..1 of the touch area. Null when not kissing. */
+    data class KissPos(val x: Float, val y: Float)
+
+    val kissPos = kotlinx.coroutines.flow.MutableStateFlow<KissPos?>(null)
+
     fun push(timings: List<Long>) {
         flow.tryEmit(timings)
     }
