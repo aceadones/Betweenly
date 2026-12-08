@@ -139,6 +139,7 @@ import com.nextlayer.betweenly.ChatWallpaperSync
 import com.nextlayer.betweenly.FileTransfer
 import com.nextlayer.betweenly.Inbox
 import com.nextlayer.betweenly.R
+import com.nextlayer.betweenly.StickerStore
 import com.nextlayer.betweenly.Store
 import com.nextlayer.betweenly.ui.icons.Lu
 import com.nextlayer.betweenly.ui.icons.LuIcon
@@ -953,6 +954,18 @@ private fun ChatBody(
                                     replyId = null
                                     stickersOn = false
                                 },
+                                onSticker = { bytes, mime, kind ->
+                                    ChatController.sendKind(
+                                        context,
+                                        bytes,
+                                        mime,
+                                        kind,
+                                        if (kind == "gif") "gif.gif" else if (mime == "image/webp") "sticker.webp" else "sticker.png",
+                                        replyId,
+                                    )
+                                    replyId = null
+                                    stickersOn = false
+                                },
                                 onClose = { stickersOn = false },
                             )
                         }
@@ -1110,6 +1123,21 @@ private fun ChatBody(
                         closeMenu()
                         ChatController.unsend(context, id)
                     },
+                    onSaveSticker = {
+                        val picked = selected ?: return@MessageMenu
+                        closeMenu()
+                        scope.launch {
+                            val bytes = withContext(Dispatchers.IO) { ChatStore.readAttachment(context, picked.id) }
+                            val ok = bytes != null && StickerStore.add(
+                                context,
+                                StickerStore.Shelf.Saved,
+                                bytes,
+                                picked.json.optString("mime", "image/png"),
+                                picked.json.optString("kind", "sticker"),
+                            ) != null
+                            snackbar.showSnackbar(context.getString(if (ok) R.string.chat_sticker_saved else R.string.chat_save_failed))
+                        }
+                    },
                 )
             }
             val watch = viewingId
@@ -1262,6 +1290,7 @@ private fun MessageMenu(
     onRetry: () -> Unit,
     onDelete: () -> Unit,
     onUnsend: () -> Unit,
+    onSaveSticker: () -> Unit = {},
 ) {
     Dialog(
         onDismissRequest = { if (pickerOpen) onDismissPicker() else onDismiss() },
@@ -1290,6 +1319,8 @@ private fun MessageMenu(
     val canCopy = message?.let { copyable(it) } != null && !gone
     val canRetry = message != null && message.outgoing && message.status == ChatStore.FAILED && !gone
     val canUnsend = message != null && message.outgoing && !gone
+    val canSaveSticker = message != null && !gone && type == "att" &&
+        message.json.optString("kind").let { it == "sticker" || it == "gif" }
     Box(
         Modifier
             .fillMaxSize()
@@ -1322,6 +1353,8 @@ private fun MessageMenu(
                 canCopy = canCopy,
                 canRetry = canRetry,
                 canUnsend = canUnsend,
+                canSaveSticker = canSaveSticker,
+                onSaveSticker = onSaveSticker,
                 onEdit = onEdit,
                 onDone = onDone,
                 onEmoji = onEmoji,
@@ -1364,6 +1397,8 @@ private fun LiftedMessage(
     canCopy: Boolean,
     canRetry: Boolean,
     canUnsend: Boolean,
+    canSaveSticker: Boolean = false,
+    onSaveSticker: () -> Unit = {},
     onEdit: () -> Unit,
     onDone: () -> Unit,
     onEmoji: (Int) -> Unit,
@@ -1450,6 +1485,8 @@ private fun LiftedMessage(
                     canCopy = canCopy,
                     canRetry = canRetry,
                     canUnsend = canUnsend,
+                    canSaveSticker = canSaveSticker,
+                    onSaveSticker = onSaveSticker,
                     onReply = onReply,
                     onCopy = onCopy,
                     onRetry = onRetry,

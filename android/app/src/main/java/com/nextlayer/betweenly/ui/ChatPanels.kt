@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,7 +29,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -60,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.nextlayer.betweenly.DrawStore
 import com.nextlayer.betweenly.R
 import com.nextlayer.betweenly.SavedDrawing
+import com.nextlayer.betweenly.StickerStore
 import com.nextlayer.betweenly.ui.icons.Lu
 import com.nextlayer.betweenly.ui.icons.LuIcon
 import kotlinx.coroutines.Dispatchers
@@ -233,21 +237,296 @@ private fun DraftPicture(draft: ChatDraft, modifier: Modifier) {
     }
 }
 
-/** GIF search only. Gboard stickers arrive through the message field, not this panel. */
+/** Which page of the sticker panel is open. */
+private sealed class StickerPage {
+    data object Home : StickerPage()
+    data class Shelf(val shelf: StickerStore.Shelf) : StickerPage()
+    data object Gifs : StickerPage()
+}
+
+/**
+ * Stickers and GIFs. The home page has short rows one after another: what you used lately, what you
+ * saved, what you made. Each row has a More button that opens the whole shelf. GIF search has its own page.
+ * Gboard stickers still arrive through the message field.
+ */
 @Composable
 fun ChatStickerPanel(
     onGif: (ByteArray) -> Unit,
+    onSticker: (ByteArray, String, String) -> Unit,
     onClose: () -> Unit,
 ) {
-    BackHandler(onBack = onClose)
+    var page by remember { mutableStateOf<StickerPage>(StickerPage.Home) }
+    BackHandler { if (page is StickerPage.Home) onClose() else page = StickerPage.Home }
     Column(
         Modifier
             .fillMaxWidth()
-            .height(340.dp)
+            .height(360.dp)
             .ldGlass(RoundedCornerShape(topStart = LdRadius.card, topEnd = LdRadius.card), solid = true),
     ) {
-        GifTab(onGif, Modifier.weight(1f).fillMaxWidth())
+        when (val shown = page) {
+            StickerPage.Home -> StickerHome(onOpen = { page = it }, onSticker = onSticker)
+            is StickerPage.Shelf -> StickerShelfPage(shown.shelf, onBack = { page = StickerPage.Home }, onSticker = onSticker)
+            StickerPage.Gifs -> {
+                StickerHeader(stringResource(R.string.sticker_gifs), onBack = { page = StickerPage.Home })
+                GifTab(onGif, Modifier.weight(1f).fillMaxWidth())
+            }
+        }
     }
+}
+
+@Composable
+private fun StickerHeader(title: String, onBack: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.sticker_back),
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .clickable(onClick = onBack)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            color = LdColors.primary,
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Text(title, modifier = Modifier.weight(1f), color = LdColors.onGlass, style = MaterialTheme.typography.titleMedium)
+        trailing?.invoke()
+    }
+}
+
+private fun shelfTitle(shelf: StickerStore.Shelf): Int = when (shelf) {
+    StickerStore.Shelf.Recent -> R.string.sticker_recent
+    StickerStore.Shelf.Saved -> R.string.sticker_saved
+    StickerStore.Shelf.Own -> R.string.sticker_mine
+}
+
+private fun shelfEmpty(shelf: StickerStore.Shelf): Int = when (shelf) {
+    StickerStore.Shelf.Recent -> R.string.sticker_recent_empty
+    StickerStore.Shelf.Saved -> R.string.sticker_saved_empty
+    StickerStore.Shelf.Own -> R.string.sticker_mine_empty
+}
+
+private const val HOME_COUNT = 6
+private const val RECENT_MORE = 12
+
+@Composable
+private fun StickerHome(onOpen: (StickerPage) -> Unit, onSticker: (ByteArray, String, String) -> Unit) {
+    val context = LocalContext.current
+    val rev by StickerStore.changes.collectAsState()
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(LdRadius.chip))
+                .background(Color.White.copy(alpha = 0.06f))
+                .clickable { onOpen(StickerPage.Gifs) }
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.sticker_search_gifs), color = LdColors.onGlassMuted, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.sticker_gifs), color = LdColors.primary, style = MaterialTheme.typography.labelLarge)
+        }
+        for (shelf in StickerStore.Shelf.values()) {
+            val items = remember(rev, shelf) { StickerStore.list(context, shelf) }
+            ShelfRow(shelf, items, onMore = { onOpen(StickerPage.Shelf(shelf)) }, onSticker = onSticker)
+        }
+    }
+}
+
+@Composable
+private fun ShelfRow(
+    shelf: StickerStore.Shelf,
+    items: List<StickerStore.Sticker>,
+    onMore: () -> Unit,
+    onSticker: (ByteArray, String, String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(shelfTitle(shelf)), modifier = Modifier.weight(1f), color = LdColors.onGlass, style = MaterialTheme.typography.titleSmall)
+            if (items.size > 0) {
+                Text(
+                    stringResource(R.string.sticker_more),
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onMore).padding(horizontal = 10.dp, vertical = 4.dp),
+                    color = LdColors.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        val own = shelf == StickerStore.Shelf.Own
+        if (items.isEmpty() && !own) {
+            Text(stringResource(shelfEmpty(shelf)), color = LdColors.onGlassMuted, style = MaterialTheme.typography.bodySmall)
+        } else {
+            val slots = if (own) HOME_COUNT - 1 else HOME_COUNT
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (own) AddStickerCell(Modifier.weight(1f))
+                for (i in 0 until slots) {
+                    val sticker = items.getOrNull(i)
+                    if (sticker == null) {
+                        Spacer(Modifier.weight(1f))
+                    } else {
+                        StickerCell(shelf, sticker, Modifier.weight(1f), onSticker)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StickerShelfPage(
+    shelf: StickerStore.Shelf,
+    onBack: () -> Unit,
+    onSticker: (ByteArray, String, String) -> Unit,
+) {
+    val context = LocalContext.current
+    val rev by StickerStore.changes.collectAsState()
+    val all = remember(rev, shelf) { StickerStore.list(context, shelf) }
+    val shown = if (shelf == StickerStore.Shelf.Recent) all.take(RECENT_MORE) else all
+    StickerHeader(stringResource(shelfTitle(shelf)), onBack)
+    if (shown.isEmpty() && shelf != StickerStore.Shelf.Own) {
+        Text(
+            stringResource(shelfEmpty(shelf)),
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            color = LdColors.onGlassMuted,
+            textAlign = TextAlign.Center,
+        )
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(72.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        if (shelf == StickerStore.Shelf.Own) {
+            item(key = "add") { AddStickerCell(Modifier) }
+        }
+        items(shown, key = { it.id }) { sticker ->
+            StickerCell(shelf, sticker, Modifier, onSticker)
+        }
+    }
+}
+
+private object StickerThumbs {
+    val cache = android.util.LruCache<String, Bitmap>(64)
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun StickerCell(
+    shelf: StickerStore.Shelf,
+    sticker: StickerStore.Sticker,
+    modifier: Modifier,
+    onSticker: (ByteArray, String, String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val key = shelf.key + sticker.id
+    val bitmap by androidx.compose.runtime.produceState<Bitmap?>(StickerThumbs.cache.get(key), key) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                val bytes = StickerStore.bytes(context, shelf, sticker.id) ?: return@withContext null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 256) sample *= 2
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                if (decoded != null) StickerThumbs.cache.put(key, decoded)
+                decoded
+            }
+        }
+    }
+    var menu by remember { mutableStateOf(false) }
+    Box(
+        modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .combinedClickable(
+                onClick = {
+                    scope.launch {
+                        val bytes = withContext(Dispatchers.IO) { StickerStore.bytes(context, shelf, sticker.id) }
+                        if (bytes != null) onSticker(bytes, sticker.mime, sticker.kind)
+                    }
+                },
+                onLongClick = { menu = true },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        val shown = bitmap
+        if (shown != null) {
+            Image(
+                bitmap = shown.asImageBitmap(),
+                contentDescription = stringResource(R.string.chat_sticker_cd),
+                modifier = Modifier.fillMaxSize().padding(4.dp),
+                contentScale = ContentScale.Fit,
+            )
+        }
+        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (shelf != StickerStore.Shelf.Saved) {
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(stringResource(R.string.sticker_save)) },
+                    onClick = {
+                        menu = false
+                        scope.launch(Dispatchers.IO) {
+                            val bytes = StickerStore.bytes(context, shelf, sticker.id) ?: return@launch
+                            StickerStore.add(context, StickerStore.Shelf.Saved, bytes, sticker.mime, sticker.kind)
+                        }
+                    },
+                )
+            }
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(stringResource(R.string.sticker_remove)) },
+                onClick = {
+                    menu = false
+                    StickerThumbs.cache.remove(key)
+                    scope.launch(Dispatchers.IO) { StickerStore.remove(context, shelf, sticker.id) }
+                },
+            )
+        }
+    }
+}
+
+/** Makes a sticker of your own from a picture in the gallery. */
+@Composable
+private fun AddStickerCell(modifier: Modifier) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            val bmp = sampleUri(context, uri, 512) ?: return@launch
+            val out = java.io.ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            StickerStore.add(context, StickerStore.Shelf.Own, out.toByteArray(), "image/png", "sticker")
+        }
+    }
+    Box(
+        modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, LdColors.primary, RoundedCornerShape(12.dp))
+            .clickable {
+                picker.launch(
+                    androidx.activity.result.PickVisualMediaRequest(
+                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                    ),
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        LuIcon(Lu.Plus, contentDescription = stringResource(R.string.sticker_add), tint = LdColors.primary, size = 26.dp)
+    }
+}
+
+private object GifThumbs {
+    val cache = android.util.LruCache<String, Bitmap>(120)
 }
 
 private class GifList(val hits: List<GifHit>, val page: Int, val hasNext: Boolean)
@@ -265,7 +544,7 @@ private fun GifTab(onGif: (ByteArray) -> Unit, modifier: Modifier = Modifier) {
     val grid = rememberLazyGridState()
     LaunchedEffect(query, ready) {
         if (!ready) return@LaunchedEffect
-        delay(if (query.isBlank()) 0 else 350)
+        delay(if (query.isBlank()) 0 else 200)
         busy = true
         failed = false
         val loaded = try {
@@ -401,8 +680,9 @@ private fun GifTab(onGif: (ByteArray) -> Unit, modifier: Modifier = Modifier) {
 
 @Composable
 private fun GifCell(hit: GifHit, onClick: () -> Unit) {
-    var bitmap by remember(hit.previewUrl) { mutableStateOf<Bitmap?>(null) }
+    var bitmap by remember(hit.previewUrl) { mutableStateOf<Bitmap?>(GifThumbs.cache.get(hit.previewUrl)) }
     LaunchedEffect(hit.previewUrl) {
+        if (bitmap != null) return@LaunchedEffect
         val bytes = try {
             ChatRemote.gifs.bytes(hit.previewUrl, 400 * 1024)
         } catch (e: CancellationException) {
@@ -410,7 +690,7 @@ private fun GifCell(hit: GifHit, onClick: () -> Unit) {
         } catch (_: Exception) {
             null
         }
-        bitmap = bytes?.let { stillGif(it) }
+        bitmap = bytes?.let { stillGif(it) }?.also { GifThumbs.cache.put(hit.previewUrl, it) }
     }
     val shown = bitmap
     Box(

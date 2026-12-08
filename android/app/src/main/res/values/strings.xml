@@ -746,4 +746,19 @@
     <string name="letters_seal">Seal the letter</string>
     <string name="letters_from">From %s</string>
     <string name="cd_card_sub">Days together and to go</string>
+    <string name="sticker_recent">Recent</string>
+    <string name="sticker_saved">Saved</string>
+    <string name="sticker_mine">My stickers</string>
+    <string name="sticker_more">More</string>
+    <string name="sticker_back">Back</string>
+    <string name="sticker_gifs">GIFs</string>
+    <string name="sticker_search_gifs">Search GIFs</string>
+    <string name="sticker_save">Save sticker</string>
+    <string name="sticker_remove">Remove</string>
+    <string name="sticker_add">Make a sticker</string>
+    <string name="sticker_recent_empty">Stickers you send show up here.</string>
+    <string name="sticker_saved_empty">Long-press a sticker in the chat and tap Save sticker.</string>
+    <string name="sticker_mine_empty">Tap + to make a sticker from a picture.</string>
+    <string name="chat_save_sticker">Save sticker</string>
+    <string name="chat_sticker_saved">Sticker saved</string>
 </resources>

@@ -254,6 +254,8 @@ fun MessageActionCard(
     onRetry: () -> Unit,
     onDelete: () -> Unit,
     onUnsend: () -> Unit,
+    canSaveSticker: Boolean = false,
+    onSaveSticker: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -266,6 +268,9 @@ fun MessageActionCard(
         }
         if (canCopy) {
             ActionRow(Lu.Copy, stringResource(R.string.chat_copy), onCopy)
+        }
+        if (canSaveSticker) {
+            ActionRow(Lu.Star, stringResource(R.string.chat_save_sticker), onSaveSticker)
         }
         if (canRetry) {
             ActionRow(Lu.RefreshCw, stringResource(R.string.chat_retry), onRetry)

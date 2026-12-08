@@ -519,6 +519,10 @@ object ChatController {
             return
         }
         ChatGallery.maybe(context, id, json, prepared.bytes)
+        if (!frame && (prepared.kind == "sticker" || prepared.kind == "gif")) {
+            // Remember it for the Recent row of the sticker panel. Local only.
+            com.nextlayer.betweenly.StickerStore.add(context, com.nextlayer.betweenly.StickerStore.Shelf.Recent, prepared.bytes, prepared.mime, prepared.kind)
+        }
         val uploaded = try {
             FileTransfer.upload(context, prepared.bytes)
         } catch (e: CancellationException) {
