@@ -4,7 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
+import android.graphics.RectF
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -14,10 +17,33 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import java.io.ByteArrayOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** A point in 0..1 of the paper, so a rotation does not stretch the line. */
 internal data class DrawPt(val x: Float, val y: Float)
+
+/** What a touch does on the paper. The eraser follows the brush type, size and opacity. */
+internal enum class DrawTool { Brush, Eraser, Fill, Smudge, Blur }
+
+/** One layer as the screen sees it. */
+internal class LayerInfo(val id: Int, val visible: Boolean, val opacity: Float, val empty: Boolean)
+
+/** A layer to draw on screen: its pixels, how strongly, and whether it is the one being drawn on. */
+internal class LayerDraw(val image: ImageBitmap, val alpha: Float, val active: Boolean)
+
+/** Where a picture being placed sits on the paper: centre and size as fractions of the paper, plus the turn. */
+internal data class FloatXf(val cx: Float, val cy: Float, val scale: Float, val angle: Float)
+
+/** Layers that changed since the last save, copied so they can be written off the main thread. */
+internal class LayerSnapshot(val bitmaps: Map<Int, Bitmap>, val meta: String)
+
+internal const val MAX_LAYERS = 7
 
 internal enum class BrushKind {
     Solid,
@@ -144,19 +170,18 @@ internal object DrawPrefs {
 }
 
 /**
- * The in-progress drawing. Strokes are replayed from the list. After 200,
- * the oldest is baked into [base] so undo stays a short replay. The ink
- * bitmap is what the screen draws; it already includes [base].
+ * The in-progress drawing: up to [MAX_LAYERS] transparent layers, each a square bitmap.
+ * A stroke is first drawn at full strength into one shared stroke bitmap and laid on the active
+ * layer at its opacity when the finger lifts, so joins never darken and no stroke allocates.
+ * Undo keeps only the rectangle a step touched, capped by bytes, so a long session cannot run out of memory.
  *
  * DATA-FLOW: none. Bytes leave the phone only when the screen calls [com.nextlayer.betweenly.DrawSend].
  */
 internal class DrawingViewModel : ViewModel() {
-    // Read-only from outside. A var would compile to setBrush/setOpacity/setPaper/setEraser
-    // and clash with the methods below (same JVM signature).
     private var brushState by mutableStateOf(BrushKind.Solid)
     private var opacityState by mutableFloatStateOf(1f)
     private var paperState by mutableStateOf(PaperKind.White)
-    private var eraserState by mutableStateOf(false)
+    private var toolState by mutableStateOf(DrawTool.Brush)
 
     val brush: BrushKind get() = brushState
     var colorArgb by mutableIntStateOf(DEFAULT_COLOR)
@@ -165,7 +190,8 @@ internal class DrawingViewModel : ViewModel() {
         private set
     val opacity: Float get() = opacityState
     val paper: PaperKind get() = paperState
-    val eraser: Boolean get() = eraserState
+    val tool: DrawTool get() = toolState
+    val eraser: Boolean get() = toolState == DrawTool.Eraser
     var recents by mutableStateOf<List<Int>>(emptyList())
         private set
 
@@ -182,52 +208,119 @@ internal class DrawingViewModel : ViewModel() {
     var cursor by mutableStateOf<DrawPt?>(null)
         private set
 
-    private val ink: Bitmap
-    private val base: Bitmap
-    private val inkCanvas: Canvas
-    private val baseCanvas: Canvas
-    val image: ImageBitmap
+    /** Bottom to top. */
+    var layerList by mutableStateOf<List<LayerInfo>>(emptyList())
+        private set
+    var activeIndex by mutableIntStateOf(0)
+        private set
+
+    /** The picture being placed, or null. Moves with [floatXf] until placed or dropped. */
+    var floatImage by mutableStateOf<ImageBitmap?>(null)
+        private set
+    var floatXf by mutableStateOf(FloatXf(0.5f, 0.5f, 0.8f, 0f))
+        private set
+
+    /** How the paper is turned and zoomed on screen. Not saved. */
+    var viewScale by mutableFloatStateOf(1f)
+    var viewRot by mutableFloatStateOf(0f)
+    var viewTx by mutableFloatStateOf(0f)
+    var viewTy by mutableFloatStateOf(0f)
+
     val side: Int
     val alive: Boolean
+    private val strokeBmp: Bitmap
+    private val strokeCanvas: Canvas
+    val strokeImage: ImageBitmap
 
-    private val strokes = ArrayList<DrawStroke>()
-    private val undo = ArrayDeque<Undo>()
-    private val redo = ArrayDeque<Undo>()
-    private var baseInk = false
-    private var active: ArrayList<DrawPt>? = null
-    private var activePainter: StrokePainter? = null
-    private var activeStyle: StrokeStyle? = null
-    private var activeSeed = 1
+    private class Layer(val id: Int, val bmp: Bitmap) {
+        val img: ImageBitmap = bmp.asImageBitmap()
+        val canvas = Canvas(bmp)
+        var visible = true
+        var opacity = 1f
+        var empty = true
+        var rev = 0
+        var savedRev = -1
+    }
+
+    /** One undoable step: a rectangle of one layer. [data] holds the other side of the swap. */
+    private class Patch(val group: Int, val layerId: Int, val rect: Rect, var data: Bitmap) {
+        val bytes: Long get() = rect.width().toLong() * rect.height() * 4L
+    }
+
+    private val layers = ArrayList<Layer>()
+    private val undoStack = ArrayDeque<Patch>()
+    private val redoStack = ArrayDeque<Patch>()
+    private var undoBytes = 0L
+    private var nextLayerId = 1
+    private var nextGroup = 1
     private var nextSeed = 1
     private var editGen = 0
     private var savedGen = 0
     private var loaded = false
     private var boundGen = Int.MIN_VALUE
 
+    private var painter: StrokePainter? = null
+    private var strokeStyle: StrokeStyle? = null
+    private var strokeKind = BrushKind.Solid
+    private var strokeErase = false
+    private var strokeAlpha = 1f
+    private var strokeLayer: Layer? = null
+    private var strokeSeed = 1
+    private var lastX = 0f
+    private var lastY = 0f
+    private val dirty = RectF()
+    private var hasDirty = false
+    private var strokeStarted = false
+    private var beforeCopy: Bitmap? = null
+    private var smudge: DrawPixelOps.SmudgeState? = null
+    private var pixelDirty: Rect? = null
+    private var floatBmp: Bitmap? = null
+
+    private val srcPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) }
+    private val clearPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+    private val blitPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    /** Strength the shared stroke bitmap is laid on the layer with, and how it is shown while drawing. */
+    val liveAlpha: Float get() = strokeAlpha
+    val liveErase: Boolean get() = strokeErase
+    val liveLayer: Int get() = strokeLayer?.let { layers.indexOf(it) } ?: -1
+    val liveStroke: Boolean get() = drawing && strokeLayer != null && (toolState == DrawTool.Brush || toolState == DrawTool.Eraser)
+
     val canExport: Boolean
         get() = alive && (drawing || !empty)
 
     init {
-        val pair = allocate(SIDE) ?: allocate(SIDE / 2)
-        if (pair == null) {
+        var made: Bitmap? = null
+        var stroke: Bitmap? = null
+        for (s in intArrayOf(SIDE, SIDE / 2)) {
+            try {
+                made = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+                stroke = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+                break
+            } catch (_: OutOfMemoryError) {
+                made?.recycle()
+                made = null
+                stroke = null
+            }
+        }
+        if (made == null || stroke == null) {
             alive = false
             side = 1
-            ink = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-            base = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            strokeBmp = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            layers.add(Layer(nextLayerId++, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)))
         } else {
             alive = true
-            side = pair.first.width
-            ink = pair.first
-            base = pair.second
+            side = made.width
+            strokeBmp = stroke
+            layers.add(Layer(nextLayerId++, made))
         }
-        ink.eraseColor(0)
-        base.eraseColor(0)
-        inkCanvas = Canvas(ink)
-        baseCanvas = Canvas(base)
-        image = ink.asImageBitmap()
+        strokeBmp.eraseColor(0)
+        strokeCanvas = Canvas(strokeBmp)
+        strokeImage = strokeBmp.asImageBitmap()
+        syncLayers()
     }
 
-    fun canDraw(): Boolean = alive && side > 1 && !ink.isRecycled
+    fun canDraw(): Boolean = alive && side > 1 && !strokeBmp.isRecycled
 
     fun load(saved: DrawPrefs.Saved) {
         if (loaded) return
@@ -237,7 +330,7 @@ internal class DrawingViewModel : ViewModel() {
         sizePx = saved.size
         opacityState = saved.opacity
         paperState = saved.paper
-        eraserState = saved.eraser
+        toolState = if (saved.eraser) DrawTool.Eraser else DrawTool.Brush
         recents = saved.recents
     }
 
@@ -273,7 +366,12 @@ internal class DrawingViewModel : ViewModel() {
     }
 
     fun setEraser(on: Boolean) {
-        eraserState = on
+        setTool(if (on) DrawTool.Eraser else DrawTool.Brush)
+    }
+
+    fun setTool(next: DrawTool) {
+        if (drawing) endStroke()
+        toolState = next
     }
 
     fun pushRecent(color: Int) {
@@ -288,150 +386,645 @@ internal class DrawingViewModel : ViewModel() {
         recents = next
     }
 
+    // ---- layers ----
+
+    val layerCount: Int get() = layers.size
+
+    fun addLayer(): Boolean {
+        if (!canDraw() || layers.size >= MAX_LAYERS) return false
+        if (drawing) endStroke()
+        val bmp = try {
+            Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            return false
+        }
+        val at = (activeIndex + 1).coerceIn(0, layers.size)
+        layers.add(at, Layer(nextLayerId++, bmp))
+        activeIndex = at
+        editGen++
+        syncLayers()
+        return true
+    }
+
+    fun selectLayer(index: Int) {
+        if (index !in layers.indices) return
+        if (drawing) endStroke()
+        activeIndex = index
+        syncLayers()
+    }
+
+    fun deleteLayer(index: Int) {
+        if (index !in layers.indices || drawing) return
+        val gone = layers[index]
+        if (layers.size == 1) {
+            clearLayer(index)
+            return
+        }
+        layers.removeAt(index)
+        dropPatches(gone.id)
+        if (!gone.bmp.isRecycled) gone.bmp.recycle()
+        activeIndex = activeIndex.coerceIn(0, layers.size - 1)
+        if (index < activeIndex) activeIndex--
+        editGen++
+        syncLayers()
+    }
+
+    fun moveLayer(index: Int, delta: Int) {
+        val to = index + delta
+        if (index !in layers.indices || to !in layers.indices || drawing) return
+        val l = layers.removeAt(index)
+        layers.add(to, l)
+        if (activeIndex == index) activeIndex = to
+        else if (activeIndex == to) activeIndex = index
+        editGen++
+        syncLayers()
+    }
+
+    fun setLayerVisible(index: Int, visible: Boolean) {
+        val l = layers.getOrNull(index) ?: return
+        l.visible = visible
+        l.rev++
+        editGen++
+        syncLayers()
+    }
+
+    fun setLayerOpacity(index: Int, value: Float) {
+        val l = layers.getOrNull(index) ?: return
+        l.opacity = value.coerceIn(0.05f, 1f)
+        l.rev++
+        editGen++
+        syncLayers()
+    }
+
+    fun clearLayer(index: Int) {
+        val l = layers.getOrNull(index) ?: return
+        if (drawing) endStroke()
+        if (l.empty) return
+        val group = nextGroup++
+        pushPatch(group, l, Rect(0, 0, side, side))
+        l.canvas.drawRect(0f, 0f, side.toFloat(), side.toFloat(), clearPaint)
+        l.empty = true
+        l.rev++
+        editGen++
+        syncLayers()
+    }
+
+    /** Clears every layer as one undo step. */
+    fun clear() {
+        if (drawing) endStroke()
+        if (!hasInk()) return
+        val group = nextGroup++
+        for (l in layers) {
+            if (l.empty) continue
+            pushPatch(group, l, Rect(0, 0, side, side))
+            l.canvas.drawRect(0f, 0f, side.toFloat(), side.toFloat(), clearPaint)
+            l.empty = true
+            l.rev++
+        }
+        editGen++
+        syncLayers()
+    }
+
+    fun mergeDown(index: Int): Boolean {
+        if (index <= 0 || index !in layers.indices || drawing) return false
+        val top = layers[index]
+        val under = layers[index - 1]
+        if (!top.empty) {
+            val p = Paint(Paint.FILTER_BITMAP_FLAG)
+            p.alpha = (top.opacity * 255f).roundToInt().coerceIn(1, 255)
+            under.canvas.drawBitmap(top.bmp, 0f, 0f, p)
+            under.empty = false
+        }
+        layers.removeAt(index)
+        if (!top.bmp.isRecycled) top.bmp.recycle()
+        clearHistory()
+        activeIndex = (index - 1).coerceIn(0, layers.size - 1)
+        under.rev++
+        editGen++
+        syncLayers()
+        return true
+    }
+
+    /** Layers to put on screen, bottom first. Hidden and empty ones are skipped. */
+    fun layerDraws(): List<LayerDraw> {
+        val out = ArrayList<LayerDraw>(layers.size)
+        for ((i, l) in layers.withIndex()) {
+            if (!l.visible) continue
+            val live = drawing && strokeLayer === l
+            if (l.empty && !live) continue
+            out.add(LayerDraw(l.img, l.opacity, i == activeIndex))
+        }
+        return out
+    }
+
+    // ---- drawing ----
+
     fun beginStroke(x: Float, y: Float) {
-        if (!canDraw() || drawing) return
+        if (!canDraw() || drawing || floatImage != null) return
+        val layer = layers.getOrNull(activeIndex) ?: return
+        if (!layer.visible) return
         val nx = x.coerceIn(0f, 1f)
         val ny = y.coerceIn(0f, 1f)
-        val pts = ArrayList<DrawPt>(64)
-        pts.add(DrawPt(nx, ny))
-        val style = currentStyle()
-        val seed = nextSeed++
-        active = pts
-        activeStyle = style
-        activeSeed = seed
-        activePainter = StrokePainter(Canvas(ink), style, seed, ink)
-        activePainter?.start(nx * side, ny * side)
+        strokeLayer = layer
+        lastX = nx * side
+        lastY = ny * side
+        hasDirty = false
+        pixelDirty = null
         drawing = true
-        if (eraser) cursor = DrawPt(nx, ny)
+        cursor = DrawPt(nx, ny)
+        when (toolState) {
+            DrawTool.Brush, DrawTool.Eraser -> {
+                val erase = toolState == DrawTool.Eraser
+                val kind = brush
+                strokeKind = kind
+                strokeErase = erase
+                strokeAlpha = opacity.coerceIn(0.05f, 1f) * when (kind) {
+                    BrushKind.Marker -> 0.62f
+                    BrushKind.Highlighter -> 0.34f
+                    BrushKind.Watercolor -> 0.22f
+                    else -> 1f
+                }
+                val style = StrokeStyle(
+                    kind = kind,
+                    colorArgb = if (erase) 0xFF000000.toInt() else colorArgb,
+                    sizePx = sizePx.coerceIn(1f, 64f),
+                    opacity = 1f,
+                    erase = false,
+                )
+                strokeStyle = style
+                strokeSeed = nextSeed++
+                painter = StrokePainter(strokeCanvas, style, strokeSeed, strokeBmp, flat = true)
+                painter?.start(lastX, lastY)
+                grow(lastX, lastY)
+            }
+            DrawTool.Smudge, DrawTool.Blur -> {
+                beforeCopy = try {
+                    layer.bmp.copy(Bitmap.Config.ARGB_8888, false)
+                } catch (_: OutOfMemoryError) {
+                    null
+                }
+                if (beforeCopy == null) {
+                    drawing = false
+                    strokeLayer = null
+                    cursor = null
+                    return
+                }
+                if (toolState == DrawTool.Smudge) {
+                    smudge = DrawPixelOps.SmudgeState(pixelRadius() * 2)
+                    DrawPixelOps.smudgeStep(layer.bmp, smudge!!, lastX.roundToInt(), lastY.roundToInt(), smudgeStrength())
+                } else {
+                    stepBlur(layer, lastX, lastY)
+                }
+            }
+            DrawTool.Fill -> {
+                // A fill is a tap. See [tapFill].
+                drawing = false
+                strokeLayer = null
+                cursor = null
+                return
+            }
+        }
         frame++
     }
 
     fun moveStroke(x: Float, y: Float) {
-        val pts = active ?: return
-        val painter = activePainter ?: return
+        val layer = strokeLayer ?: return
+        if (!drawing) return
         val nx = x.coerceIn(0f, 1f)
         val ny = y.coerceIn(0f, 1f)
-        if (eraser) cursor = DrawPt(nx, ny)
-        if (pts.size >= MAX_POINTS) {
+        cursor = DrawPt(nx, ny)
+        val px = nx * side
+        val py = ny * side
+        val dx = px - lastX
+        val dy = py - lastY
+        if (dx * dx + dy * dy < MIN_DIST * MIN_DIST) {
             frame++
             return
         }
-        val last = pts.last()
-        val dx = (nx - last.x) * side
-        val dy = (ny - last.y) * side
-        if (dx * dx + dy * dy < MIN_DIST * MIN_DIST) {
-            if (eraser) frame++
-            return
+        when (toolState) {
+            DrawTool.Brush, DrawTool.Eraser -> {
+                painter?.extend(px, py)
+                grow(px, py)
+            }
+            DrawTool.Smudge -> {
+                val st = smudge ?: return
+                val step = (pixelRadius() * 0.35f).coerceAtLeast(2f)
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                val n = max(1, (dist / step).toInt())
+                for (i in 1..n) {
+                    val t = i / n.toFloat()
+                    val r = DrawPixelOps.smudgeStep(
+                        layer.bmp, st,
+                        (lastX + dx * t).roundToInt(), (lastY + dy * t).roundToInt(), smudgeStrength(),
+                    )
+                    addPixelDirty(r)
+                }
+            }
+            DrawTool.Blur -> {
+                val step = (pixelRadius() * 0.4f).coerceAtLeast(2f)
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                val n = max(1, (dist / step).toInt())
+                for (i in 1..n) {
+                    val t = i / n.toFloat()
+                    stepBlur(layer, lastX + dx * t, lastY + dy * t)
+                }
+            }
+            DrawTool.Fill -> return
         }
-        pts.add(DrawPt(nx, ny))
-        painter.extend(nx * side, ny * side)
+        lastX = px
+        lastY = py
         frame++
     }
 
     fun endStroke() {
-        val pts = active ?: return
-        val painter = activePainter
-        val style = activeStyle
-        val seed = activeSeed
-        active = null
-        activePainter = null
-        activeStyle = null
+        if (!drawing) return
+        val layer = strokeLayer
         drawing = false
         cursor = null
         try {
-            painter?.finish()
+            when (toolState) {
+                DrawTool.Brush, DrawTool.Eraser -> finishBrush(layer)
+                DrawTool.Smudge, DrawTool.Blur -> finishPixels(layer)
+                DrawTool.Fill -> Unit
+            }
         } catch (_: Exception) {
-            // A bad segment should not drop the points already stored.
+            clearStrokeBitmap()
         } catch (_: OutOfMemoryError) {
-            // Same. The stroke list still undoes what did land.
+            clearStrokeBitmap()
         }
-        if (style == null || pts.isEmpty()) {
-            syncFlags()
-            frame++
+        painter = null
+        strokeStyle = null
+        strokeLayer = null
+        smudge = null
+        beforeCopy?.let { if (!it.isRecycled) it.recycle() }
+        beforeCopy = null
+        pixelDirty = null
+        syncLayers()
+        frame++
+    }
+
+    /** Abandons the stroke in progress without touching the layer. */
+    fun cancelStroke() {
+        if (!drawing) return
+        val layer = strokeLayer
+        val before = beforeCopy
+        if (before != null && layer != null && !before.isRecycled) {
+            layer.canvas.drawBitmap(before, 0f, 0f, srcPaint)
+        }
+        clearStrokeBitmap()
+        drawing = false
+        cursor = null
+        painter = null
+        strokeStyle = null
+        strokeLayer = null
+        smudge = null
+        beforeCopy?.let { if (!it.isRecycled) it.recycle() }
+        beforeCopy = null
+        pixelDirty = null
+        frame++
+    }
+
+    /** A tap with the fill tool: floods the area under the finger on the active layer. */
+    fun tapFill(x: Float, y: Float) {
+        if (!canDraw() || toolState != DrawTool.Fill || floatImage != null) return
+        if (drawing) endStroke()
+        val layer = layers.getOrNull(activeIndex) ?: return
+        if (!layer.visible) return
+        val px = (x.coerceIn(0f, 1f) * (side - 1)).roundToInt()
+        val py = (y.coerceIn(0f, 1f) * (side - 1)).roundToInt()
+        val flat = try {
+            Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
             return
         }
-        commit(
-            DrawStroke(
-                points = pts.toList(),
-                kind = style.kind,
-                colorArgb = style.colorArgb,
-                sizePx = style.sizePx,
-                opacity = style.opacity,
-                erase = style.erase,
-                seed = seed,
-            ),
-        )
+        try {
+            val c = Canvas(flat)
+            for (l in layers) {
+                if (!l.visible || l.empty) continue
+                blitPaint.alpha = (l.opacity * 255f).roundToInt().coerceIn(1, 255)
+                c.drawBitmap(l.bmp, 0f, 0f, blitPaint)
+            }
+            blitPaint.alpha = 255
+            val src = IntArray(side * side)
+            flat.getPixels(src, 0, side, 0, 0, side, side)
+            val mask = DrawPixelOps.floodMask(src, side, px, py, FILL_TOLERANCE) ?: return
+            val pad = Rect(
+                max(0, mask.bounds.left - 3), max(0, mask.bounds.top - 3),
+                min(side, mask.bounds.right + 3), min(side, mask.bounds.bottom + 3),
+            )
+            val group = nextGroup++
+            pushPatch(group, layer, pad)
+            DrawPixelOps.applyFill(layer.bmp, mask, side, colorArgb, opacity)
+            layer.empty = false
+            layer.rev++
+            editGen++
+        } catch (_: Exception) {
+            // The layer keeps what it had.
+        } catch (_: OutOfMemoryError) {
+            // Same.
+        } finally {
+            if (!flat.isRecycled) flat.recycle()
+        }
+        syncLayers()
+        frame++
     }
+
+    private fun finishBrush(layer: Layer?) {
+        painter?.finish()
+        if (layer == null || !hasDirty || layer.bmp.isRecycled) {
+            clearStrokeBitmap()
+            return
+        }
+        val pad = (sizePx * 2f + 6f)
+        val rect = Rect(
+            max(0, (dirty.left - pad).toInt()), max(0, (dirty.top - pad).toInt()),
+            min(side, (dirty.right + pad).toInt() + 1), min(side, (dirty.bottom + pad).toInt() + 1),
+        )
+        if (rect.width() <= 0 || rect.height() <= 0) {
+            clearStrokeBitmap()
+            return
+        }
+        pushPatch(nextGroup++, layer, rect)
+        val p = Paint(Paint.FILTER_BITMAP_FLAG)
+        p.alpha = (strokeAlpha * 255f).roundToInt().coerceIn(1, 255)
+        if (strokeErase) p.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+        layer.canvas.drawBitmap(strokeBmp, rect, rect, p)
+        strokeCanvas.drawRect(rect, clearPaint)
+        layer.rev++
+        editGen++
+        if (strokeErase) layer.empty = DrawPixelOps.isEmpty(layer.bmp) else layer.empty = false
+    }
+
+    private fun finishPixels(layer: Layer?) {
+        val rect = pixelDirty
+        val before = beforeCopy
+        if (layer == null || rect == null || before == null || rect.isEmpty()) return
+        val crop = Bitmap.createBitmap(before, rect.left, rect.top, rect.width(), rect.height())
+        pushPatchData(nextGroup++, layer, rect, crop)
+        layer.rev++
+        layer.empty = DrawPixelOps.isEmpty(layer.bmp)
+        editGen++
+    }
+
+    private fun clearStrokeBitmap() {
+        strokeBmp.eraseColor(0)
+    }
+
+    private fun grow(x: Float, y: Float) {
+        if (!hasDirty) {
+            dirty.set(x, y, x, y)
+            hasDirty = true
+        } else {
+            dirty.union(x, y)
+        }
+    }
+
+    private fun addPixelDirty(r: Rect?) {
+        if (r == null) return
+        val d = pixelDirty
+        if (d == null) pixelDirty = Rect(r) else d.union(r)
+    }
+
+    private fun stepBlur(layer: Layer, x: Float, y: Float) {
+        val r = DrawPixelOps.blurDisc(layer.bmp, x.roundToInt(), y.roundToInt(), pixelRadius(), blurStrength())
+        addPixelDirty(r)
+    }
+
+    /** Radius of the round tool, in paper pixels, for the ring shown while it works. Zero for a brush. */
+    fun toolRadiusPx(): Float = when (toolState) {
+        DrawTool.Eraser -> sizePx / 2f
+        DrawTool.Smudge, DrawTool.Blur -> pixelRadius().toFloat()
+        else -> 0f
+    }
+
+    private fun pixelRadius(): Int = (sizePx * 0.8f).roundToInt().coerceIn(3, 52)
+    private fun smudgeStrength(): Float = (0.25f + opacity * 0.6f).coerceIn(0.1f, 0.9f)
+    private fun blurStrength(): Float = (0.2f + opacity * 0.5f).coerceIn(0.1f, 0.7f)
+
+    // ---- undo ----
 
     fun undo() {
         if (drawing) endStroke()
-        if (undo.isEmpty()) return
-        val op = undo.removeAt(undo.lastIndex)
-        when (op) {
-            is Undo.Add -> {
-                strokes.removeAll { it === op.stroke }
-                redo.add(op)
-                rebuild()
-            }
-            is Undo.Clear -> {
-                strokes.clear()
-                strokes.addAll(op.strokes)
-                restoreBase(op.base, op.hadBase)
-                redo.add(op)
-                rebuild()
-            }
+        if (floatImage != null) return
+        val top = undoStack.lastOrNull() ?: return
+        val group = top.group
+        while (undoStack.isNotEmpty() && undoStack.last().group == group) {
+            val p = undoStack.removeAt(undoStack.lastIndex)
+            undoBytes -= p.bytes
+            swap(p)
+            redoStack.add(p)
         }
         editGen++
+        syncLayers()
+        frame++
     }
 
     fun redo() {
         if (drawing) endStroke()
-        if (redo.isEmpty()) return
-        val op = redo.removeAt(redo.lastIndex)
-        when (op) {
-            is Undo.Add -> {
-                strokes.add(op.stroke)
-                undo.add(op)
-                rebuild()
-            }
-            is Undo.Clear -> {
-                strokes.clear()
-                wipeBase()
-                undo.add(op)
-                rebuild()
-            }
+        if (floatImage != null) return
+        val top = redoStack.lastOrNull() ?: return
+        val group = top.group
+        while (redoStack.isNotEmpty() && redoStack.last().group == group) {
+            val p = redoStack.removeAt(redoStack.lastIndex)
+            swap(p)
+            undoStack.add(p)
+            undoBytes += p.bytes
         }
         editGen++
-    }
-
-    fun clear() {
-        if (drawing) endStroke()
-        if (!hasInk()) return
-        val snap = copyBase()
-        pushUndo(Undo.Clear(strokes.toList(), snap, snap != null))
-        strokes.clear()
-        wipeBase()
-        ink.eraseColor(0)
-        editGen++
-        syncFlags()
+        syncLayers()
         frame++
     }
 
+    private fun swap(p: Patch) {
+        val layer = layers.firstOrNull { it.id == p.layerId } ?: return
+        if (layer.bmp.isRecycled || p.data.isRecycled) return
+        val now = try {
+            Bitmap.createBitmap(layer.bmp, p.rect.left, p.rect.top, p.rect.width(), p.rect.height())
+        } catch (_: Exception) {
+            return
+        } catch (_: OutOfMemoryError) {
+            return
+        }
+        layer.canvas.drawBitmap(p.data, p.rect.left.toFloat(), p.rect.top.toFloat(), srcPaint)
+        p.data.recycle()
+        p.data = now
+        layer.empty = DrawPixelOps.isEmpty(layer.bmp)
+        layer.rev++
+    }
+
+    /** Saves the current pixels of [rect] so the step can be undone. Call before changing them. */
+    private fun pushPatch(group: Int, layer: Layer, rect: Rect) {
+        val crop = try {
+            Bitmap.createBitmap(layer.bmp, rect.left, rect.top, rect.width(), rect.height())
+        } catch (_: Exception) {
+            return
+        } catch (_: OutOfMemoryError) {
+            trimHistory(0L)
+            return
+        }
+        pushPatchData(group, layer, Rect(rect), crop)
+    }
+
+    private fun pushPatchData(group: Int, layer: Layer, rect: Rect, data: Bitmap) {
+        while (redoStack.isNotEmpty()) redoStack.removeAt(0).data.recycle()
+        val p = Patch(group, layer.id, rect, data)
+        undoStack.add(p)
+        undoBytes += p.bytes
+        trimHistory(MAX_UNDO_BYTES)
+    }
+
+    private fun trimHistory(limit: Long) {
+        while (undoStack.isNotEmpty() && (undoBytes > limit || undoStack.size > MAX_UNDO_STEPS)) {
+            val p = undoStack.removeAt(0)
+            undoBytes -= p.bytes
+            p.data.recycle()
+        }
+    }
+
+    private fun dropPatches(layerId: Int) {
+        val keep = ArrayList<Patch>()
+        for (p in undoStack) {
+            if (p.layerId == layerId) {
+                undoBytes -= p.bytes
+                p.data.recycle()
+            } else keep.add(p)
+        }
+        undoStack.clear()
+        undoStack.addAll(keep)
+        val keepRedo = ArrayList<Patch>()
+        for (p in redoStack) if (p.layerId == layerId) p.data.recycle() else keepRedo.add(p)
+        redoStack.clear()
+        redoStack.addAll(keepRedo)
+    }
+
+    private fun clearHistory() {
+        while (undoStack.isNotEmpty()) undoStack.removeAt(0).data.recycle()
+        while (redoStack.isNotEmpty()) redoStack.removeAt(0).data.recycle()
+        undoBytes = 0L
+    }
+
+    // ---- placing a picture ----
+
+    /** Starts placing [source] on the paper. The model keeps its own copy. */
+    fun beginFloat(source: Bitmap) {
+        if (!canDraw() || source.isRecycled) return
+        if (drawing) endStroke()
+        cancelFloat()
+        val max = side
+        val scale = min(1f, max / max(source.width, source.height).toFloat())
+        val copy = try {
+            if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    source, (source.width * scale).roundToInt().coerceAtLeast(1),
+                    (source.height * scale).roundToInt().coerceAtLeast(1), true,
+                )
+            } else source.copy(Bitmap.Config.ARGB_8888, false)
+        } catch (_: OutOfMemoryError) {
+            null
+        } ?: return
+        floatBmp = copy
+        floatImage = copy.asImageBitmap()
+        floatXf = FloatXf(0.5f, 0.5f, 0.8f, 0f)
+        frame++
+    }
+
+    fun floatSize(): Pair<Float, Float> {
+        val b = floatBmp ?: return 0f to 0f
+        val m = max(b.width, b.height).toFloat()
+        return (b.width / m) to (b.height / m)
+    }
+
+    fun transformFloat(dx: Float, dy: Float, zoom: Float, turn: Float) {
+        val cur = floatXf
+        floatXf = FloatXf(
+            (cur.cx + dx).coerceIn(-0.2f, 1.2f),
+            (cur.cy + dy).coerceIn(-0.2f, 1.2f),
+            (cur.scale * zoom).coerceIn(0.05f, 4f),
+            cur.angle + turn,
+        )
+        frame++
+    }
+
+    fun turnFloat90() {
+        val cur = floatXf
+        floatXf = cur.copy(angle = cur.angle + (Math.PI / 2).toFloat())
+        frame++
+    }
+
+    fun cancelFloat() {
+        floatImage = null
+        floatBmp?.let { if (!it.isRecycled) it.recycle() }
+        floatBmp = null
+        frame++
+    }
+
+    fun placeFloat() {
+        val bmp = floatBmp ?: return
+        val layer = layers.getOrNull(activeIndex)
+        if (layer == null || !layer.visible) {
+            cancelFloat()
+            return
+        }
+        val xf = floatXf
+        val (fw, fh) = floatSize()
+        val w = fw * xf.scale * side
+        val h = fh * xf.scale * side
+        val cx = xf.cx * side
+        val cy = xf.cy * side
+        val m = android.graphics.Matrix()
+        m.postTranslate(-bmp.width / 2f, -bmp.height / 2f)
+        m.postScale(w / bmp.width, h / bmp.height)
+        m.postRotate(Math.toDegrees(xf.angle.toDouble()).toFloat())
+        m.postTranslate(cx, cy)
+        val bounds = RectF(-0.5f * bmp.width, -0.5f * bmp.height, 0.5f * bmp.width, 0.5f * bmp.height)
+        m.mapRect(bounds)
+        val rect = Rect(
+            max(0, bounds.left.toInt() - 2), max(0, bounds.top.toInt() - 2),
+            min(side, bounds.right.toInt() + 3), min(side, bounds.bottom.toInt() + 3),
+        )
+        if (rect.width() > 0 && rect.height() > 0) {
+            try {
+                pushPatch(nextGroup++, layer, rect)
+                layer.canvas.drawBitmap(bmp, m, blitPaint)
+                layer.empty = false
+                layer.rev++
+                editGen++
+            } catch (_: Exception) {
+                // The layer keeps what it had.
+            }
+        }
+        cancelFloat()
+        syncLayers()
+    }
+
+    // ---- saving, sending, showing ----
+
     /** Drops pixels and history. Tool choices stay. */
     fun wipe() {
-        active = null
-        activePainter = null
-        activeStyle = null
+        painter = null
+        strokeStyle = null
+        strokeLayer = null
         drawing = false
         cursor = null
-        strokes.clear()
-        while (undo.isNotEmpty()) release(undo.removeAt(0))
-        while (redo.isNotEmpty()) release(redo.removeAt(0))
-        wipeBase()
-        if (!ink.isRecycled) ink.eraseColor(0)
+        beforeCopy?.let { if (!it.isRecycled) it.recycle() }
+        beforeCopy = null
+        cancelFloat()
+        clearHistory()
+        while (layers.size > 1) {
+            val l = layers.removeAt(layers.lastIndex)
+            if (!l.bmp.isRecycled) l.bmp.recycle()
+        }
+        val l = layers[0]
+        if (!l.bmp.isRecycled) l.bmp.eraseColor(0)
+        l.empty = true
+        l.visible = true
+        l.opacity = 1f
+        l.rev++
+        activeIndex = 0
+        if (!strokeBmp.isRecycled) strokeBmp.eraseColor(0)
         editGen = 0
         savedGen = 0
-        syncFlags()
+        syncLayers()
         frame++
     }
 
@@ -443,109 +1036,133 @@ internal class DrawingViewModel : ViewModel() {
 
     fun needsSave(): Boolean = editGen != savedGen && hasInk()
 
-    /** True when this phone's layer has strokes. The partner layer is not included. */
+    /** True when this phone's layers have anything on them. The partner layer is not included. */
     fun hasLayer(): Boolean = hasInk()
 
     /**
-     * Replaces this phone's ink with [source], scaled to the paper.
+     * Replaces everything with one layer holding [source], scaled to the paper.
      * Undo history is dropped. Tool choices stay. Call on the main thread.
-     * A null source leaves the layer clear. Does not count as an unsaved edit.
      */
     fun installInk(source: Bitmap?) {
         if (!canDraw()) return
-        active = null
-        activePainter = null
-        activeStyle = null
-        drawing = false
-        cursor = null
-        strokes.clear()
-        while (undo.isNotEmpty()) release(undo.removeAt(0))
-        while (redo.isNotEmpty()) release(redo.removeAt(0))
-        if (!base.isRecycled) base.eraseColor(0)
-        if (!ink.isRecycled) ink.eraseColor(0)
+        wipe()
         val usable = source != null && !source.isRecycled && source.width > 0 && source.height > 0
         if (usable && source != null) {
             try {
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                val dst = Rect(0, 0, side, side)
-                baseCanvas.drawBitmap(source, null, dst, paint)
-                inkCanvas.drawBitmap(base, 0f, 0f, null)
-                baseInk = true
+                val l = layers[0]
+                l.canvas.drawBitmap(source, null, Rect(0, 0, side, side), blitPaint)
+                l.empty = DrawPixelOps.isEmpty(l.bmp)
             } catch (_: Exception) {
-                if (!base.isRecycled) base.eraseColor(0)
-                if (!ink.isRecycled) ink.eraseColor(0)
-                baseInk = false
+                layers[0].bmp.eraseColor(0)
+                layers[0].empty = true
             } catch (_: OutOfMemoryError) {
-                if (!base.isRecycled) base.eraseColor(0)
-                if (!ink.isRecycled) ink.eraseColor(0)
-                baseInk = false
+                layers[0].bmp.eraseColor(0)
+                layers[0].empty = true
             }
-        } else {
-            baseInk = false
         }
         editGen = 0
         savedGen = 0
-        syncFlags()
+        syncLayers()
         frame++
     }
 
-    /**
-     * A copy of this phone's ink only, transparent where there is no stroke.
-     * Call on the main thread. The caller recycles the copy.
-     */
+    /** Copies of the layers that changed since the last call, plus the layer list. Main thread; the caller recycles. */
+    fun snapshotLayers(): LayerSnapshot? {
+        if (!canDraw()) return null
+        val copies = HashMap<Int, Bitmap>()
+        try {
+            for (l in layers) {
+                if (l.rev == l.savedRev) continue
+                copies[l.id] = l.bmp.copy(Bitmap.Config.ARGB_8888, false) ?: continue
+                l.savedRev = l.rev
+            }
+        } catch (_: OutOfMemoryError) {
+            for (b in copies.values) b.recycle()
+            return null
+        }
+        val arr = JSONArray()
+        for (l in layers) {
+            arr.put(JSONObject().put("id", l.id).put("v", if (l.visible) 1 else 0).put("o", l.opacity.toDouble()))
+        }
+        val meta = JSONObject().put("active", activeIndex).put("next", nextLayerId).put("layers", arr).toString()
+        return LayerSnapshot(copies, meta)
+    }
+
+    /** Rebuilds the layers from files read off the main thread. False when the data is unusable. */
+    fun installLayers(meta: String, bitmaps: Map<Int, Bitmap>): Boolean {
+        if (!canDraw()) return false
+        val parsed = try {
+            val root = JSONObject(meta)
+            val arr = root.getJSONArray("layers")
+            if (arr.length() == 0 || arr.length() > MAX_LAYERS) return false
+            Triple(root, arr, root.optInt("active", 0))
+        } catch (_: Exception) {
+            return false
+        }
+        val (root, arr, active) = parsed
+        wipe()
+        val made = ArrayList<Layer>()
+        try {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val id = o.getInt("id")
+                val bmp = if (i == 0) layers[0].bmp else Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+                val l = if (i == 0) Layer(id, bmp) else Layer(id, bmp)
+                val src = bitmaps[id]
+                if (src != null && !src.isRecycled) {
+                    l.canvas.drawBitmap(src, null, Rect(0, 0, side, side), srcPaint)
+                    l.empty = DrawPixelOps.isEmpty(l.bmp)
+                }
+                l.visible = o.optInt("v", 1) != 0
+                l.opacity = o.optDouble("o", 1.0).toFloat().coerceIn(0.05f, 1f)
+                l.savedRev = 0
+                made.add(l)
+            }
+        } catch (_: Exception) {
+            return false
+        } catch (_: OutOfMemoryError) {
+            return false
+        }
+        layers.clear()
+        layers.addAll(made)
+        nextLayerId = max(root.optInt("next", 1), (made.maxOfOrNull { it.id } ?: 0) + 1)
+        activeIndex = active.coerceIn(0, layers.size - 1)
+        editGen = 0
+        savedGen = 0
+        syncLayers()
+        frame++
+        return true
+    }
+
+    /** Ids of the layers now on the phone, so files of dropped layers can be deleted. */
+    fun layerIds(): Set<Int> = layers.map { it.id }.toSet()
+
+    /** All visible layers flattened, transparent where nothing is drawn. Main thread. The caller recycles. */
     fun exportLayer(): Bitmap? {
         if (!canDraw()) return null
         endStroke()
         if (!hasInk()) return null
-        return try {
-            ink.copy(Bitmap.Config.ARGB_8888, false)
-        } catch (_: Exception) {
-            null
-        } catch (_: OutOfMemoryError) {
-            null
-        }
+        return flatten(withPaper = false, partner = null)
     }
 
-    /**
-     * Paper, then [partner] (their layer), then this phone's ink on top.
-     * Null when both layers are empty. Call on the main thread. The caller recycles it.
-     * This is the picture Saved drawings keeps. It is never uploaded.
-     */
+    /** Paper, then [partner] (their layer), then this phone's layers on top. Null when both are empty. */
     fun renderComposite(partner: Bitmap?): Bitmap? {
         if (!canDraw()) return null
         endStroke()
-        val mine = hasInk()
         val theirs = partner != null && !partner.isRecycled && partner.width > 0 && partner.height > 0
-        if (!mine && !theirs) return null
-        val out = try {
-            Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
-        } catch (_: OutOfMemoryError) {
-            return null
-        }
-        return try {
-            val canvas = Canvas(out)
-            val bg = paper.argb
-            if (bg == null) out.eraseColor(0) else canvas.drawColor(bg)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            if (theirs && partner != null) {
-                canvas.drawBitmap(partner, null, Rect(0, 0, side, side), paint)
-            }
-            if (mine) canvas.drawBitmap(ink, 0f, 0f, null)
-            out
-        } catch (_: Exception) {
-            if (!out.isRecycled) out.recycle()
-            null
-        } catch (_: OutOfMemoryError) {
-            if (!out.isRecycled) out.recycle()
-            null
-        }
+        if (!hasInk() && !theirs) return null
+        return flatten(withPaper = true, partner = if (theirs) partner else null)
     }
 
-    /** Paper composited under the ink. Call on the main thread; the copy is independent after return. */
+    /** Paper composited under the layers. */
     fun renderExport(): Bitmap? {
         if (!canDraw()) return null
         endStroke()
         if (!hasInk()) return null
+        return flatten(withPaper = true, partner = null)
+    }
+
+    private fun flatten(withPaper: Boolean, partner: Bitmap?): Bitmap? {
         val out = try {
             Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
         } catch (_: OutOfMemoryError) {
@@ -554,129 +1171,47 @@ internal class DrawingViewModel : ViewModel() {
         return try {
             val canvas = Canvas(out)
             val bg = paper.argb
-            if (bg == null) out.eraseColor(0) else canvas.drawColor(bg)
-            canvas.drawBitmap(ink, 0f, 0f, null)
+            if (withPaper && bg != null) canvas.drawColor(bg) else out.eraseColor(0)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            if (partner != null) canvas.drawBitmap(partner, null, Rect(0, 0, side, side), paint)
+            for (l in layers) {
+                if (!l.visible || l.empty) continue
+                paint.alpha = (l.opacity * 255f).roundToInt().coerceIn(1, 255)
+                canvas.drawBitmap(l.bmp, 0f, 0f, paint)
+            }
             out
         } catch (_: Exception) {
-            out.recycle()
+            if (!out.isRecycled) out.recycle()
             null
         } catch (_: OutOfMemoryError) {
-            out.recycle()
+            if (!out.isRecycled) out.recycle()
             null
         }
     }
 
     override fun onCleared() {
-        activePainter = null
-        while (undo.isNotEmpty()) release(undo.removeAt(0))
-        while (redo.isNotEmpty()) release(redo.removeAt(0))
-        if (!ink.isRecycled) ink.recycle()
-        if (base !== ink && !base.isRecycled) base.recycle()
+        painter = null
+        clearHistory()
+        cancelFloat()
+        for (l in layers) if (!l.bmp.isRecycled) l.bmp.recycle()
+        if (!strokeBmp.isRecycled) strokeBmp.recycle()
     }
 
-    private fun commit(stroke: DrawStroke) {
-        pushUndo(Undo.Add(stroke))
-        strokes.add(stroke)
-        while (strokes.size > MAX_STROKES) {
-            val old = strokes.first()
-            try {
-                replayStroke(baseCanvas, old, side)
-            } catch (_: Exception) {
-                break
-            } catch (_: OutOfMemoryError) {
-                break
-            }
-            strokes.removeAt(0)
-            baseInk = true
-        }
-        editGen++
-        syncFlags()
-        frame++
-    }
-
-    private fun rebuild() {
-        if (ink.isRecycled) return
-        ink.eraseColor(0)
-        if (baseInk && !base.isRecycled) inkCanvas.drawBitmap(base, 0f, 0f, null)
-        for (stroke in strokes) {
-            try {
-                replayStroke(inkCanvas, stroke, side)
-            } catch (_: Exception) {
-                break
-            } catch (_: OutOfMemoryError) {
-                break
-            }
-        }
-        syncFlags()
-        frame++
-    }
-
-    private fun pushUndo(op: Undo) {
-        undo.add(op)
-        while (undo.size > MAX_UNDO) release(undo.removeAt(0))
-        while (redo.isNotEmpty()) release(redo.removeAt(0))
-    }
-
-    private fun restoreBase(copy: Bitmap?, had: Boolean) {
-        base.eraseColor(0)
-        if (had && copy != null && !copy.isRecycled) {
-            baseCanvas.drawBitmap(copy, 0f, 0f, null)
-            baseInk = true
-        } else {
-            baseInk = false
-        }
-    }
-
-    private fun wipeBase() {
-        if (!base.isRecycled) base.eraseColor(0)
-        baseInk = false
-    }
-
-    private fun copyBase(): Bitmap? {
-        if (!baseInk || base.isRecycled) return null
-        return try {
-            base.copy(Bitmap.Config.ARGB_8888, true)
-        } catch (_: Exception) {
-            null
-        } catch (_: OutOfMemoryError) {
-            null
-        }
-    }
-
-    private fun release(op: Undo) {
-        if (op is Undo.Clear) {
-            val bmp = op.base ?: return
-            if (!bmp.isRecycled) bmp.recycle()
-        }
-    }
-
-    private fun syncFlags() {
-        canUndo = undo.isNotEmpty()
-        canRedo = redo.isNotEmpty()
+    private fun syncLayers() {
+        layerList = layers.map { LayerInfo(it.id, it.visible, it.opacity, it.empty) }
+        canUndo = undoStack.isNotEmpty()
+        canRedo = redoStack.isNotEmpty()
         empty = !hasInk()
     }
 
-    private fun hasInk(): Boolean = baseInk || strokes.isNotEmpty()
-
-    private fun currentStyle(): StrokeStyle = StrokeStyle(
-        kind = if (eraser) BrushKind.Solid else brush,
-        colorArgb = colorArgb,
-        sizePx = sizePx.coerceIn(1f, 64f),
-        opacity = opacity.coerceIn(0.05f, 1f),
-        erase = eraser,
-    )
-
-    private sealed class Undo {
-        class Add(val stroke: DrawStroke) : Undo()
-        class Clear(val strokes: List<DrawStroke>, val base: Bitmap?, val hadBase: Boolean) : Undo()
-    }
+    private fun hasInk(): Boolean = layers.any { !it.empty }
 
     private companion object {
         const val SIDE = 1024
-        const val MAX_STROKES = 200
-        const val MAX_UNDO = 40
-        const val MAX_POINTS = 6_000
-        const val MIN_DIST = 3f
+        const val MAX_UNDO_BYTES = 80L * 1024 * 1024
+        const val MAX_UNDO_STEPS = 80
+        const val MIN_DIST = 2f
+        const val FILL_TOLERANCE = 36
     }
 }
 
@@ -716,17 +1251,3 @@ private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T {
     }
 }
 
-private fun allocate(size: Int): Pair<Bitmap, Bitmap>? {
-    val ink = try {
-        Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    } catch (_: OutOfMemoryError) {
-        return null
-    }
-    val base = try {
-        Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    } catch (_: OutOfMemoryError) {
-        ink.recycle()
-        return null
-    }
-    return ink to base
-}

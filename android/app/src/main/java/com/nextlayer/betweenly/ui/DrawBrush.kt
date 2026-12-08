@@ -39,12 +39,17 @@ internal class StrokePainter(
     private val seed: Int,
     /** The bitmap [target] draws into. Lets a see-through stroke preview live without stacking dots. */
     private val ink: Bitmap? = null,
+    /**
+     * True when the caller lays the whole stroke on the page at its opacity afterwards. The stroke is then
+     * drawn at full strength here, so joins never darken and no extra full-size bitmap is made.
+     */
+    private val flat: Boolean = false,
 ) {
     /**
      * Continuous brushes at less than full opacity are drawn at full strength into a
      * private layer and laid on the page once, so joins and overlaps never darken.
      */
-    private val grouped = !style.erase && style.opacity < 0.995f && when (style.kind) {
+    private val grouped = !flat && !style.erase && style.opacity < 0.995f && when (style.kind) {
         BrushKind.Solid, BrushKind.Marker, BrushKind.Highlighter, BrushKind.Watercolor -> true
         else -> false
     }
@@ -382,7 +387,8 @@ internal class StrokePainter(
             style.kind == BrushKind.Watercolor -> 0.22f
             else -> 1f
         }
-        paint.alpha = if (layer != null) 255 else (fade * scale * 255f).toInt().coerceIn(1, 255)
+        val flatKind = flat && (style.kind == BrushKind.Marker || style.kind == BrushKind.Highlighter || style.kind == BrushKind.Watercolor)
+        paint.alpha = if (layer != null || flatKind) 255 else (fade * scale * 255f).toInt().coerceIn(1, 255)
     }
 
     private fun spacing(): Float {
