@@ -50,6 +50,15 @@ object DrawStore {
     private const val MAX_PNG = 24 * 1024 * 1024
     private const val MAX_PAGE = 1_000_000
 
+    /** Two boards: board 0 is the original page, board 1 a second one. Each has its own page and layers. */
+    const val BOARDS = 2
+    private const val PREF_BOARD = "board"
+    private const val PREF_PIN = "pin"
+    private const val LAYERS = "layers"
+    private const val LAYERS_META = "meta.json"
+    @Volatile private var activeBoard = -1
+    private val boardOverride = ThreadLocal<Int?>()
+
     private val lock = Any()
     private val written = MutableStateFlow(0)
     private val partnerTick = MutableStateFlow(0)
@@ -62,6 +71,60 @@ object DrawStore {
      * A local stroke does not. The studio reloads their layer from this, not from a poll.
      */
     val partnerArrivals: StateFlow<Int> = partnerTick
+
+    /** The board the studio is drawing on. */
+    fun board(context: Context): Int {
+        val over = boardOverride.get()
+        if (over != null) return over
+        val cached = activeBoard
+        if (cached >= 0) return cached
+        val read = try {
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(PREF_BOARD, 0)
+        } catch (_: Exception) {
+            0
+        }.coerceIn(0, BOARDS - 1)
+        activeBoard = read
+        return read
+    }
+
+    fun setBoard(context: Context, board: Int) {
+        val next = board.coerceIn(0, BOARDS - 1)
+        activeBoard = next
+        try {
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(PREF_BOARD, next).apply()
+        } catch (_: Exception) {
+            // The board stays chosen until the app restarts.
+        }
+        bumpPartner()
+    }
+
+    /** The board the small widget shows. A wide widget shows both. */
+    fun pinned(context: Context): Int = try {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(PREF_PIN, 0)
+    } catch (_: Exception) {
+        0
+    }.coerceIn(0, BOARDS - 1)
+
+    fun setPinned(context: Context, board: Int) {
+        try {
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(PREF_PIN, board.coerceIn(0, BOARDS - 1)).apply()
+        } catch (_: Exception) {
+            // The widget keeps the previous board.
+        }
+        bump()
+    }
+
+    private fun <T> onBoard(board: Int, block: () -> T): T {
+        val prev = boardOverride.get()
+        boardOverride.set(board.coerceIn(0, BOARDS - 1))
+        try {
+            return block()
+        } finally {
+            boardOverride.set(prev)
+        }
+    }
 
     fun list(context: Context): List<SavedDrawing> = synchronized(lock) {
         val dir = savedDir(context)
@@ -255,7 +318,11 @@ object DrawStore {
         page: Int,
         onShared: Boolean,
         expectedGeneration: Int,
+        board: Int = -1,
     ): Boolean {
+        if (board >= 0) {
+            return onBoard(board) { saveIncoming(context, png, ts, page, onShared, expectedGeneration, -1) }
+        }
         if (!onShared) return savePartnerLatest(context, png, ts, expectedGeneration)
         return synchronized(lock) {
             try {
@@ -269,7 +336,7 @@ object DrawStore {
                     archiveLocked(context)
                     if (Store.generation() != expectedGeneration || !Store.isPaired(context)) return false
                     if (!writePage(context, target)) return false
-                    deleteQuiet(layerFile(context, MINE))
+                    clearMineLocked(context)
                     deleteQuiet(layerFile(context, PARTNER_LAYER))
                     deleteQuiet(File(sharedFolder(context), LAYER_TS))
                     moved = true
@@ -321,7 +388,8 @@ object DrawStore {
      * Partner asked to open [page]. Archives the current composite, clears both
      * layers, and stores [page] when it is newer than the page on disk.
      */
-    fun applyRemoteNewPage(context: Context, page: Int, expectedGeneration: Int): Boolean {
+    fun applyRemoteNewPage(context: Context, page: Int, expectedGeneration: Int, board: Int = -1): Boolean {
+        if (board >= 0) return onBoard(board) { applyRemoteNewPage(context, page, expectedGeneration, -1) }
         if (page !in 1..MAX_PAGE) return false
         return synchronized(lock) {
             try {
@@ -331,7 +399,7 @@ object DrawStore {
                 archiveLocked(context)
                 if (Store.generation() != expectedGeneration || !Store.isPaired(context)) return false
                 if (!writePage(context, page)) return false
-                deleteQuiet(layerFile(context, MINE))
+                clearMineLocked(context)
                 deleteQuiet(layerFile(context, PARTNER_LAYER))
                 deleteQuiet(File(sharedFolder(context), LAYER_TS))
                 bumpPartner()
@@ -360,7 +428,7 @@ object DrawStore {
                     save(context, composite)
                 }
                 if (!writePage(context, newPage)) return false
-                deleteQuiet(layerFile(context, MINE))
+                clearMineLocked(context)
                 deleteQuiet(layerFile(context, PARTNER_LAYER))
                 deleteQuiet(File(sharedFolder(context), LAYER_TS))
                 bumpPartner()
@@ -382,13 +450,15 @@ object DrawStore {
      *
      * DATA-FLOW: none.
      */
-    fun loadPreview(context: Context, maxEdge: Int): Bitmap? {
+    fun loadPreview(context: Context, maxEdge: Int, board: Int = -1): Bitmap? {
         if (maxEdge <= 0) return null
+        if (board >= 0) return onBoard(board) { loadPreview(context, maxEdge, -1) }
         val kind = synchronized(lock) { previewLocked(context, maxEdge) }
         return when (kind) {
             is Preview.Ready -> kind.bitmap
             Preview.Blank -> null
             Preview.Legacy -> {
+                if (board(context) != 0) return null
                 val file = latestFromPartner(context) ?: myLatest(context) ?: return null
                 decode(file, maxEdge)
             }
@@ -396,9 +466,10 @@ object DrawStore {
     }
 
     /** True when [loadPreview] has something to decode. */
-    fun hasPreview(context: Context): Boolean {
+    fun hasPreview(context: Context, board: Int = -1): Boolean {
+        if (board >= 0) return onBoard(board) { hasPreview(context, -1) }
         val shared = synchronized(lock) {
-            val dir = File(root(context), SHARED)
+            val dir = sharedFolder(context)
             val mine = File(dir, MINE)
             val partner = File(dir, PARTNER_LAYER)
             val pageFile = File(dir, PAGE)
@@ -409,6 +480,7 @@ object DrawStore {
             }
         }
         if (shared != null) return shared
+        if (board(context) != 0) return false
         return latestFromPartner(context) != null || myLatest(context) != null
     }
 
@@ -552,7 +624,7 @@ object DrawStore {
 
     private fun previewLocked(context: Context, maxEdge: Int): Preview {
         return try {
-            val dir = File(root(context), SHARED)
+            val dir = sharedFolder(context)
             val mine = File(dir, MINE)
             val partner = File(dir, PARTNER_LAYER)
             val pageFile = File(dir, PAGE)
@@ -663,7 +735,8 @@ object DrawStore {
         } catch (_: Exception) {
             // The layer can still be stored. The page number stays 1.
         }
-        // Their last drawing becomes the partner layer of page 1, once.
+        // Their last drawing becomes the partner layer of page 1 of the first board, once.
+        if (board(context) != 0) return
         val layer = File(sharedFolder(context), PARTNER_LAYER)
         if (layer.isFile && layer.length() > 0L) return
         val latest = File(root(context), PARTNER)
@@ -685,10 +758,11 @@ object DrawStore {
      * last drawing stands in.
      */
     private fun partnerLayerFile(context: Context): File? {
-        val dir = File(root(context), SHARED)
+        val dir = sharedFolder(context)
         val layer = File(dir, PARTNER_LAYER)
         if (layer.isFile && layer.length() > 0L) return layer
         if (File(dir, PAGE).isFile) return null
+        if (board(context) != 0) return null
         return File(root(context), PARTNER).takeIf { it.isFile && it.length() > 0L }
     }
 
@@ -729,8 +803,69 @@ object DrawStore {
     private fun separateFile(context: Context): File =
         File(root(context), SEPARATE)
 
+    private fun clearMineLocked(context: Context) {
+        deleteQuiet(layerFile(context, MINE))
+        try {
+            File(sharedFolder(context), LAYERS).deleteRecursively()
+        } catch (_: Exception) {
+            // A stale layer file is replaced on the next save.
+        }
+    }
+
+    /**
+     * Keeps this phone's editable layers for the current board. [meta] is the layer list;
+     * [bitmaps] holds only the layers that changed; files of layers not in [keep] are removed.
+     */
+    fun writeLayers(context: Context, meta: String, bitmaps: Map<Int, Bitmap>, keep: Set<Int>): Boolean =
+        synchronized(lock) {
+            try {
+                ensurePage(context)
+                val dir = File(sharedFolder(context), LAYERS)
+                if (!dir.exists() && !dir.mkdirs()) return false
+                for ((id, bmp) in bitmaps) {
+                    if (bmp.isRecycled) continue
+                    if (!writePng(bmp, File(dir, "L$id.png"))) return false
+                }
+                if (!writeBytes(meta.toByteArray(Charsets.UTF_8), File(dir, LAYERS_META))) return false
+                dir.listFiles()?.forEach { f ->
+                    val id = f.name.removePrefix("L").removeSuffix(".png").toIntOrNull()
+                    if (f.name.startsWith("L") && f.name.endsWith(".png") && (id == null || id !in keep)) deleteQuiet(f)
+                }
+                true
+            } catch (_: Exception) {
+                false
+            } catch (_: OutOfMemoryError) {
+                false
+            }
+        }
+
+    /** The saved layer list and its pictures for the current board, or null when there are none. */
+    fun readLayers(context: Context, maxEdge: Int): Pair<String, Map<Int, Bitmap>>? = synchronized(lock) {
+        try {
+            val dir = File(sharedFolder(context), LAYERS)
+            val metaFile = File(dir, LAYERS_META)
+            if (!metaFile.isFile) return null
+            val meta = metaFile.readText()
+            val arr = org.json.JSONObject(meta).getJSONArray("layers")
+            val out = HashMap<Int, Bitmap>()
+            for (i in 0 until arr.length()) {
+                val id = arr.getJSONObject(i).getInt("id")
+                val f = File(dir, "L$id.png")
+                if (!f.isFile || f.length() <= 0L) continue
+                val bmp = decode(f, maxEdge) ?: continue
+                out[id] = bmp
+            }
+            meta to out
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
     private fun sharedFolder(context: Context): File {
-        val dir = File(root(context), SHARED)
+        val b = board(context)
+        val dir = File(root(context), if (b == 0) SHARED else "${SHARED}_b$b")
         if (!dir.exists()) dir.mkdirs()
         return dir
     }

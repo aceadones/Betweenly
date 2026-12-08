@@ -1,5 +1,15 @@
 package com.nextlayer.betweenly.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.NonCancellable
+import kotlin.math.roundToInt
 import android.graphics.Bitmap
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
@@ -132,8 +142,11 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     val name = remember(storeRev) { Store.partnerName(context).trim() }
     val arrivals by DrawStore.partnerArrivals.collectAsState()
 
-    var mode by remember { mutableStateOf(CanvasMode.Shared) }
+    val mode = CanvasMode.Shared
+    var board by remember { mutableIntStateOf(DrawStore.board(app)) }
+    var pinned by remember { mutableIntStateOf(DrawStore.pinned(app)) }
     var page by remember { mutableIntStateOf(0) }
+
     var hydrated by remember { mutableStateOf(false) }
     var flushOn by remember { mutableStateOf(true) }
     var switching by remember { mutableStateOf(false) }
@@ -200,6 +213,19 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         noticeSeq[0] += 1
         notice = Notice(noticeSeq[0], text, ok)
     }
+    val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) { decodePicture(app, uri) }
+                if (bmp != null) {
+                    model.beginFloat(bmp)
+                    bmp.recycle()
+                } else {
+                    showNotice(app.getString(R.string.draw_picture_failed), false)
+                }
+            }
+        }
+    }
     fun closeWheel() {
         focus.clearFocus()
         if (wheel) {
@@ -261,7 +287,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         busy = if (send) Busy.Send else Busy.Save
         scope.launch {
             val ok = try {
-                withContext(Dispatchers.IO) { writeDrawing(app, bmp, send, shared, sendPage) }
+                withContext(Dispatchers.IO) { writeDrawing(app, bmp, send, shared, sendPage, board) }
             } catch (e: CancellationException) {
                 if (!bmp.isRecycled) bmp.recycle()
                 throw e
@@ -295,8 +321,8 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             }
         }
     }
-    fun switchMode(next: CanvasMode) {
-        if (next == mode || busy != null || switching || !hydrated) return
+    fun switchBoard(next: Int) {
+        if (next == board || next !in 0 until DrawStore.BOARDS || busy != null || switching || !hydrated) return
         flushOn = false
         switching = true
         model.endStroke()
@@ -304,43 +330,20 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         sheet = null
         wheel = false
         menu = false
-        val leavingShared = mode == CanvasMode.Shared
-        val bmp = try {
-            model.exportLayer()
-        } catch (_: Exception) {
-            null
-        } catch (_: OutOfMemoryError) {
-            null
-        }
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    if (bmp == null) DrawStore.deleteMine(app, leavingShared)
-                    else DrawStore.writeMine(app, leavingShared, bmp)
-                }
-                val loaded = withContext(Dispatchers.IO) {
-                    val file = DrawStore.mineFile(app, next == CanvasMode.Shared)
-                    if (file == null) {
-                        null
-                    } else {
-                        try {
-                            DrawStore.decode(file, model.side)
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-                }
-                model.wipe()
-                model.installInk(loaded)
-                if (loaded != null && !loaded.isRecycled) loaded.recycle()
-                mode = next
-                DrawPrefs.writeMode(app, next)
-                showNotice(
-                    context.getString(
-                        if (next == CanvasMode.Shared) R.string.draw_mode_shared_on else R.string.draw_mode_separate_on,
-                    ),
-                    true,
-                )
+                saveBoardNow(app, model, keepFile)
+                DrawStore.setBoard(app, next)
+                board = next
+                page = withContext(Dispatchers.IO) { DrawStore.page(app) }
+                val previous = partnerSlot[0]
+                partnerSlot[0] = null
+                partnerBmp = null
+                if (previous != null) recycleLater(view, previous)
+                seenStamp = -1L
+                keepFile = loadBoardInto(app, model)
+                model.resetView()
+                showNotice(context.getString(R.string.draw_board_on, next + 1), true)
                 try {
                     DrawingWidget.updateAll(app)
                 } catch (_: Exception) {
@@ -349,18 +352,8 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                val restore = try {
-                    withContext(Dispatchers.IO) {
-                        val file = DrawStore.mineFile(app, leavingShared)
-                        if (file == null) null else DrawStore.decode(file, model.side)
-                    }
-                } catch (_: Exception) {
-                    null
-                }
-                model.installInk(restore)
-                if (restore != null && !restore.isRecycled) restore.recycle()
+                // The canvas keeps what is on screen.
             } finally {
-                if (bmp != null && !bmp.isRecycled) bmp.recycle()
                 flushOn = true
                 switching = false
             }
@@ -390,7 +383,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         scope.launch {
             try {
                 // DATA-FLOW: sealed new-page message, no file. See [DrawSend.sendNewPage].
-                val sent = DrawSend.sendNewPage(app, next)
+                val sent = DrawSend.sendNewPage(app, next, board)
                 if (!sent) {
                     showNotice(context.getString(R.string.draw_new_page_failed), false)
                     return@launch
@@ -440,7 +433,6 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         onDispose {
             partnerSlot[0]?.let { recycleLater(view, it) }
             if (!hydratedNow.value || !flushNow.value) return@onDispose
-            val keepShared = modeNow.value == CanvasMode.Shared
             val bmp = try {
                 model.exportLayer()
             } catch (_: Exception) {
@@ -448,48 +440,34 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             } catch (_: OutOfMemoryError) {
                 null
             }
+            val snap = try {
+                model.snapshotLayers()
+            } catch (_: Exception) {
+                null
+            }
+            val keep = model.layerIds()
             AppScope.scope.launch {
                 try {
-                    if (bmp == null) {
-                        if (!keepNow.value) DrawStore.deleteMine(app, keepShared)
-                    } else {
-                        DrawStore.writeMine(app, keepShared, bmp)
-                    }
+                    writeBoard(app, bmp, snap, keep, keepNow.value)
                     DrawingWidget.updateAll(app)
                 } catch (_: Exception) {
                     // The layer file keeps the previous stroke. The widget tick tries again.
                 } finally {
                     if (bmp != null && !bmp.isRecycled) bmp.recycle()
+                    snap?.bitmaps?.values?.forEach { if (!it.isRecycled) it.recycle() }
                 }
             }
         }
     }
     LaunchedEffect(Unit) {
-        val savedMode = withContext(Dispatchers.IO) { DrawPrefs.readMode(app) }
-        val savedPage = withContext(Dispatchers.IO) { DrawStore.page(app) }
-        val (loaded, failed) = withContext(Dispatchers.IO) {
-            val file = DrawStore.mineFile(app, savedMode == CanvasMode.Shared)
-            if (file == null) {
-                null to false
-            } else {
-                val bmp = try {
-                    DrawStore.decode(file, model.side)
-                } catch (_: Exception) {
-                    null
-                }
-                if (bmp != null) bmp to false else null to true
-            }
-        }
-        if (failed) keepFile = true
-        mode = savedMode
-        page = savedPage
-        model.installInk(loaded)
-        if (loaded != null && !loaded.isRecycled) loaded.recycle()
+        page = withContext(Dispatchers.IO) { DrawStore.page(app) }
+        keepFile = loadBoardInto(app, model)
         hydrated = true
     }
-    LaunchedEffect(model.frame, mode, hydrated, flushOn) {
+    LaunchedEffect(model.frame, hydrated, flushOn) {
         if (!hydrated || !flushOn || model.drawing) return@LaunchedEffect
-        val keepShared = mode == CanvasMode.Shared
+        delay(650)
+        if (model.drawing || !flushOn) return@LaunchedEffect
         val retain = keepFile
         val bmp = try {
             model.exportLayer()
@@ -498,13 +476,15 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         } catch (_: OutOfMemoryError) {
             null
         }
+        val snap = try {
+            model.snapshotLayers()
+        } catch (_: Exception) {
+            null
+        }
+        val keep = model.layerIds()
         try {
-            withContext(Dispatchers.IO) {
-                if (bmp == null) {
-                    if (!retain) DrawStore.deleteMine(app, keepShared)
-                } else {
-                    DrawStore.writeMine(app, keepShared, bmp)
-                }
+            withContext(NonCancellable) {
+                writeBoard(app, bmp, snap, keep, retain)
             }
             if (bmp != null) keepFile = false
             try {
@@ -518,9 +498,10 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             // The next stroke writes again.
         } finally {
             if (bmp != null && !bmp.isRecycled) bmp.recycle()
+            snap?.bitmaps?.values?.forEach { if (!it.isRecycled) it.recycle() }
         }
     }
-    LaunchedEffect(arrivals, resumeTick, mode, hydrated) {
+    LaunchedEffect(arrivals, resumeTick, board, hydrated) {
         if (!hydrated || mode != CanvasMode.Shared) return@LaunchedEffect
         val stamp = withContext(Dispatchers.IO) { DrawStore.partnerStamp(app) }
         val file = withContext(Dispatchers.IO) { DrawStore.sharedPartner(app) }
@@ -556,7 +537,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         delay(if (Motion.enabled) 2200 else 1400)
         drewNow = false
     }
-    LaunchedEffect(drawRev, hydrated, page, mode) {
+    LaunchedEffect(drawRev, hydrated, page, board) {
         if (!hydrated || page <= 0 || mode != CanvasMode.Shared) return@LaunchedEffect
         val disk = withContext(Dispatchers.IO) { DrawStore.page(app) }
         if (disk > page) {
@@ -623,12 +604,23 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         ) {
             StudioBar(
                 model = model,
-                mode = mode,
+                board = board,
+                pinned = pinned,
                 page = page,
                 onBack = { tryClose() },
                 onUndo = { model.undo() },
                 onRedo = { model.redo() },
-                onMode = { switchMode(it) },
+                onBoard = { switchBoard(it) },
+                onPin = {
+                    pinned = board
+                    DrawStore.setPinned(app, board)
+                    showNotice(context.getString(R.string.draw_pinned_on, board + 1), true)
+                    try {
+                        DrawingWidget.updateAll(app)
+                    } catch (_: Exception) {
+                        // The 30-minute widget tick tries again.
+                    }
+                },
                 onMore = { topLeft, size ->
                     moreBottomRoot = topLeft.y + size.height
                     moreRightRoot = topLeft.x + size.width
@@ -641,20 +633,6 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                     menu = !menu
                 },
             )
-            PaperRow(model.paper) { kind ->
-                model.setPaper(kind)
-                persist()
-                if (shared) {
-                    scope.launch {
-                        delay(80)
-                        try {
-                            DrawingWidget.updateAll(app)
-                        } catch (_: Exception) {
-                            // The next layer write updates the widget.
-                        }
-                    }
-                }
-            }
             Box(
                 Modifier
                     .weight(1f)
@@ -700,31 +678,39 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                         viewer = true
                     })
                 }
-                DockRow(
-                    model = model,
-                    sheet = sheet,
-                    busy = busy,
-                    canSave = canSave,
-                    canSend = canSend,
-                    onPlace = ::placeTool,
-                    onTool = ::toggleSheet,
-                    onEraser = {
-                        model.setEraser(!model.eraser)
-                        persist()
-                    },
-                    onSave = {
-                        leaveAfterSave = false
-                        export(send = false)
-                    },
-                    onSend = {
-                        leaveAfterSave = false
-                        export(send = true)
-                    },
-                    modifier = Modifier.onGloballyPositioned { coords ->
-                        val top = coords.positionInRoot().y
-                        if (dockTopRoot.isNaN() || kotlin.math.abs(dockTopRoot - top) > 0.5f) dockTopRoot = top
-                    },
-                )
+                if (model.floatImage != null) {
+                    FloatBar(
+                        onCancel = { model.cancelFloat() },
+                        onTurn = { model.turnFloat90() },
+                        onPlace = { model.placeFloat() },
+                    )
+                } else {
+                    DockRow(
+                        model = model,
+                        sheet = sheet,
+                        busy = busy,
+                        canSend = canSend,
+                        onPlace = ::placeTool,
+                        onTool = ::toggleSheet,
+                        onPickTool = { picked ->
+                            if (model.tool == picked && (picked == DrawTool.Brush || picked == DrawTool.Eraser)) {
+                                toggleSheet(DrawSheet.Brush)
+                            } else {
+                                model.setTool(picked)
+                                if (sheet == DrawSheet.Brush) sheet = null
+                                persist()
+                            }
+                        },
+                        onSend = {
+                            leaveAfterSave = false
+                            export(send = true)
+                        },
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            val top = coords.positionInRoot().y
+                            if (dockTopRoot.isNaN() || kotlin.math.abs(dockTopRoot - top) > 0.5f) dockTopRoot = top
+                        },
+                    )
+                }
             }
         }
 
@@ -757,7 +743,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 }
                                 model.setBrush(kind)
-                                if (model.eraser) model.setEraser(false)
+                                if (model.tool != DrawTool.Eraser) model.setTool(DrawTool.Brush)
                                 persist()
                             }
                             DrawSheet.Color -> ColorSheet(
@@ -784,6 +770,21 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                                 onChange = { model.setOpacity(it) },
                                 onFinish = { persist() },
                             )
+                            DrawSheet.Layers -> LayersSheet(model)
+                            DrawSheet.Paper -> Column(Modifier.padding(12.dp)) {
+                                PaperRow(model.paper) { kind ->
+                                    model.setPaper(kind)
+                                    persist()
+                                    scope.launch {
+                                        delay(80)
+                                        try {
+                                            DrawingWidget.updateAll(app)
+                                        } catch (_: Exception) {
+                                            // The next layer write updates the widget.
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -824,6 +825,20 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             ClearMenu(
                 clearEnabled = model.hasLayer(),
                 shared = shared,
+                saveEnabled = canSave,
+                onSave = {
+                    menu = false
+                    leaveAfterSave = false
+                    export(send = false)
+                },
+                onPicture = {
+                    menu = false
+                    pickPicture.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onPaper = {
+                    menu = false
+                    toggleSheet(DrawSheet.Paper)
+                },
                 onSaved = {
                     menu = false
                     savedOpen = true
@@ -922,7 +937,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     }
 }
 
-private enum class DrawSheet { Brush, Color, Size, Opacity }
+private enum class DrawSheet { Brush, Color, Size, Opacity, Layers, Paper }
 
 private enum class Busy { Save, Send, Page }
 
@@ -944,13 +959,14 @@ private suspend fun writeDrawing(
     send: Boolean,
     shared: Boolean,
     page: Int,
+    board: Int,
 ): Boolean {
     return if (send && shared) {
         // Keep the on-disk layer in step with the bytes we upload, for the widget.
         DrawStore.writeMine(context, true, bitmap)
         val png = bitmapToPng(bitmap) ?: return false
         // DATA-FLOW: encrypted layer upload + sealed draw message (layer, page). See [DrawSend.sendLayer].
-        DrawSend.sendLayer(context, png, page)
+        DrawSend.sendLayer(context, png, page, board)
     } else if (send) {
         val png = bitmapToPng(bitmap) ?: return false
         // DATA-FLOW: encrypted file upload + sealed draw message. See [DrawSend.send].
@@ -964,12 +980,14 @@ private suspend fun writeDrawing(
 @Composable
 private fun StudioBar(
     model: DrawingViewModel,
-    mode: CanvasMode,
+    board: Int,
+    pinned: Int,
     page: Int,
     onBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onMode: (CanvasMode) -> Unit,
+    onBoard: (Int) -> Unit,
+    onPin: () -> Unit,
     onMore: (Offset, IntSize) -> Unit,
     menuOpen: Boolean,
     onMenu: () -> Unit,
@@ -1009,16 +1027,23 @@ private fun StudioBar(
                 onClick = onMenu,
             )
         }
-        ModeRow(mode = mode, page = page, onMode = onMode)
+        BoardRow(model = model, board = board, pinned = pinned, page = page, onBoard = onBoard, onPin = onPin)
     }
 }
 
 @Composable
-private fun ModeRow(mode: CanvasMode, page: Int, onMode: (CanvasMode) -> Unit) {
+private fun BoardRow(
+    model: DrawingViewModel,
+    board: Int,
+    pinned: Int,
+    page: Int,
+    onBoard: (Int) -> Unit,
+    onPin: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 8.dp, end = 8.dp, bottom = 4.dp),
+            .padding(start = 8.dp, end = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1031,18 +1056,15 @@ private fun ModeRow(mode: CanvasMode, page: Int, onMode: (CanvasMode) -> Unit) {
                 .padding(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ModeSegment(
-                label = stringResource(R.string.draw_mode_shared),
-                selected = mode == CanvasMode.Shared,
-                onClick = { onMode(CanvasMode.Shared) },
-            )
-            ModeSegment(
-                label = stringResource(R.string.draw_mode_separate),
-                selected = mode == CanvasMode.Separate,
-                onClick = { onMode(CanvasMode.Separate) },
-            )
+            for (i in 0 until DrawStore.BOARDS) {
+                ModeSegment(
+                    label = stringResource(R.string.draw_board_n, i + 1),
+                    selected = board == i,
+                    onClick = { onBoard(i) },
+                )
+            }
         }
-        if (mode == CanvasMode.Shared && page > 0) {
+        if (page > 0) {
             Text(
                 stringResource(R.string.draw_page, page),
                 style = LdType.Caption.copy(fontFeatureSettings = "tnum"),
@@ -1050,6 +1072,20 @@ private fun ModeRow(mode: CanvasMode, page: Int, onMode: (CanvasMode) -> Unit) {
                 maxLines = 1,
             )
         }
+        Spacer(Modifier.weight(1f))
+        if (model.viewMoved) {
+            ToolButton(
+                icon = Lu.LocateFixed,
+                description = stringResource(R.string.draw_reset_view),
+                onClick = { model.resetView() },
+            )
+        }
+        ToolButton(
+            icon = Lu.Pin,
+            description = stringResource(R.string.draw_pin_board),
+            highlighted = pinned == board,
+            onClick = onPin,
+        )
     }
 }
 
@@ -1208,12 +1244,10 @@ private fun DockRow(
     model: DrawingViewModel,
     sheet: DrawSheet?,
     busy: Busy?,
-    canSave: Boolean,
     canSend: Boolean,
     onPlace: (DrawSheet, Offset, IntSize) -> Unit,
     onTool: (DrawSheet) -> Unit,
-    onEraser: () -> Unit,
-    onSave: () -> Unit,
+    onPickTool: (DrawTool) -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1226,20 +1260,43 @@ private fun DockRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        ColorButton(
+            color = Color(model.colorArgb),
+            highlighted = sheet == DrawSheet.Color,
+            description = stringResource(R.string.draw_color),
+            onPlace = { at, size -> onPlace(DrawSheet.Color, at, size) },
+            onClick = { onTool(DrawSheet.Color) },
+        )
         ToolButton(
             icon = Lu.Brush,
             description = stringResource(R.string.draw_brush),
-            highlighted = sheet == DrawSheet.Brush,
+            highlighted = model.tool == DrawTool.Brush || sheet == DrawSheet.Brush,
             onPlace = { at, size -> onPlace(DrawSheet.Brush, at, size) },
-            onClick = { onTool(DrawSheet.Brush) },
+            onClick = { onPickTool(DrawTool.Brush) },
         )
         ToolButton(
-            icon = Lu.Palette,
-            description = stringResource(R.string.draw_color),
-            highlighted = sheet == DrawSheet.Color,
-            dot = Color(model.colorArgb),
-            onPlace = { at, size -> onPlace(DrawSheet.Color, at, size) },
-            onClick = { onTool(DrawSheet.Color) },
+            icon = Lu.Eraser,
+            description = stringResource(R.string.draw_eraser),
+            highlighted = model.tool == DrawTool.Eraser,
+            onClick = { onPickTool(DrawTool.Eraser) },
+        )
+        ToolButton(
+            icon = Lu.PaintBucket,
+            description = stringResource(R.string.draw_tool_fill),
+            highlighted = model.tool == DrawTool.Fill,
+            onClick = { onPickTool(DrawTool.Fill) },
+        )
+        ToolButton(
+            icon = Lu.Edit3,
+            description = stringResource(R.string.draw_tool_smudge),
+            highlighted = model.tool == DrawTool.Smudge,
+            onClick = { onPickTool(DrawTool.Smudge) },
+        )
+        ToolButton(
+            icon = Lu.Droplet,
+            description = stringResource(R.string.draw_tool_blur),
+            highlighted = model.tool == DrawTool.Blur,
+            onClick = { onPickTool(DrawTool.Blur) },
         )
         ToolButton(
             icon = Lu.CircleDot,
@@ -1256,20 +1313,149 @@ private fun DockRow(
             onClick = { onTool(DrawSheet.Opacity) },
         )
         ToolButton(
-            icon = Lu.Eraser,
-            description = stringResource(R.string.draw_eraser),
-            highlighted = model.eraser,
-            onClick = onEraser,
+            icon = Lu.Layers,
+            description = stringResource(R.string.draw_layers),
+            highlighted = sheet == DrawSheet.Layers,
+            onPlace = { at, size -> onPlace(DrawSheet.Layers, at, size) },
+            onClick = { onTool(DrawSheet.Layers) },
         )
-        Spacer(Modifier.width(8.dp))
-        ToolButton(
-            icon = Lu.Save,
-            description = stringResource(R.string.draw_save),
-            enabled = canSave,
-            spinning = busy == Busy.Save,
-            onClick = onSave,
-        )
+        Spacer(Modifier.width(4.dp))
         SendButton(enabled = canSend, spinning = busy == Busy.Send, onClick = onSend)
+    }
+}
+
+@Composable
+private fun ColorButton(
+    color: Color,
+    highlighted: Boolean,
+    description: String,
+    onPlace: (Offset, IntSize) -> Unit,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .pressScale(interaction)
+            .size(48.dp)
+            .onGloballyPositioned { coords ->
+                onPlace(coords.positionInRoot(), IntSize(coords.size.width, coords.size.height))
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(if (highlighted) 40.dp else 36.dp)
+                .clip(CircleShape)
+                .background(color)
+                .border(if (highlighted) 3.dp else 2.dp, Color.White.copy(alpha = if (highlighted) 0.95f else 0.55f), CircleShape)
+                .semantics { contentDescription = description },
+        )
+    }
+}
+
+@Composable
+private fun FloatBar(onCancel: () -> Unit, onTurn: () -> Unit, onPlace: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .ldGlass(RoundedCornerShape(LdRadius.card), solid = true)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ToolButton(Lu.X, stringResource(R.string.draw_cancel), onClick = onCancel)
+        ToolButton(Lu.RefreshCw, stringResource(R.string.draw_picture_turn), onClick = onTurn)
+        Text(
+            stringResource(R.string.draw_picture_hint),
+            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+            style = LdType.Caption,
+            color = LdColors.onGlassMuted,
+            maxLines = 2,
+        )
+        SendButton(enabled = true, spinning = false, onClick = onPlace, icon = Lu.Check, description = stringResource(R.string.draw_picture_place))
+    }
+}
+
+@Composable
+private fun LayersSheet(model: DrawingViewModel) {
+    val list = model.layerList
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 460.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.draw_layers_count, list.size, MAX_LAYERS),
+                modifier = Modifier.weight(1f).padding(start = 4.dp),
+                style = LdType.Title,
+                color = LdColors.onGlass,
+            )
+            ToolButton(
+                icon = Lu.Plus,
+                description = stringResource(R.string.draw_layer_add),
+                enabled = list.size < MAX_LAYERS,
+                onClick = { model.addLayer() },
+            )
+        }
+        for (i in list.indices.reversed()) {
+            val info = list[i]
+            val active = i == model.activeIndex
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(LdRadius.chip))
+                    .background(if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                    .clickable { model.selectLayer(i) }
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ToolButton(
+                    icon = if (info.visible) Lu.Eye else Lu.EyeOff,
+                    description = stringResource(R.string.draw_layer_visible),
+                    onClick = { model.setLayerVisible(i, !info.visible) },
+                )
+                Text(
+                    stringResource(R.string.draw_layer_n, i + 1) + if (info.empty) "" else " •",
+                    modifier = Modifier.weight(1f),
+                    style = LdType.Body,
+                    color = if (active) LdColors.white else LdColors.onGlass,
+                    maxLines = 1,
+                )
+                ToolButton(Lu.ChevronUp, stringResource(R.string.draw_layer_up), enabled = i < list.size - 1) { model.moveLayer(i, 1) }
+                ToolButton(Lu.ChevronDown, stringResource(R.string.draw_layer_down), enabled = i > 0) { model.moveLayer(i, -1) }
+            }
+        }
+        val at = model.activeIndex
+        val cur = list.getOrNull(at)
+        if (cur != null) {
+            Text(
+                stringResource(R.string.draw_layer_opacity, (cur.opacity * 100f).roundToInt()),
+                modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                style = LdType.Caption,
+                color = LdColors.onGlassMuted,
+            )
+            Slider(
+                value = cur.opacity,
+                onValueChange = { model.setLayerOpacity(at, it) },
+                valueRange = 0.05f..1f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                ToolButton(Lu.Copy, stringResource(R.string.draw_layer_merge), enabled = at > 0) { model.mergeDown(at) }
+                ToolButton(Lu.Eraser, stringResource(R.string.draw_layer_clear), enabled = !cur.empty) { model.clearLayer(at) }
+                ToolButton(Lu.Trash2, stringResource(R.string.draw_layer_delete), enabled = list.size > 1) { model.deleteLayer(at) }
+            }
+        }
     }
 }
 
@@ -1328,7 +1514,13 @@ private fun ToolButton(
 }
 
 @Composable
-private fun SendButton(enabled: Boolean, spinning: Boolean, onClick: () -> Unit) {
+private fun SendButton(
+    enabled: Boolean,
+    spinning: Boolean,
+    onClick: () -> Unit,
+    icon: androidx.compose.ui.graphics.vector.ImageVector = Lu.Send,
+    description: String = stringResource(R.string.draw_send),
+) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
@@ -1349,8 +1541,8 @@ private fun SendButton(enabled: Boolean, spinning: Boolean, onClick: () -> Unit)
             CircularProgressIndicator(modifier = Modifier.size(22.dp), color = LdColors.white, strokeWidth = 2.dp)
         } else {
             LuIcon(
-                Lu.Send,
-                contentDescription = stringResource(R.string.draw_send),
+                icon,
+                contentDescription = description,
                 tint = LdColors.white,
                 size = 22.dp,
             )
@@ -1397,6 +1589,10 @@ private fun DimScrim(onClick: () -> Unit) {
 private fun ClearMenu(
     clearEnabled: Boolean,
     shared: Boolean,
+    saveEnabled: Boolean,
+    onSave: () -> Unit,
+    onPicture: () -> Unit,
+    onPaper: () -> Unit,
     onSaved: () -> Unit,
     onNewPage: () -> Unit,
     onClear: () -> Unit,
@@ -1408,6 +1604,9 @@ private fun ClearMenu(
             .darkGlass(shape)
             .padding(4.dp),
     ) {
+        MenuRow(icon = Lu.ImagePlus, label = stringResource(R.string.draw_add_picture), enabled = true, onClick = onPicture)
+        MenuRow(icon = Lu.Wallpaper, label = stringResource(R.string.draw_paper_menu), enabled = true, onClick = onPaper)
+        MenuRow(icon = Lu.Save, label = stringResource(R.string.draw_save), enabled = saveEnabled, onClick = onSave)
         MenuRow(icon = Lu.Image, label = stringResource(R.string.draw_saved_title), enabled = true, onClick = onSaved)
         if (shared) {
             MenuRow(icon = Lu.Plus, label = stringResource(R.string.draw_new_page), enabled = true, onClick = onNewPage)
@@ -1591,4 +1790,110 @@ private fun Rise(content: @Composable () -> Unit) {
         label = "rise",
     )
     Box(Modifier.graphicsLayer { translationY = ty.toPx() }) { content() }
+}
+
+
+/** Writes this phone's flat layer and, when it changed, the editable layers of the current board. */
+private suspend fun writeBoard(
+    app: android.content.Context,
+    flat: Bitmap?,
+    snap: LayerSnapshot?,
+    keep: Set<Int>,
+    retain: Boolean,
+) {
+    withContext(Dispatchers.IO) {
+        if (flat == null) {
+            if (!retain) DrawStore.deleteMine(app, true)
+        } else {
+            DrawStore.writeMine(app, true, flat)
+        }
+        if (snap != null) DrawStore.writeLayers(app, snap.meta, snap.bitmaps, keep)
+    }
+}
+
+/** Saves the board on screen before another one is shown. */
+private suspend fun saveBoardNow(app: android.content.Context, model: DrawingViewModel, retain: Boolean) {
+    val flat = try {
+        model.exportLayer()
+    } catch (_: Exception) {
+        null
+    } catch (_: OutOfMemoryError) {
+        null
+    }
+    val snap = try {
+        model.snapshotLayers()
+    } catch (_: Exception) {
+        null
+    }
+    val keep = model.layerIds()
+    try {
+        writeBoard(app, flat, snap, keep, retain)
+    } finally {
+        if (flat != null && !flat.isRecycled) flat.recycle()
+        snap?.bitmaps?.values?.forEach { if (!it.isRecycled) it.recycle() }
+    }
+}
+
+/** Fills [model] from the current board's saved layers, or its flat file. True when a file could not be read. */
+private suspend fun loadBoardInto(app: android.content.Context, model: DrawingViewModel): Boolean {
+    val saved = withContext(Dispatchers.IO) { DrawStore.readLayers(app, model.side) }
+    if (saved != null) {
+        val ok = model.installLayers(saved.first, saved.second)
+        saved.second.values.forEach { if (!it.isRecycled) it.recycle() }
+        if (ok) return false
+    }
+    val (loaded, failed) = withContext(Dispatchers.IO) {
+        val file = DrawStore.mineFile(app, true)
+        if (file == null) {
+            null to false
+        } else {
+            val bmp = try {
+                DrawStore.decode(file, model.side)
+            } catch (_: Exception) {
+                null
+            }
+            if (bmp != null) bmp to false else null to true
+        }
+    }
+    model.installInk(loaded)
+    if (loaded != null && !loaded.isRecycled) loaded.recycle()
+    return failed
+}
+
+/** A picture from the gallery, at most 1600 px on its long edge, upright. Null when it cannot be read. */
+private fun decodePicture(app: android.content.Context, uri: android.net.Uri): Bitmap? {
+    return try {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        app.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
+        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        val raw = app.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+            ?: return null
+        val turn = try {
+            app.contentResolver.openInputStream(uri)?.use { stream ->
+                when (android.media.ExifInterface(stream).getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION, 1,
+                )) {
+                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } ?: 0f
+        } catch (_: Exception) {
+            0f
+        }
+        if (turn == 0f) raw else {
+            val m = android.graphics.Matrix().apply { postRotate(turn) }
+            val out = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+            if (out !== raw) raw.recycle()
+            out
+        }
+    } catch (_: Exception) {
+        null
+    } catch (_: OutOfMemoryError) {
+        null
+    }
 }

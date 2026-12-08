@@ -226,6 +226,16 @@ internal class DrawingViewModel : ViewModel() {
     var viewTx by mutableFloatStateOf(0f)
     var viewTy by mutableFloatStateOf(0f)
 
+    fun resetView() {
+        viewScale = 1f
+        viewRot = 0f
+        viewTx = 0f
+        viewTy = 0f
+    }
+
+    val viewMoved: Boolean
+        get() = viewScale != 1f || viewRot != 0f || viewTx != 0f || viewTy != 0f
+
     val side: Int
     val alive: Boolean
     private val strokeBmp: Bitmap
