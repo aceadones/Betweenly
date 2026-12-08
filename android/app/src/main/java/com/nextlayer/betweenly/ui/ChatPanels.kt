@@ -252,7 +252,7 @@ fun ChatStickerPanel(
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
-    var tab by remember { mutableIntStateOf(1) }
+    var tab by remember { mutableIntStateOf(0) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -263,7 +263,7 @@ fun ChatStickerPanel(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            listOf(R.string.sticker_tab_gif, R.string.sticker_tab_stickers, R.string.sticker_tab_fav, R.string.sticker_tab_mine).forEachIndexed { i, label ->
+            listOf(R.string.sticker_recent, R.string.sticker_tab_gif, R.string.sticker_tab_stickers, R.string.sticker_tab_fav, R.string.sticker_tab_mine).forEachIndexed { i, label ->
                 val on = tab == i
                 Text(
                     stringResource(label),
@@ -278,9 +278,10 @@ fun ChatStickerPanel(
             }
         }
         when (tab) {
-            0 -> GifTab(false, { bytes, _ -> onGif(bytes) }, Modifier.weight(1f).fillMaxWidth())
-            1 -> GifTab(true, onSticker, Modifier.weight(1f).fillMaxWidth(), onStickerLoading)
-            2 -> StickerFavTab(onSticker, Modifier.weight(1f).fillMaxWidth())
+            0 -> StickerRecentTab(onSticker, onGif, Modifier.weight(1f).fillMaxWidth())
+            1 -> GifTab(false, { bytes, _ -> onGif(bytes) }, Modifier.weight(1f).fillMaxWidth())
+            2 -> GifTab(true, onSticker, Modifier.weight(1f).fillMaxWidth(), onStickerLoading)
+            3 -> StickerFavTab(onSticker, Modifier.weight(1f).fillMaxWidth())
             else -> StickerMineTab(onSticker, Modifier.weight(1f).fillMaxWidth())
         }
     }
@@ -825,6 +826,72 @@ private object PackIcons {
             throw e
         } catch (_: Exception) {
             null
+        }
+    }
+}
+
+
+/** The last stickers and GIFs this phone sent. Six show first; More shows twelve. Everything stays on the phone. */
+@Composable
+internal fun StickerRecentTab(
+    onSticker: (ByteArray, String) -> Unit,
+    onGif: (ByteArray) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var more by remember { mutableStateOf(false) }
+    val all = remember { com.nextlayer.betweenly.StickerStore.list(context, com.nextlayer.betweenly.StickerStore.Shelf.Recent) }
+    val shown = all.take(if (more) 12 else 6)
+    Column(modifier.padding(horizontal = 12.dp)) {
+        if (all.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    stringResource(R.string.sticker_recent_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LdColors.onGlassMuted,
+                    modifier = Modifier.padding(24.dp),
+                )
+            }
+        } else {
+            androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid(
+                columns = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells.Adaptive(96.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp, top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalItemSpacing = 8.dp,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
+                items(shown.size, key = { shown[it].id }) { i ->
+                    val st = shown[i]
+                    val img = remember(st.id) {
+                        com.nextlayer.betweenly.StickerStore.bytes(context, com.nextlayer.betweenly.StickerStore.Shelf.Recent, st.id)
+                            ?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+                            ?.asImageBitmap()
+                    }
+                    FitSticker(img, onClick = {
+                        scope.launch {
+                            val b = withContext(Dispatchers.IO) {
+                                com.nextlayer.betweenly.StickerStore.bytes(context, com.nextlayer.betweenly.StickerStore.Shelf.Recent, st.id)
+                            } ?: return@launch
+                            if (st.kind == "gif") onGif(b) else onSticker(b, st.mime)
+                        }
+                    }, onLong = null)
+                }
+            }
+            if (!more && all.size > 6) {
+                Text(
+                    stringResource(R.string.sticker_more),
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable { more = true }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LdColors.onGlass,
+                )
+            }
         }
     }
 }
