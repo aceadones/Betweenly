@@ -28,13 +28,13 @@ class LinkCard(
  */
 object LinkPreview {
     private const val TIMEOUT_MS = 5_000
-    private const val MAX_HTML = 512 * 1024
+    private const val MAX_HTML = 3 * 1024 * 1024
     private const val MAX_IMAGE = 2 * 1024 * 1024
     private const val MAX_REDIRECTS = 3
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-    private val urlPattern = Regex("""https://[^\s<>"']{1,2000}""", RegexOption.IGNORE_CASE)
+    private val urlPattern = Regex("""(?:https://|www\.)[^\s<>"']{1,2000}""", RegexOption.IGNORE_CASE)
 
     /** First https URL in [text], without a trailing punctuation mark, or null. */
     fun firstHttpsUrl(text: String): String? {
@@ -43,6 +43,7 @@ object LinkPreview {
         while (url.length > "https://".length && url.last() in ".,);:]}>\"'") {
             url = url.dropLast(1)
         }
+        if (url.startsWith("www.", ignoreCase = true)) url = "https://$url"
         if (!url.startsWith("https://", ignoreCase = true) || url.length <= "https://".length + 3) {
             return null
         }
@@ -117,7 +118,7 @@ object LinkPreview {
                 if (code !in 200..299) return null
                 val declared = conn.contentLengthLong
                 if (image && declared > maxBytes) return null
-                val bytes = readCap(conn, maxBytes) ?: return null
+                val bytes = (if (image) readCap(conn, maxBytes) else readHtml(conn, maxBytes)) ?: return null
                 val charset = charsetOf(conn.contentType)
                 return Body(current, bytes, charset)
             } catch (e: CancellationException) {
@@ -144,6 +145,48 @@ object LinkPreview {
             connection
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * Reads a page until its preview tags are in hand. Some sites (Google Play) put them far into a
+     * very large page, so the read is capped by size but stops early once title and image are seen.
+     */
+    private fun readHtml(conn: HttpURLConnection, max: Int): ByteArray? {
+        val stream = try {
+            conn.inputStream
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return stream.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            var tail = ""
+            var haveTitle = false
+            var haveImage = false
+            var haveDesc = false
+            while (total < max) {
+                val n = input.read(buf, 0, minOf(buf.size, max - total))
+                if (n < 0) break
+                out.write(buf, 0, n)
+                total += n
+                // Look only at the new bytes plus a little overlap from the last chunk.
+                val window = (tail + String(buf, 0, n, Charsets.ISO_8859_1)).lowercase()
+                tail = window.takeLast(40)
+                if (window.contains("og:title")) haveTitle = true
+                if (window.contains("og:image")) haveImage = true
+                if (window.contains("og:description")) haveDesc = true
+                if (haveTitle && haveImage && haveDesc) {
+                    // Read on a little so the closing bracket of the last tag is included.
+                    val extra = ByteArray(4096)
+                    val m = input.read(extra, 0, extra.size)
+                    if (m > 0) out.write(extra, 0, m)
+                    break
+                }
+                if (window.contains("</head>") && haveTitle) break
+            }
+            if (out.size() == 0) null else out.toByteArray()
         }
     }
 

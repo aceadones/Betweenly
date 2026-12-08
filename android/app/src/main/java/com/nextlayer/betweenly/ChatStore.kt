@@ -176,7 +176,7 @@ object ChatStore {
                 database.query(
                     TABLE,
                     null,
-                    "id NOT LIKE 'rx%'",
+                    "id NOT LIKE 'rx%' AND kind != 'sd'",
                     null,
                     null,
                     null,
@@ -195,6 +195,33 @@ object ChatStore {
                     for (message in out) {
                         val emoji = pending[message.id] ?: continue
                         if (message.json.optString("rx").isEmpty()) message.json.put("rx", emoji)
+                    }
+                }
+                out
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    /**
+     * Every shared record (lists, countdown, moods, letters, games). These rows are never cut
+     * off by the chat window, so an old list or the countdown cannot fall out of view.
+     */
+    fun listShared(context: Context): List<ChatMessage> {
+        val e = epoch.get()
+        if (!Store.isPaired(context)) return emptyList()
+        synchronized(lock) {
+            if (epoch.get() != e) return emptyList()
+            val database = db(context) ?: return emptyList()
+            return try {
+                val out = ArrayList<ChatMessage>()
+                database.query(TABLE, null, "kind = 'sd'", null, null, null, "ts DESC").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val blob = cursor.blob("body") ?: continue
+                        val json = openBody(blob) ?: continue
+                        val message = messageFrom(cursor, json) ?: continue
+                        out.add(message)
                     }
                 }
                 out
@@ -365,7 +392,8 @@ object ChatStore {
             if (epoch.get() != e) return@synchronized false
             try {
                 val database = db(app) ?: return@synchronized false
-                database.delete(TABLE, null, null)
+                // Shared records (lists, countdown, moods, letters) are not chat and stay.
+                database.delete(TABLE, "kind != 'sd'", null)
                 val dir = File(app.filesDir, "attachments")
                 if (dir.isDirectory) dir.listFiles()?.forEach { file -> file.delete() }
                 deleteQuiet(File(app.cacheDir, "chat-open"))
@@ -594,7 +622,8 @@ object ChatStore {
         if (exists(database, id)) return false
         val blob = seal(json) ?: return false
         val direction = if (outgoing) DIR_OUT else DIR_IN
-        if (!insertRow(database, id, ts, direction, status, blob)) return false
+        val kind = if (json.optString("t") == "sd") "sd" else ""
+        if (!insertRow(database, id, ts, direction, status, blob, kind)) return false
         bump()
         return true
     }
@@ -883,8 +912,10 @@ object ChatStore {
         direction: String,
         status: String,
         blob: ByteArray,
+        kind: String = "",
     ): Boolean {
         val values = ContentValues().apply {
+            put("kind", kind)
             put("id", id)
             put("ts", ts)
             put("direction", direction)
@@ -996,7 +1027,7 @@ object ChatStore {
         return String(out)
     }
 
-    private class Helper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 1) {
+    private class Helper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
                 """
@@ -1005,14 +1036,29 @@ object ChatStore {
                     ts INTEGER NOT NULL,
                     direction TEXT NOT NULL,
                     status TEXT NOT NULL,
-                    body BLOB NOT NULL
+                    body BLOB NOT NULL,
+                    kind TEXT NOT NULL DEFAULT ''
                 )
                 """.trimIndent(),
             )
             db.execSQL("CREATE INDEX messages_ts ON $TABLE(ts)")
         }
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 2) {
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+                // Mark the shared records that already exist so they stop depending on the chat window.
+                val ids = ArrayList<String>()
+                db.query(TABLE, arrayOf("id", "body"), null, null, null, null, null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val blob = cursor.blob("body") ?: continue
+                        val json = ChatStore.openBody(blob) ?: continue
+                        if (json.optString("t") == "sd") cursor.string("id")?.let { ids.add(it) }
+                    }
+                }
+                for (id in ids) db.execSQL("UPDATE $TABLE SET kind='sd' WHERE id=?", arrayOf(id))
+            }
+        }
     }
 }
 

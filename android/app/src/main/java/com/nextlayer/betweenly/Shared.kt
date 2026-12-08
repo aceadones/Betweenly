@@ -21,7 +21,7 @@ object Shared {
     const val COUNTDOWN_ID = "c0de000000000001"
 
     fun items(context: Context, feature: String): List<SharedItem> =
-        ChatStore.list(context).mapNotNull { m ->
+        ChatStore.listShared(context).mapNotNull { m ->
             val j = m.json
             if (j.optString("t") != "sd" || j.optString("f") != feature || j.optInt("del") == 1) return@mapNotNull null
             SharedItem(m.id, j.optLong("ts", m.ts), m.outgoing, j.optJSONObject("d") ?: JSONObject())

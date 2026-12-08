@@ -94,12 +94,50 @@ object Relay {
         val conn = open(path, "POST") ?: return@io false
         try {
             conn.doOutput = true
+            conn.setFixedLengthStreamingMode(bytes.size)
             conn.setRequestProperty("Content-Type", "application/octet-stream")
             conn.outputStream.use { it.write(bytes) }
-            conn.responseCode in 200..299
+            val ok = conn.responseCode in 200..299
+            // Read the reply to the end and keep the connection, so the next message skips the TLS handshake.
+            release(conn)
+            ok
         } catch (_: Exception) {
+            conn.disconnect()
             false
+        }
+    }
+
+    /**
+     * DATA-FLOW: asks the relay to answer when something is waiting in [mailbox]. No content is
+     * sent or returned, and nothing is removed. Returns 1 when a blob is waiting, 0 on a quiet
+     * timeout, -2 when this relay has no such endpoint yet, -1 on a network failure.
+     */
+    suspend fun boxWait(mailbox: String): Int = io {
+        if (!hex32(mailbox)) return@io -1
+        val conn = open("/wait/$mailbox", "GET") ?: return@io -1
+        conn.readTimeout = 35_000
+        try {
+            when (conn.responseCode) {
+                200 -> if (readLimited(conn, 1024).contains("true")) 1 else 0
+                404 -> -2
+                else -> -1
+            }
+        } catch (_: Exception) {
+            -1
         } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Reads what is left of the reply so the socket goes back to the pool instead of closing. */
+    private fun release(conn: HttpURLConnection) {
+        try {
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            stream?.use { input ->
+                val buf = ByteArray(512)
+                while (input.read(buf) >= 0) { /* drain */ }
+            }
+        } catch (_: Exception) {
             conn.disconnect()
         }
     }
@@ -130,7 +168,7 @@ object Relay {
         } catch (_: Exception) {
             emptyList()
         } finally {
-            conn.disconnect()
+            release(conn)
         }
     }
 

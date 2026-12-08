@@ -91,6 +91,13 @@ export default {
         }
       }
 
+      // ---- long poll: answers the moment a blob is waiting, so the app hears about a message instantly ----
+      // DATA-FLOW: no content. It only says "something is waiting" and never removes anything.
+      if (p[0] === "wait" && HEX32.test(p[1] ?? "") && req.method === "GET") {
+        const box = env.MAILBOX.get(env.MAILBOX.idFromName(p[1]));
+        return json({ ready: await box.waitReady(25_000) });
+      }
+
       // ---- encrypted attachments ----------------------------------------
       // DATA-FLOW: opaque ciphertext only; the key is inside the end-to-end encrypted chat message.
       if (p[0] === "file" && HEX32.test(p[1] ?? "")) {
@@ -205,11 +212,32 @@ export class Mailbox extends DurableObject<Env> {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS q (id INTEGER PRIMARY KEY AUTOINCREMENT, b BLOB NOT NULL)");
   }
+  private waiters: Array<() => void> = [];
   async push(blob: ArrayBuffer): Promise<void> {
     const sql = this.ctx.storage.sql;
     sql.exec("INSERT INTO q (b) VALUES (?)", blob);
     sql.exec("DELETE FROM q WHERE id <= (SELECT MAX(id) FROM q) - ?", MAX_QUEUE);
     await this.ctx.storage.setAlarm(Date.now() + BOX_TTL * 1000);
+    const waiting = this.waiters;
+    this.waiters = [];
+    for (const wake of waiting) wake();
+  }
+  /** Resolves true as soon as a blob is waiting, or false after `ms`. Does not remove anything. */
+  async waitReady(ms: number): Promise<boolean> {
+    const has = () => this.ctx.storage.sql.exec("SELECT 1 FROM q LIMIT 1").toArray().length > 0;
+    if (has()) return true;
+    if (this.waiters.length >= 4) this.waiters.shift()?.();
+    return await new Promise<boolean>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        this.waiters = this.waiters.filter((w) => w !== done);
+        resolve(false);
+      }, ms);
+      this.waiters.push(done);
+    });
   }
   async drain(): Promise<string[]> {
     const sql = this.ctx.storage.sql;

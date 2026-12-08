@@ -449,6 +449,25 @@ private fun InboxPump(active: Boolean) {
         if (resumeTick == 0 || !Store.isPaired(context)) return@LaunchedEffect
         pullInbox(context)
     }
+    // Instant delivery: the relay answers this request the moment a message lands, and we pull at once.
+    // An older relay answers 404 and the plain timer below keeps working on its own.
+    LaunchedEffect(shouldPoll) {
+        if (!shouldPoll) return@LaunchedEffect
+        while (isActive) {
+            if (!Store.isPaired(context)) return@LaunchedEffect
+            val inbox = Store.inboxId(context)
+            if (inbox.length != 32) return@LaunchedEffect
+            when (Relay.boxWait(inbox)) {
+                1 -> {
+                    pullInbox(context)
+                    delay(250) // never spin if a blob cannot be opened right now
+                }
+                0 -> Unit
+                -2 -> return@LaunchedEffect
+                else -> delay(4_000)
+            }
+        }
+    }
     LaunchedEffect(shouldPoll) {
         if (!shouldPoll) return@LaunchedEffect
         var elapsed = 0L

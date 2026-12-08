@@ -835,6 +835,17 @@ object ChatController {
         rememberSeen(messages.filter { it.json.optInt("sv") == 1 }.map { it.id })
     }
 
+    /**
+     * Sends any waiting delivery receipts right now, with no batching delay. Used when a wake ping
+     * pulled messages while the app was closed: the process can be frozen a moment later, so a
+     * receipt that waits on a timer would never leave and the sender would stay on one tick.
+     */
+    suspend fun flushDeliveredNow(context: Context) {
+        val app = context.applicationContext
+        val pending = synchronized(receiptLock) { dlvQueue.isNotEmpty() }
+        if (pending) flushReceipts(app, read = false)
+    }
+
     private fun armReceipt(context: Context, id: String, read: Boolean) {
         synchronized(receiptLock) {
             val queue = if (read) seenQueue else dlvQueue
