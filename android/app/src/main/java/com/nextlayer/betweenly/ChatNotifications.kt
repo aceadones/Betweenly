@@ -173,7 +173,7 @@ object ChatNotifications {
      * Opens the Activity tab. Skipped while the app is on screen.
      * DATA-FLOW: nothing leaves the phone. [detail] is a decrypted frame comment already stored here.
      */
-    fun onActivity(context: Context, event: NotifEvent, detail: String = "") {
+    fun onActivity(context: Context, event: NotifEvent, detail: String = "", open: String = "activity") {
         if (AppState.foreground) return
         val copy = notificationText(context, event = event, sender = Store.partnerName(context), detail = detail)
         post(
@@ -183,7 +183,7 @@ object ChatNotifications {
             channelDesc = R.string.notif_channel_activity_desc,
             notificationId = 1010 + event.ordinal,
             copy = copy,
-            open = "activity",
+            open = open,
             requestCode = 40 + event.ordinal,
             alertEveryTime = true,
         )

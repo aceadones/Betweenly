@@ -68,7 +68,7 @@ object Touch {
             pending = out
             pendingAt = now
         }
-        ChatNotifications.onActivity(context, NotifEvent.Touch)
+        ChatNotifications.onActivity(context, NotifEvent.Touch, open = "touch")
     }
 
     @Volatile private var kissing = false
@@ -111,7 +111,7 @@ object Touch {
             lastBuzz = now
             kissBuzz(context)
         }
-        if (first && !AppState.foreground) ChatNotifications.onActivity(context, NotifEvent.Touch)
+        if (first && !AppState.foreground) ChatNotifications.onActivity(context, NotifEvent.Touch, open = "touch")
     }
 
     /** [x] and [y] are where the kiss is, 0..1 of the touch area; leave both at -1 for no position. */

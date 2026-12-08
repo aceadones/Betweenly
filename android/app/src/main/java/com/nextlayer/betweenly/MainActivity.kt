@@ -208,6 +208,8 @@ private enum class Screen {
     Mood,
     Game,
     DotsBoxes,
+    ConnectFour,
+    Hangman,
     Letters,
     Touch,
     Settings,
@@ -225,6 +227,11 @@ private fun Root(startOpen: String?) {
     var privacyFrom by rememberSaveable { mutableStateOf(Screen.Onboarding.name) }
     val screen = screenName.toScreen()
     val tab = tabName.toTab()
+
+    fun openFeature(target: Screen) {
+        screenName = target.name
+        tabName = Tab.Activity.name
+    }
 
     val event = activity.routeEvent.intValue
     LaunchedEffect(event) {
@@ -247,6 +254,13 @@ private fun Root(startOpen: String?) {
                 tabName = Tab.Activity.name
             }
             "draw" -> screenName = Screen.Drawing.name
+            "xo" -> openFeature(Screen.Game)
+            "dab" -> openFeature(Screen.DotsBoxes)
+            "c4" -> openFeature(Screen.ConnectFour)
+            "hang" -> openFeature(Screen.Hangman)
+            "letters" -> openFeature(Screen.Letters)
+            "countdown" -> openFeature(Screen.Countdown)
+            "touch" -> openFeature(Screen.Touch)
             // V1 widget. Profile replaced the settings screen.
             "settings" -> {
                 screenName = Screen.Main.name
@@ -326,6 +340,8 @@ private fun Root(startOpen: String?) {
             Screen.Mood -> com.nextlayer.betweenly.ui.MoodScreen(onBack = { screenName = Screen.Main.name })
             Screen.Game -> com.nextlayer.betweenly.ui.GameScreen(onBack = { screenName = Screen.Main.name })
             Screen.DotsBoxes -> com.nextlayer.betweenly.ui.DotsBoxesScreen(onBack = { screenName = Screen.Main.name })
+            Screen.ConnectFour -> com.nextlayer.betweenly.ui.ConnectFourScreen(onBack = { screenName = Screen.Main.name })
+            Screen.Hangman -> com.nextlayer.betweenly.ui.HangmanScreen(onBack = { screenName = Screen.Main.name })
             Screen.Touch -> com.nextlayer.betweenly.ui.TouchScreen(onBack = { screenName = Screen.Main.name })
             Screen.Letters -> com.nextlayer.betweenly.ui.LettersScreen(onBack = { screenName = Screen.Main.name })
             Screen.Settings -> ProfileScreen(
@@ -625,13 +641,20 @@ private fun startRoute(context: android.content.Context, open: String?): Start {
     val tab = when (open) {
         "chat" -> Tab.Chat
         "reels" -> if (Store.reelsTab(context)) Tab.Reels else Tab.Chat
-        "activity", "draw" -> Tab.Activity
+        "activity", "draw", "xo", "dab", "c4", "hang", "letters", "countdown", "touch" -> Tab.Activity
         "settings" -> Tab.Profile
         else -> Tab.Location
     }
     val screen = when (open) {
         "track" -> Screen.Track
         "draw" -> Screen.Drawing
+        "xo" -> Screen.Game
+        "dab" -> Screen.DotsBoxes
+        "c4" -> Screen.ConnectFour
+        "hang" -> Screen.Hangman
+        "letters" -> Screen.Letters
+        "countdown" -> Screen.Countdown
+        "touch" -> Screen.Touch
         else -> Screen.Main
     }
     return Start(screen, tab)
@@ -642,7 +665,7 @@ private fun screenForward(from: Screen, to: Screen): Boolean {
         Screen.Onboarding -> 0
         Screen.Pair -> 1
         Screen.Main -> 2
-        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Game, Screen.DotsBoxes, Screen.Letters, Screen.Touch, Screen.Settings -> 3
+        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.Letters, Screen.Touch, Screen.Settings -> 3
     }
     return depth(to) >= depth(from)
 }

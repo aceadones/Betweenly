@@ -194,8 +194,14 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
         ArtMedia(R.drawable.act_xo, Color(0xFFFFE3E7), Color(0xFFFF9FB0))
     }
     val dab = ActItem("dab", stringResource(R.string.dab_title), stringResource(R.string.dab_card_sub), { onOpenFeature("DotsBoxes") }) { DotsMedia() }
+    val c4 = ActItem("c4", stringResource(R.string.c4_title), stringResource(R.string.c4_card_sub), { onOpenFeature("ConnectFour") }) {
+        EmojiMedia("\uD83D\uDD34\uD83D\uDFE1")
+    }
+    val hang = ActItem("hang", stringResource(R.string.hang_title), stringResource(R.string.hang_card_sub), { onOpenFeature("Hangman") }) {
+        EmojiMedia("\uD83D\uDD24")
+    }
     val lists = ActItem("todo", stringResource(R.string.todo_title), stringResource(R.string.todo_card_sub), { onOpenFeature("Todo") }) { ListsMedia() }
-    val all = listOf(draw, letters, touch, xo, dab, lists)
+    val all = listOf(draw, letters, touch, xo, dab, c4, hang, lists)
     val pinned = pins.mapNotNull { id -> all.firstOrNull { it.id == id } }
     val pinOf: (ActItem) -> () -> Unit = { item ->
         {
@@ -317,6 +323,30 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
                     ) { dab.media() }
                 }
             }
+            item(key = "games2") {
+                Row(Modifier.fillMaxWidth().height(196.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BentoTile(
+                        title = c4.title,
+                        subtitle = c4.subtitle,
+                        large = true,
+                        index = 7,
+                        onClick = c4.onClick,
+                        onLong = pinOf(c4),
+                        pinned = "c4" in pins,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    ) { c4.media() }
+                    BentoTile(
+                        title = hang.title,
+                        subtitle = hang.subtitle,
+                        large = true,
+                        index = 8,
+                        onClick = hang.onClick,
+                        onLong = pinOf(hang),
+                        pinned = "hang" in pins,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    ) { hang.media() }
+                }
+            }
             item(key = "h_plan") { SectionHeader(stringResource(R.string.act_sec_plan)) }
             item(key = "plan") {
                 WideTile(
@@ -367,6 +397,16 @@ private fun PinTile(item: ActItem, onClick: () -> Unit, onLong: () -> Unit) {
 }
 
 /** A tiny grid of dots with a few lines and a closed box. */
+@Composable
+private fun EmojiMedia(text: String) {
+    Box(
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFE3E7), Color(0xFFFF9FB0)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, fontSize = 44.sp)
+    }
+}
+
 @Composable
 private fun DotsMedia() {
     Box(
