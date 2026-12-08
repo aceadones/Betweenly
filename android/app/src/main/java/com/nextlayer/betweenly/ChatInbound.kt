@@ -23,14 +23,20 @@ object ChatInbound {
                     val emoji = json.optString("emoji")
                     if (emoji.isNotEmpty()) ChatStore.setReaction(context, json.optString("id"), emoji)
                 }
+                "farch" -> {
+                    // The partner archived or restored one of their own Moments posts.
+                    val id = ChatStore.normalizeId(json.optString("id"))
+                    val m = if (id != null) ChatStore.get(context, id) else null
+                    if (id != null && m != null && !m.outgoing) ChatStore.setFlag(context, id, "arch", if (json.optInt("a") == 1) 1 else 0)
+                }
                 "dlv" -> ChatStore.applyReceipt(context, json, read = false)
-                "seen" -> ChatStore.applyReceipt(context, json, read = true)
+                "seen" -> if (ChatStore.applyReceipt(context, json, read = true) > 0) ChatNotifications.onSeen(context)
                 "unsend" -> ChatStore.tombstone(context, json.optString("id"), onlyIncoming = true)
                 "wall" -> ChatWallpaperSync.onIncoming(context, json)
                 "fcom" -> {
                     // A photo-frame comment. Stored with the chat rows but never shown in the chat.
                     if (!ChatStore.insertIncoming(context, json)) return
-                    ChatNotifications.onIncoming(context, json)
+                    ChatNotifications.onActivity(context, NotifEvent.FrameComment, json.optString("text"))
                 }
                 "chat", "att", "link" -> {
                     if (!ChatStore.insertIncoming(context, json)) return
@@ -52,8 +58,14 @@ object ChatInbound {
                         }
                     }
                     // A photo-frame post is not a chat message: no chat unread badge.
-                    if (json.optInt("fr") != 1) ChatStore.noteIncoming(context)
-                    ChatNotifications.onIncoming(context, json)
+                    if (json.optInt("fr") != 1) {
+                        if (Store.reelsTab(context) && Reels.isReel(json)) ChatStore.noteIncomingReel(context) else ChatStore.noteIncoming(context)
+                    }
+                    if (json.optInt("fr") == 1) {
+                        ChatNotifications.onActivity(context, NotifEvent.FramePhoto)
+                    } else {
+                        ChatNotifications.onIncoming(context, json)
+                    }
                 }
             }
         } catch (e: CancellationException) {

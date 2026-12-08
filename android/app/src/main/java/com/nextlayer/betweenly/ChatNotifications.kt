@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
 
@@ -31,13 +32,33 @@ object ChatNotifications {
     private const val DRAW_NOTIFICATION_ID = 1004
     internal const val MUSIC_NOTIFICATION_ID = 1005
     private const val PING_ID = 1006
+    private const val ACTIVITY_CHANNEL = "activity"
+    private const val REEL_CHANNEL = "reels"
+    private const val REEL_NOTIFICATION_ID = 1007
+    private const val SEEN_CHANNEL = "seen_quiet"
+    private const val SEEN_SOUND_CHANNEL = "seen_sound"
+    private const val SEEN_NOTIFICATION_ID = 1008
+    private const val TYPING_CHANNEL = "typing_quiet"
+    private const val TYPING_SOUND_CHANNEL = "typing_sound"
+    private const val TYPING_NOTIFICATION_ID = 1009
+    @Volatile private var lastSeenNotice = 0L
+    @Volatile private var lastTypingNotice = 0L
 
     /**
      * [json] is the decrypted chat, attachment, or link message.
      * Null still posts a notice; On mode then has no message body to show.
      */
     fun onIncoming(context: Context, json: JSONObject? = null) {
-        if (AppState.foreground) return
+        // A message ends the "typing" notice.
+        cancelId(context, TYPING_NOTIFICATION_ID)
+        val reel = json?.let { Reels.kindOf(it) }
+        if (reel != null) {
+            onReel(context, reel)
+            return
+        }
+        // Only the open conversation stays quiet. On Activity, Moments, Location or Profile a new message still shows its notice.
+        if (AppState.foreground && AppState.chatOpen) return
+        if (NoticeMute.chatMuted(context)) return
         val copy = notificationText(
             context,
             event = eventOf(json),
@@ -55,6 +76,115 @@ object ChatNotifications {
             open = "chat",
             requestCode = 30,
             // Every new message should buzz or sound, not only the first one.
+            alertEveryTime = true,
+        )
+    }
+
+    /**
+     * "Your partner has seen your messages." Only when the "Seen notifications" switch is on, only while
+     * the chat is not open, and at most one a minute, so three messages read together give one notice.
+     * DATA-FLOW: nothing leaves the phone.
+     */
+    fun onSeen(context: Context) {
+        if (!Store.notifySeen(context)) return
+        if (AppState.foreground && AppState.chatOpen) return
+        if (NoticeMute.chatMuted(context)) return
+        val now = System.currentTimeMillis()
+        if (now - lastSeenNotice < 60_000L) return
+        lastSeenNotice = now
+        post(
+            context = context,
+            channelId = if (Store.seenSound(context)) SEEN_SOUND_CHANNEL else SEEN_CHANNEL,
+            channelName = R.string.channel_seen,
+            channelDesc = R.string.notif_channel_seen_desc,
+            notificationId = SEEN_NOTIFICATION_ID,
+            copy = notificationText(context, event = NotifEvent.Seen, sender = Store.partnerName(context)),
+            open = "chat",
+            requestCode = 36,
+            alertEveryTime = false,
+            importance = if (Store.seenSound(context)) NotificationManager.IMPORTANCE_DEFAULT else NotificationManager.IMPORTANCE_LOW,
+        )
+    }
+
+    /**
+     * "Typing..." while my partner types, like Snapchat: quiet, one at a time, gone by itself after 15
+     * seconds or as soon as they stop or send. Only when the "Typing notifications" switch is on and the
+     * app is not on screen. At most one every 30 seconds.
+     * DATA-FLOW: nothing leaves the phone.
+     */
+    fun onTyping(context: Context, on: Boolean) {
+        if (!on) {
+            cancelId(context, TYPING_NOTIFICATION_ID)
+            return
+        }
+        if (!Store.notifyTyping(context) || AppState.foreground) return
+        if (NoticeMute.chatMuted(context)) return
+        val now = System.currentTimeMillis()
+        if (now - lastTypingNotice < 30_000L) return
+        lastTypingNotice = now
+        post(
+            context = context,
+            channelId = if (Store.typingSound(context)) TYPING_SOUND_CHANNEL else TYPING_CHANNEL,
+            channelName = R.string.channel_typing,
+            channelDesc = R.string.notif_channel_typing_desc,
+            notificationId = TYPING_NOTIFICATION_ID,
+            copy = notificationText(context, event = NotifEvent.Typing, sender = Store.partnerName(context)),
+            open = "chat",
+            requestCode = 37,
+            alertEveryTime = false,
+            importance = if (Store.typingSound(context)) NotificationManager.IMPORTANCE_DEFAULT else NotificationManager.IMPORTANCE_LOW,
+            timeoutMs = 15_000L,
+        )
+    }
+
+    /**
+     * A shared Instagram reel or TikTok. Its own notice with its own channel (so its sound can be set
+     * on its own) and its own switch in Settings. The words still follow the message setting. With the
+     * Reels tab on, it opens that tab and only an open Reels tab keeps it quiet; otherwise it behaves
+     * like a chat message.
+     * DATA-FLOW: nothing leaves the phone.
+     */
+    private fun onReel(context: Context, kind: ReelKind) {
+        val tab = Store.reelsTab(context)
+        if (AppState.foreground && (if (tab) AppState.reelsOpen else AppState.chatOpen)) return
+        if (NoticeMute.chatMuted(context)) return
+        if (!Store.notifyReels(context)) return
+        val copy = notificationText(
+            context,
+            event = if (kind == ReelKind.Instagram) NotifEvent.ReelInstagram else NotifEvent.ReelTikTok,
+            sender = Store.partnerName(context),
+        )
+        ConversationShortcut.publish(context)
+        post(
+            context = context,
+            channelId = REEL_CHANNEL,
+            channelName = R.string.channel_reels,
+            channelDesc = R.string.notif_channel_reels_desc,
+            notificationId = REEL_NOTIFICATION_ID,
+            copy = copy,
+            open = if (tab) "reels" else "chat",
+            requestCode = 34,
+            alertEveryTime = true,
+        )
+    }
+
+    /**
+     * Notice for a shared feature: countdown, X and O, a letter, or a photo-frame post or comment.
+     * Opens the Activity tab. Skipped while the app is on screen.
+     * DATA-FLOW: nothing leaves the phone. [detail] is a decrypted frame comment already stored here.
+     */
+    fun onActivity(context: Context, event: NotifEvent, detail: String = "") {
+        if (AppState.foreground) return
+        val copy = notificationText(context, event = event, sender = Store.partnerName(context), detail = detail)
+        post(
+            context = context,
+            channelId = ACTIVITY_CHANNEL,
+            channelName = R.string.channel_activity,
+            channelDesc = R.string.notif_channel_activity_desc,
+            notificationId = 1010 + event.ordinal,
+            copy = copy,
+            open = "activity",
+            requestCode = 40 + event.ordinal,
             alertEveryTime = true,
         )
     }
@@ -93,6 +223,7 @@ object ChatNotifications {
      * DATA-FLOW: nothing leaves the phone.
      */
     fun onPing(context: Context) {
+        if (NoticeMute.chatMuted(context)) return
         val copy = notificationText(
             context,
             event = NotifEvent.Ping,
@@ -152,7 +283,41 @@ object ChatNotifications {
             open = null,
             requestCode = 34,
             alertEveryTime = true,
+            bypassMute = true,
         )
+    }
+
+    /**
+     * After the Reply button: show the sent text in the notice and stop its spinner. [text] null means it
+     * could not be sent, and the notice just goes back to normal.
+     */
+    fun afterReply(context: Context, text: String?) {
+        val app = context.applicationContext
+        try {
+            val manager = app.getSystemService(NotificationManager::class.java) ?: return
+            val active = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID } ?: return
+            val extras = active.notification.extras
+            val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+            val body = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().ifEmpty { text.orEmpty() }
+            if (body.isEmpty()) return
+            // Same notice again, quietly, with the sent text added. This also stops the reply spinner.
+            post(
+                context = app,
+                channelId = CHANNEL,
+                channelName = R.string.channel_messages,
+                channelDesc = R.string.notif_channel_messages_desc,
+                notificationId = NOTIFICATION_ID,
+                copy = NotifCopy(title, body),
+                open = "chat",
+                requestCode = 30,
+                alertEveryTime = false,
+                replyText = text,
+                skipIncoming = true,
+                bypassMute = true,
+            )
+        } catch (_: Exception) {
+            // The notice is gone or the permission was revoked. Nothing to update.
+        }
     }
 
     fun cancelMusic(context: Context) {
@@ -161,6 +326,12 @@ object ChatNotifications {
 
     fun cancel(context: Context) {
         cancelId(context, NOTIFICATION_ID)
+        // With reels in the chat, a reel notice is part of the same conversation.
+        if (!Store.reelsTab(context)) cancelId(context, REEL_NOTIFICATION_ID)
+    }
+
+    fun cancelReels(context: Context) {
+        cancelId(context, REEL_NOTIFICATION_ID)
     }
 
     private fun cancelId(context: Context, id: Int) {
@@ -185,12 +356,18 @@ object ChatNotifications {
         alertEveryTime: Boolean,
         target: Intent? = null,
         actionLabel: String? = null,
+        bypassMute: Boolean = false,
+        replyText: String? = null,
+        skipIncoming: Boolean = false,
+        importance: Int = NotificationManager.IMPORTANCE_HIGH,
+        timeoutMs: Long = 0L,
     ) {
         val app = context.applicationContext
+        if (!bypassMute && NoticeMute.allMuted(app)) return
         try {
             val manager = app.getSystemService(NotificationManager::class.java) ?: return
             if (!canPost(app, manager)) return
-            ensureChannel(manager, app, channelId, channelName, channelDesc)
+            ensureChannel(manager, app, channelId, channelName, channelDesc, importance)
             val intent = target ?: Intent(app, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             if (target == null && open != null) intent.putExtra(MainActivity.EXTRA_OPEN, open)
@@ -205,7 +382,7 @@ object ChatNotifications {
                 .setSmallIcon(R.drawable.ic_stat_logo)
                 .setColor(ContextCompat.getColor(app, R.color.notif_accent))
                 .setContentTitle(copy.title.ifBlank { app.getString(R.string.app_name) })
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setPriority(if (importance >= NotificationManager.IMPORTANCE_HIGH) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(discreetPublicNotification(app, channelId))
@@ -213,6 +390,7 @@ object ChatNotifications {
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(!alertEveryTime)
                 .setContentIntent(pending)
+            if (timeoutMs > 0L) builder.setTimeoutAfter(timeoutMs)
             if (copy.text.isNotEmpty()) {
                 builder.setContentText(copy.text)
                 if (open == "chat") {
@@ -224,7 +402,8 @@ object ChatNotifications {
                         ?.notification
                         ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
                         ?: NotificationCompat.MessagingStyle(me)
-                    style.addMessage(copy.text, System.currentTimeMillis(), partner)
+                    if (!skipIncoming) style.addMessage(copy.text, System.currentTimeMillis(), partner)
+                    if (replyText != null) style.addMessage(replyText, System.currentTimeMillis(), null as Person?)
                     builder.setStyle(style)
                     builder.setShortcutId(ConversationShortcut.ID)
                     builder.setLocusId(androidx.core.content.LocusIdCompat(ConversationShortcut.ID))
@@ -235,6 +414,27 @@ object ChatNotifications {
             }
             if (!actionLabel.isNullOrBlank()) {
                 builder.addAction(R.drawable.ic_stat_logo, actionLabel, pending)
+            }
+            if (open == "chat" && copy.text.isNotEmpty() && Store.isPaired(app)) {
+                // Reply from the shade. The receiver is ours and not exported; RemoteInput needs a mutable intent.
+                val input = RemoteInput.Builder(NoticeReplyReceiver.KEY_TEXT)
+                    .setLabel(app.getString(R.string.notif_reply))
+                    .build()
+                val replyIntent = Intent(app, NoticeReplyReceiver::class.java).setAction(NoticeReplyReceiver.ACTION)
+                val replyPending = PendingIntent.getBroadcast(
+                    app,
+                    35,
+                    replyIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or
+                        (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0),
+                )
+                val reply = NotificationCompat.Action.Builder(R.drawable.ic_stat_logo, app.getString(R.string.notif_reply), replyPending)
+                    .addRemoteInput(input)
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                    .setShowsUserInterface(false)
+                    .setAllowGeneratedReplies(false)
+                    .build()
+                builder.addAction(reply)
             }
             manager.notify(notificationId, builder.build())
         } catch (_: Exception) {
@@ -248,6 +448,7 @@ object ChatNotifications {
         channelId: String,
         nameRes: Int,
         descRes: Int,
+        importance: Int = NotificationManager.IMPORTANCE_HIGH,
     ) {
         val desc = app.getString(descRes)
         val existing = manager.getNotificationChannel(channelId)
@@ -255,7 +456,7 @@ object ChatNotifications {
             val channel = NotificationChannel(
                 channelId,
                 app.getString(nameRes),
-                NotificationManager.IMPORTANCE_HIGH,
+                importance,
             )
             channel.description = desc
             channel.lockscreenVisibility = Notification.VISIBILITY_PRIVATE

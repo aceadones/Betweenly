@@ -29,9 +29,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -43,6 +47,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,7 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.nextlayer.betweenly.DrawStore
 import com.nextlayer.betweenly.R
 import com.nextlayer.betweenly.SavedDrawing
-import com.nextlayer.betweenly.StickerStore
+import com.nextlayer.betweenly.Store
 import com.nextlayer.betweenly.ui.icons.Lu
 import com.nextlayer.betweenly.ui.icons.LuIcon
 import kotlinx.coroutines.Dispatchers
@@ -237,302 +243,60 @@ private fun DraftPicture(draft: ChatDraft, modifier: Modifier) {
     }
 }
 
-/** Which page of the sticker panel is open. */
-private sealed class StickerPage {
-    data object Home : StickerPage()
-    data class Shelf(val shelf: StickerStore.Shelf) : StickerPage()
-    data object Gifs : StickerPage()
-}
-
-/**
- * Stickers and GIFs. The home page has short rows one after another: what you used lately, what you
- * saved, what you made. Each row has a More button that opens the whole shelf. GIF search has its own page.
- * Gboard stickers still arrive through the message field.
- */
+/** GIFs, Klipy stickers, and my own stickers. Gboard stickers still arrive through the message field. */
 @Composable
 fun ChatStickerPanel(
     onGif: (ByteArray) -> Unit,
-    onSticker: (ByteArray, String, String) -> Unit,
+    onSticker: (ByteArray, String) -> Unit,
+    onStickerLoading: (ByteArray?, suspend () -> ByteArray?) -> Unit,
     onClose: () -> Unit,
 ) {
-    var page by remember { mutableStateOf<StickerPage>(StickerPage.Home) }
-    BackHandler { if (page is StickerPage.Home) onClose() else page = StickerPage.Home }
+    BackHandler(onBack = onClose)
+    var tab by remember { mutableIntStateOf(1) }
     Column(
         Modifier
             .fillMaxWidth()
-            .height(360.dp)
+            .height(380.dp)
             .ldGlass(RoundedCornerShape(topStart = LdRadius.card, topEnd = LdRadius.card), solid = true),
     ) {
-        when (val shown = page) {
-            StickerPage.Home -> StickerHome(onOpen = { page = it }, onSticker = onSticker)
-            is StickerPage.Shelf -> StickerShelfPage(shown.shelf, onBack = { page = StickerPage.Home }, onSticker = onSticker)
-            StickerPage.Gifs -> {
-                StickerHeader(stringResource(R.string.sticker_gifs), onBack = { page = StickerPage.Home })
-                GifTab(onGif, Modifier.weight(1f).fillMaxWidth())
-            }
-        }
-    }
-}
-
-@Composable
-private fun StickerHeader(title: String, onBack: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            stringResource(R.string.sticker_back),
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .clickable(onClick = onBack)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            color = LdColors.primary,
-            style = MaterialTheme.typography.labelLarge,
-        )
-        Text(title, modifier = Modifier.weight(1f), color = LdColors.onGlass, style = MaterialTheme.typography.titleMedium)
-        trailing?.invoke()
-    }
-}
-
-private fun shelfTitle(shelf: StickerStore.Shelf): Int = when (shelf) {
-    StickerStore.Shelf.Recent -> R.string.sticker_recent
-    StickerStore.Shelf.Saved -> R.string.sticker_saved
-    StickerStore.Shelf.Own -> R.string.sticker_mine
-}
-
-private fun shelfEmpty(shelf: StickerStore.Shelf): Int = when (shelf) {
-    StickerStore.Shelf.Recent -> R.string.sticker_recent_empty
-    StickerStore.Shelf.Saved -> R.string.sticker_saved_empty
-    StickerStore.Shelf.Own -> R.string.sticker_mine_empty
-}
-
-private const val HOME_COUNT = 6
-private const val RECENT_MORE = 12
-
-@Composable
-private fun StickerHome(onOpen: (StickerPage) -> Unit, onSticker: (ByteArray, String, String) -> Unit) {
-    val context = LocalContext.current
-    val rev by StickerStore.changes.collectAsState()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(LdRadius.chip))
-                .background(Color.White.copy(alpha = 0.06f))
-                .clickable { onOpen(StickerPage.Gifs) }
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(stringResource(R.string.sticker_search_gifs), color = LdColors.onGlassMuted, modifier = Modifier.weight(1f))
-            Text(stringResource(R.string.sticker_gifs), color = LdColors.primary, style = MaterialTheme.typography.labelLarge)
-        }
-        for (shelf in StickerStore.Shelf.values()) {
-            val items = remember(rev, shelf) { StickerStore.list(context, shelf) }
-            ShelfRow(shelf, items, onMore = { onOpen(StickerPage.Shelf(shelf)) }, onSticker = onSticker)
-        }
-    }
-}
-
-@Composable
-private fun ShelfRow(
-    shelf: StickerStore.Shelf,
-    items: List<StickerStore.Sticker>,
-    onMore: () -> Unit,
-    onSticker: (ByteArray, String, String) -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(shelfTitle(shelf)), modifier = Modifier.weight(1f), color = LdColors.onGlass, style = MaterialTheme.typography.titleSmall)
-            if (items.size > 0) {
+            listOf(R.string.sticker_tab_gif, R.string.sticker_tab_stickers, R.string.sticker_tab_fav, R.string.sticker_tab_mine).forEachIndexed { i, label ->
+                val on = tab == i
                 Text(
-                    stringResource(R.string.sticker_more),
-                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onMore).padding(horizontal = 10.dp, vertical = 4.dp),
-                    color = LdColors.primary,
+                    stringResource(label),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (on) LdColors.primary else Color.White.copy(alpha = 0.10f))
+                        .clickable { tab = i }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.labelLarge,
+                    color = if (on) Color.White else LdColors.onGlass,
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        val own = shelf == StickerStore.Shelf.Own
-        if (items.isEmpty() && !own) {
-            Text(stringResource(shelfEmpty(shelf)), color = LdColors.onGlassMuted, style = MaterialTheme.typography.bodySmall)
-        } else {
-            val slots = if (own) HOME_COUNT - 1 else HOME_COUNT
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (own) AddStickerCell(Modifier.weight(1f))
-                for (i in 0 until slots) {
-                    val sticker = items.getOrNull(i)
-                    if (sticker == null) {
-                        Spacer(Modifier.weight(1f))
-                    } else {
-                        StickerCell(shelf, sticker, Modifier.weight(1f), onSticker)
-                    }
-                }
-            }
+        when (tab) {
+            0 -> GifTab(false, { bytes, _ -> onGif(bytes) }, Modifier.weight(1f).fillMaxWidth())
+            1 -> GifTab(true, onSticker, Modifier.weight(1f).fillMaxWidth(), onStickerLoading)
+            2 -> StickerFavTab(onSticker, Modifier.weight(1f).fillMaxWidth())
+            else -> StickerMineTab(onSticker, Modifier.weight(1f).fillMaxWidth())
         }
     }
-}
-
-@Composable
-private fun StickerShelfPage(
-    shelf: StickerStore.Shelf,
-    onBack: () -> Unit,
-    onSticker: (ByteArray, String, String) -> Unit,
-) {
-    val context = LocalContext.current
-    val rev by StickerStore.changes.collectAsState()
-    val all = remember(rev, shelf) { StickerStore.list(context, shelf) }
-    val shown = if (shelf == StickerStore.Shelf.Recent) all.take(RECENT_MORE) else all
-    StickerHeader(stringResource(shelfTitle(shelf)), onBack)
-    if (shown.isEmpty() && shelf != StickerStore.Shelf.Own) {
-        Text(
-            stringResource(shelfEmpty(shelf)),
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
-            color = LdColors.onGlassMuted,
-            textAlign = TextAlign.Center,
-        )
-        return
-    }
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(72.dp),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        if (shelf == StickerStore.Shelf.Own) {
-            item(key = "add") { AddStickerCell(Modifier) }
-        }
-        items(shown, key = { it.id }) { sticker ->
-            StickerCell(shelf, sticker, Modifier, onSticker)
-        }
-    }
-}
-
-private object StickerThumbs {
-    val cache = android.util.LruCache<String, Bitmap>(64)
-}
-
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun StickerCell(
-    shelf: StickerStore.Shelf,
-    sticker: StickerStore.Sticker,
-    modifier: Modifier,
-    onSticker: (ByteArray, String, String) -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val key = shelf.key + sticker.id
-    val bitmap by androidx.compose.runtime.produceState<Bitmap?>(StickerThumbs.cache.get(key), key) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) {
-                val bytes = StickerStore.bytes(context, shelf, sticker.id) ?: return@withContext null
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 256) sample *= 2
-                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-                if (decoded != null) StickerThumbs.cache.put(key, decoded)
-                decoded
-            }
-        }
-    }
-    var menu by remember { mutableStateOf(false) }
-    Box(
-        modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.06f))
-            .combinedClickable(
-                onClick = {
-                    scope.launch {
-                        val bytes = withContext(Dispatchers.IO) { StickerStore.bytes(context, shelf, sticker.id) }
-                        if (bytes != null) onSticker(bytes, sticker.mime, sticker.kind)
-                    }
-                },
-                onLongClick = { menu = true },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        val shown = bitmap
-        if (shown != null) {
-            Image(
-                bitmap = shown.asImageBitmap(),
-                contentDescription = stringResource(R.string.chat_sticker_cd),
-                modifier = Modifier.fillMaxSize().padding(4.dp),
-                contentScale = ContentScale.Fit,
-            )
-        }
-        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (shelf != StickerStore.Shelf.Saved) {
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(stringResource(R.string.sticker_save)) },
-                    onClick = {
-                        menu = false
-                        scope.launch(Dispatchers.IO) {
-                            val bytes = StickerStore.bytes(context, shelf, sticker.id) ?: return@launch
-                            StickerStore.add(context, StickerStore.Shelf.Saved, bytes, sticker.mime, sticker.kind)
-                        }
-                    },
-                )
-            }
-            androidx.compose.material3.DropdownMenuItem(
-                text = { Text(stringResource(R.string.sticker_remove)) },
-                onClick = {
-                    menu = false
-                    StickerThumbs.cache.remove(key)
-                    scope.launch(Dispatchers.IO) { StickerStore.remove(context, shelf, sticker.id) }
-                },
-            )
-        }
-    }
-}
-
-/** Makes a sticker of your own from a picture in the gallery. */
-@Composable
-private fun AddStickerCell(modifier: Modifier) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch(Dispatchers.IO) {
-            val bmp = sampleUri(context, uri, 512) ?: return@launch
-            val out = java.io.ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-            StickerStore.add(context, StickerStore.Shelf.Own, out.toByteArray(), "image/png", "sticker")
-        }
-    }
-    Box(
-        modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, LdColors.primary, RoundedCornerShape(12.dp))
-            .clickable {
-                picker.launch(
-                    androidx.activity.result.PickVisualMediaRequest(
-                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
-                    ),
-                )
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        LuIcon(Lu.Plus, contentDescription = stringResource(R.string.sticker_add), tint = LdColors.primary, size = 26.dp)
-    }
-}
-
-private object GifThumbs {
-    val cache = android.util.LruCache<String, Bitmap>(120)
 }
 
 private class GifList(val hits: List<GifHit>, val page: Int, val hasNext: Boolean)
 
 @Composable
-private fun GifTab(onGif: (ByteArray) -> Unit, modifier: Modifier = Modifier) {
+internal fun GifTab(
+    stickers: Boolean,
+    onPick: (ByteArray, String) -> Unit,
+    modifier: Modifier = Modifier,
+    onStickerLoading: ((ByteArray?, suspend () -> ByteArray?) -> Unit)? = null,
+    /** Mood picker: fetch the small animated file (or the still) instead of the medium one. */
+    compact: Boolean = false,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val provider = ChatRemote.gifs
@@ -542,13 +306,14 @@ private fun GifTab(onGif: (ByteArray) -> Unit, modifier: Modifier = Modifier) {
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val grid = rememberLazyGridState()
+    val sgrid = rememberLazyStaggeredGridState()
     LaunchedEffect(query, ready) {
         if (!ready) return@LaunchedEffect
-        delay(if (query.isBlank()) 0 else 200)
+        delay(if (query.isBlank()) 0 else 350)
         busy = true
         failed = false
         val loaded = try {
-            provider.load(context, query, 1)
+            provider.load(context, query, 1, stickers)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -564,13 +329,13 @@ private fun GifTab(onGif: (ByteArray) -> Unit, modifier: Modifier = Modifier) {
     }
     LaunchedEffect(grid, list.hasNext, list.hits.size, ready) {
         if (!ready || !list.hasNext) return@LaunchedEffect
-        snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+        snapshotFlow { (if (stickers) sgrid.layoutInfo.visibleItemsInfo.lastOrNull()?.index else grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index) ?: -1 }
             .collect { last ->
                 val shown = list
                 if (!shown.hasNext || busy || last < shown.hits.size - 8) return@collect
                 busy = true
                 val loaded = try {
-                    provider.load(context, query, shown.page + 1)
+                    provider.load(context, query, shown.page + 1, stickers)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -590,10 +355,11 @@ private fun GifTab(onGif: (ByteArray) -> Unit, modifier: Modifier = Modifier) {
             }
     }
     val hits = list.hits
+    var pack by remember { mutableIntStateOf(-1) }
     Column(modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
         BasicTextField(
             value = query,
-            onValueChange = { query = it.take(40) },
+            onValueChange = { query = it.take(40); pack = -1 },
             enabled = ready,
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = LdColors.onGlass),
             cursorBrush = SolidColor(LdColors.onGlass),
@@ -604,11 +370,51 @@ private fun GifTab(onGif: (ByteArray) -> Unit, modifier: Modifier = Modifier) {
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             decorationBox = { inner ->
                 if (query.isEmpty()) {
-                    Text(stringResource(R.string.chat_gif_search), color = LdColors.onGlassMuted)
+                    Text(stringResource(if (stickers) R.string.sticker_search else R.string.chat_gif_search), color = LdColors.onGlassMuted)
                 }
                 inner()
             },
         )
+        if (stickers) {
+            // Sticker packs: each chip is a search for one character family, with its first sticker as the icon.
+            var packs by remember { mutableStateOf(StickerPacks.list(context)) }
+            val canPin = query.isNotBlank() && pack == -1 && packs.none { it.second.equals(query.trim(), true) }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (canPin) {
+                    Text(
+                        stringResource(R.string.sticker_pin),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .border(1.dp, LdColors.onGlass.copy(alpha = 0.5f), RoundedCornerShape(50))
+                            .clickable {
+                                StickerPacks.add(context, query.trim().replaceFirstChar { it.uppercase() }, query.trim())
+                                packs = StickerPacks.list(context)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = LdColors.onGlass,
+                    )
+                }
+                packs.forEachIndexed { i, (label, q) ->
+                    PackChip(
+                        label = label,
+                        query = q,
+                        on = pack == i,
+                        onClick = { pack = if (pack == i) -1 else i; query = if (pack == -1) "" else q },
+                        onLong = {
+                            StickerPacks.remove(context, i)
+                            packs = StickerPacks.list(context)
+                            pack = -1
+                            android.widget.Toast.makeText(context, context.getString(R.string.sticker_pack_removed, label), android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
+            }
+        }
         when {
             !ready -> Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
@@ -637,26 +443,55 @@ private fun GifTab(onGif: (ByteArray) -> Unit, modifier: Modifier = Modifier) {
                 textAlign = TextAlign.Center,
             )
             else -> Box(Modifier.weight(1f).fillMaxWidth()) {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(96.dp),
-                    state = grid,
-                    contentPadding = PaddingValues(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(hits, key = { it.id + it.previewUrl }) { hit ->
-                        GifCell(hit) {
-                            scope.launch {
-                                val bytes = try {
-                                    provider.bytes(hit.sendUrl, ChatMedia.MAX_BYTES)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    null
-                                }
-                                if (bytes == null) failed = true else onGif(bytes)
-                            }
+                val pick: (GifHit) -> Unit = { hit ->
+                    scope.launch {
+                        val bytes = try {
+                            provider.bytes(if (compact) hit.smallUrl.ifEmpty { hit.previewUrl } else hit.sendUrl, ChatMedia.MAX_BYTES)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
                         }
+                        if (bytes == null) failed = true else onPick(bytes, sniffImageMime(bytes))
+                    }
+                }
+                if (stickers) {
+                    // Stickers keep their own shape: no plate, each one as tall or wide as it really is.
+                    LazyVerticalStaggeredGrid(
+                        columns = StaggeredGridCells.Adaptive(96.dp),
+                        state = sgrid,
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalItemSpacing = 8.dp,
+                    ) {
+                        staggeredItems(hits, key = { it.id + it.previewUrl }) { hit ->
+                            StickerHitCell(
+                                hit,
+                                onClick = { preview ->
+                                    // Show the sticker in the chat now; fetch the animated file in the background.
+                                    if (onStickerLoading != null) onStickerLoading(preview) { provider.bytes(hit.sendUrl, ChatMedia.MAX_BYTES) } else pick(hit)
+                                },
+                                onLong = {
+                                    scope.launch {
+                                        val bytes = try { provider.bytes(hit.sendUrl, ChatMedia.MAX_BYTES) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                                        if (bytes != null) {
+                                            val ok = FavStickers.add(context, bytes)
+                                            android.widget.Toast.makeText(context, context.getString(if (ok) R.string.sticker_fav_added else R.string.sticker_fav_failed), android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(96.dp),
+                        state = grid,
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(hits, key = { it.id + it.previewUrl }) { hit -> GifCell(hit) { pick(hit) } }
                     }
                 }
                 if (busy) {
@@ -680,9 +515,10 @@ private fun GifTab(onGif: (ByteArray) -> Unit, modifier: Modifier = Modifier) {
 
 @Composable
 private fun GifCell(hit: GifHit, onClick: () -> Unit) {
-    var bitmap by remember(hit.previewUrl) { mutableStateOf<Bitmap?>(GifThumbs.cache.get(hit.previewUrl)) }
+    val context = LocalContext.current
+    var bitmap by remember(hit.previewUrl) { mutableStateOf<Bitmap?>(null) }
+    var raw by remember(hit.previewUrl) { mutableStateOf<ByteArray?>(null) }
     LaunchedEffect(hit.previewUrl) {
-        if (bitmap != null) return@LaunchedEffect
         val bytes = try {
             ChatRemote.gifs.bytes(hit.previewUrl, 400 * 1024)
         } catch (e: CancellationException) {
@@ -690,7 +526,9 @@ private fun GifCell(hit: GifHit, onClick: () -> Unit) {
         } catch (_: Exception) {
             null
         }
-        bitmap = bytes?.let { stillGif(it) }?.also { GifThumbs.cache.put(hit.previewUrl, it) }
+        bitmap = bytes?.let { stillGif(it) }
+        // The file is already here; keep it so the cell can play it (nothing more to download).
+        if (Store.animationsEnabled(context)) raw = bytes
     }
     val shown = bitmap
     Box(
@@ -703,12 +541,17 @@ private fun GifCell(hit: GifHit, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         if (shown != null) {
-            Image(
-                bitmap = shown.asImageBitmap(),
-                contentDescription = stringResource(R.string.chat_gif_cd),
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
+            val moving = raw
+            if (moving != null) {
+                MovingPreview(moving, still = shown, modifier = Modifier.fillMaxSize(), crop = true)
+            } else {
+                Image(
+                    bitmap = shown.asImageBitmap(),
+                    contentDescription = stringResource(R.string.chat_gif_cd),
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
         }
     }
 }
@@ -842,5 +685,146 @@ private fun stillGif(bytes: ByteArray): Bitmap? {
         null
     } catch (_: OutOfMemoryError) {
         null
+    }
+}
+
+/** One sticker from a Klipy search: its still picture, no plate, as tall or wide as it really is. Press and hold to favourite. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StickerHitCell(hit: GifHit, onClick: (ByteArray?) -> Unit, onLong: () -> Unit) {
+    val context = LocalContext.current
+    var bitmap by remember(hit.previewUrl) { mutableStateOf<Bitmap?>(null) }
+    var previewBytes by remember(hit.previewUrl) { mutableStateOf<ByteArray?>(null) }
+    var animBytes by remember(hit.animUrl) { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(hit.previewUrl) {
+        val bytes = try {
+            ChatRemote.gifs.bytes(hit.previewUrl, 400 * 1024)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        previewBytes = bytes
+        bitmap = bytes?.let { stillGif(it) }
+    }
+    // The still shows at once; the small animated file replaces it when it arrives, so the grid moves.
+    LaunchedEffect(hit.animUrl) {
+        if (hit.animUrl.isEmpty() || !Store.animationsEnabled(context)) return@LaunchedEffect
+        animBytes = try {
+            ChatRemote.gifs.bytes(hit.animUrl, 170 * 1024)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+    val shown = bitmap
+    if (shown == null) {
+        Box(Modifier.fillMaxWidth().height(84.dp))
+    } else {
+        val frame = Modifier
+            .fillMaxWidth()
+            .aspectRatio(shown.width.toFloat() / shown.height.coerceAtLeast(1))
+            .combinedClickable(onClick = { onClick(previewBytes) }, onLongClick = onLong)
+        val moving = animBytes
+        if (moving != null) {
+            MovingPreview(moving, still = shown, modifier = frame)
+        } else {
+            Image(
+                bitmap = shown.asImageBitmap(),
+                contentDescription = null,
+                modifier = frame,
+                contentScale = ContentScale.Fit,
+            )
+        }
+    }
+}
+
+/**
+ * A search-grid picture that plays. Decoded from memory; the animation stops when the cell leaves the
+ * screen, so only the stickers you can see run. Shows [still] until the animation is ready or if it
+ * cannot be decoded.
+ */
+@Composable
+private fun MovingPreview(bytes: ByteArray, still: Bitmap, modifier: Modifier, crop: Boolean = false) {
+    val drawable by produceState<android.graphics.drawable.Drawable?>(null, bytes) {
+        value = withContext(Dispatchers.Default) {
+            try {
+                android.graphics.ImageDecoder.decodeDrawable(
+                    android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)),
+                )
+            } catch (_: Exception) {
+                null
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+        }
+    }
+    val d = drawable
+    if (d == null) {
+        Image(still.asImageBitmap(), null, modifier, contentScale = if (crop) ContentScale.Crop else ContentScale.Fit)
+        return
+    }
+    DisposableEffect(d) {
+        val a = d as? android.graphics.drawable.AnimatedImageDrawable
+        a?.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+        a?.start()
+        onDispose { a?.stop() }
+    }
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = modifier,
+        factory = { c ->
+            android.widget.ImageView(c).apply {
+                scaleType = if (crop) android.widget.ImageView.ScaleType.CENTER_CROP else android.widget.ImageView.ScaleType.FIT_CENTER
+            }
+        },
+        update = { it.setImageDrawable(d) },
+        onRelease = { it.setImageDrawable(null) },
+    )
+}
+
+/** A pack chip: the first sticker of that search as a round icon, then its name. Press and hold removes it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PackChip(label: String, query: String, on: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+    val context = LocalContext.current
+    val icon by produceState<Bitmap?>(null, query) {
+        value = PackIcons.get(context, query)
+    }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (on) LdColors.primary else Color.White.copy(alpha = 0.10f))
+            .combinedClickable(onClick = onClick, onLongClick = onLong)
+            .padding(start = 6.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+            val ic = icon
+            if (ic != null) Image(ic.asImageBitmap(), null, Modifier.fillMaxSize().padding(2.dp), contentScale = ContentScale.Fit)
+        }
+        Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) Color.White else LdColors.onGlass, maxLines = 1)
+    }
+}
+
+/** First-result icon for each pack query, fetched once per run and kept in memory. */
+private object PackIcons {
+    private val cache = HashMap<String, Bitmap>()
+
+    suspend fun get(context: android.content.Context, query: String): Bitmap? {
+        synchronized(cache) { cache[query] }?.let { return it }
+        return try {
+            val page = ChatRemote.gifs.load(context, query, 1, true) ?: return null
+            val hit = page.hits.firstOrNull() ?: return null
+            val bytes = ChatRemote.gifs.bytes(hit.previewUrl, 400 * 1024) ?: return null
+            val bmp = stillGif(bytes) ?: return null
+            synchronized(cache) { cache[query] = bmp }
+            bmp
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 }

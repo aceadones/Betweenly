@@ -30,6 +30,10 @@ object Typing {
     @Volatile
     var sentOn: Boolean = false
 
+    /** When a typing signal last woke my partner's phone (only when they asked for typing notices). */
+    @Volatile
+    var lastWake: Long = 0L
+
     fun onIncoming(json: JSONObject) {
         val now = System.currentTimeMillis()
         lastIncoming = now

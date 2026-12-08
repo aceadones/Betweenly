@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="we_cd_big">Big number</string>
+    <string name="we_cd_ring">Ring</string>
+    <string name="we_cd_tiles">Tiles</string>
+    <string name="we_cd_minimal">Minimal</string>
+    <string name="we_cd_poster">Poster</string>
+    <string name="we_cd_heart">Heart</string>
+    <string name="we_t_big">Big digital</string>
+    <string name="we_t_stack">Stack</string>
+    <string name="we_t_dual">Dual</string>
+    <string name="we_t_serif">Serif</string>
+    <string name="we_t_pill">Pill</string>
+    <string name="we_t_bold">Bold</string>
+    <string name="we_bg_rose">Rose</string>
+    <string name="we_bg_blush">Blush</string>
+    <string name="we_hours">hours</string>
+    <string name="we_same_time">Same time</string>
+    <string name="we_preview">Preview</string>
+</resources>

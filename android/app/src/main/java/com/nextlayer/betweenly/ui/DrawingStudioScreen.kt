@@ -1,5 +1,6 @@
 package com.nextlayer.betweenly.ui
 
+import com.nextlayer.betweenly.DrawNotes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -143,6 +144,8 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     val arrivals by DrawStore.partnerArrivals.collectAsState()
 
     val mode = CanvasMode.Shared
+    val drawNotesRev by DrawNotes.changes.collectAsState()
+    var commentsKey by remember { mutableStateOf<String?>(null) }
     var board by remember { mutableIntStateOf(DrawStore.board(app)) }
     var pinned by remember { mutableIntStateOf(DrawStore.pinned(app)) }
     var page by remember { mutableIntStateOf(0) }
@@ -574,6 +577,8 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 leaveAfterSave = false
             }
             confirmClear -> confirmClear = false
+            commentsKey != null -> commentsKey = null
+            model.eyedrop -> model.setEyedrop(false)
             wheel -> closeWheel()
             sheet != null -> {
                 focus.clearFocus()
@@ -613,6 +618,11 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 onUndo = { model.undo() },
                 onRedo = { model.redo() },
                 onBoard = { switchBoard(it) },
+                comments = remember(drawNotesRev) { DrawNotes.count(context, DrawNotes.sharedKey(context)) },
+                onComments = {
+                    menu = false
+                    commentsKey = DrawNotes.sharedKey(context)
+                },
                 onPin = {
                     pinned = board
                     DrawStore.setPinned(app, board)
@@ -761,6 +771,11 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                                     if (old == null || (old - next).getDistance() > 1f) wheelAt = next
                                 },
                                 onWheel = { wheel = true },
+                                onEyedrop = {
+                                    sheet = null
+                                    model.setEyedrop(true)
+                                    showNotice(context.getString(R.string.draw_eyedropper_hint), true)
+                                },
                             )
                             DrawSheet.Size -> SizeSheet(
                                 model = model,
@@ -926,6 +941,8 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 onClear = {
                     confirmClear = false
                     keepFile = false
+                    // A cleared drawing loses its comments, here and on my partner's phone.
+                    AppScope.scope.launch { DrawNotes.clearSharedEverywhere(context) }
                     model.clear()
                 },
             )
@@ -933,6 +950,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
         if (viewer) {
             PartnerDrawViewer(onClose = { viewer = false })
         }
+        commentsKey?.let { DrawCommentsSheet(it, onClose = { commentsKey = null }) }
         if (savedOpen) {
             SavedDrawingsOverlay(onClose = { savedOpen = false })
         }
@@ -990,6 +1008,8 @@ private fun StudioBar(
     onRedo: () -> Unit,
     onBoard: (Int) -> Unit,
     onPin: () -> Unit,
+    comments: Int,
+    onComments: () -> Unit,
     onMore: (Offset, IntSize) -> Unit,
     menuOpen: Boolean,
     onMenu: () -> Unit,
@@ -1029,7 +1049,7 @@ private fun StudioBar(
                 onClick = onMenu,
             )
         }
-        BoardRow(model = model, board = board, pinned = pinned, page = page, onBoard = onBoard, onPin = onPin)
+        BoardRow(model = model, board = board, pinned = pinned, page = page, onBoard = onBoard, onPin = onPin, comments = comments, onComments = onComments)
     }
 }
 
@@ -1041,6 +1061,8 @@ private fun BoardRow(
     page: Int,
     onBoard: (Int) -> Unit,
     onPin: () -> Unit,
+    comments: Int,
+    onComments: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -1082,6 +1104,12 @@ private fun BoardRow(
                 onClick = { model.resetView() },
             )
         }
+        ToolButton(
+            icon = Lu.MessageCircle,
+            description = stringResource(R.string.draw_comments),
+            dot = if (comments > 0) LdColors.primary else null,
+            onClick = onComments,
+        )
         ToolButton(
             icon = Lu.Pin,
             description = stringResource(R.string.draw_pin_board),
@@ -1316,7 +1344,7 @@ private fun DockRow(
         )
         ToolButton(
             icon = Lu.Layers,
-            description = stringResource(R.string.draw_layers),
+            description = stringResource(R.string.draw_layers_s),
             highlighted = sheet == DrawSheet.Layers,
             onPlace = { at, size -> onPlace(DrawSheet.Layers, at, size) },
             onClick = { onTool(DrawSheet.Layers) },
@@ -1427,7 +1455,7 @@ private fun LayersSheet(model: DrawingViewModel) {
                     onClick = { model.setLayerVisible(i, !info.visible) },
                 )
                 Text(
-                    stringResource(R.string.draw_layer_n, i + 1) + if (info.empty) "" else " •",
+                    stringResource(R.string.draw_layer_n_s, i + 1) + if (info.empty) "" else " •",
                     modifier = Modifier.weight(1f),
                     style = LdType.Body,
                     color = if (active) LdColors.white else LdColors.onGlass,
@@ -1441,7 +1469,7 @@ private fun LayersSheet(model: DrawingViewModel) {
         val cur = list.getOrNull(at)
         if (cur != null) {
             Text(
-                stringResource(R.string.draw_layer_opacity, (cur.opacity * 100f).roundToInt()),
+                stringResource(R.string.draw_layer_opacity_s, (cur.opacity * 100f).roundToInt()),
                 modifier = Modifier.padding(start = 4.dp, top = 6.dp),
                 style = LdType.Caption,
                 color = LdColors.onGlassMuted,
@@ -1455,7 +1483,7 @@ private fun LayersSheet(model: DrawingViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 ToolButton(Lu.Copy, stringResource(R.string.draw_layer_merge), enabled = at > 0) { model.mergeDown(at) }
                 ToolButton(Lu.Eraser, stringResource(R.string.draw_layer_clear), enabled = !cur.empty) { model.clearLayer(at) }
-                ToolButton(Lu.Trash2, stringResource(R.string.draw_layer_delete), enabled = list.size > 1) { model.deleteLayer(at) }
+                ToolButton(Lu.Trash2, stringResource(R.string.draw_layer_delete_s), enabled = list.size > 1) { model.deleteLayer(at) }
             }
         }
     }

@@ -76,6 +76,7 @@ object Lu {
     val ChevronRight: ImageVector by lazy { icon("m9 18 6-6-6-6") }
     val ChevronDown: ImageVector by lazy { icon("m6 9 6 6 6-6") }
     val ChevronUp: ImageVector by lazy { icon("m18 15-6-6-6 6") }
+    val Archive: ImageVector by lazy { icon("M21 8v13H3V8", "M1 3h22v5H1z", "M10 12h4") }
     val X: ImageVector by lazy { icon("M18 6 6 18", "m6 6 12 12") }
     val Camera: ImageVector by lazy {
         icon(
@@ -217,6 +218,13 @@ object Lu {
     val Droplet: ImageVector by lazy {
         icon("M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z")
     }
+    val Pipette: ImageVector by lazy {
+        icon(
+            "m2 22 1-1h3l9-9",
+            "M3 21v-3l9-9",
+            "m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z",
+        )
+    }
     val Droplets: ImageVector by lazy {
         icon(
             "M7 16.3c2.2 0 4-1.83 4-4.05 0-1.16-.57-2.26-1.71-3.19S7.29 6.75 7 5.3c-.29 1.45-1.14 2.84-2.29 3.76S3 11.1 3 12.25c0 2.22 1.8 4.05 4 4.05z",
@@ -308,6 +316,48 @@ object Lu {
             "M12 12H3",
             "M16 6H3",
             "M12 18H3",
+        )
+    }
+    val VolumeX: ImageVector by lazy {
+        icon(
+            "M11 5 6 9H2v6h4l5 4V5z",
+            "m22 9-6 6",
+            "m16 9 6 6",
+        )
+    }
+    val ExternalLink: ImageVector by lazy {
+        icon(
+            "M15 3h6v6",
+            "M10 14 21 3",
+            "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+        )
+    }
+    val BellOff: ImageVector by lazy {
+        icon(
+            "M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5",
+            "M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7",
+            "M10.3 21a1.94 1.94 0 0 0 3.4 0",
+            "m2 2 20 20",
+        )
+    }
+    val Fingerprint: ImageVector by lazy {
+        icon(
+            "M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4",
+            "M14 13.12c0 2.38 0 6.38-1 8.88",
+            "M17.29 21.02c.12-.6.43-2.3.5-3.02",
+            "M2 12a10 10 0 0 1 18-6",
+            "M2 16h.01",
+            "M21.8 16c.2-2 .131-5.354 0-6",
+            "M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2",
+            "M8.65 22c.21-.66.45-1.32.57-2",
+            "M9 6.8a6 6 0 0 1 9 5.2v2",
+        )
+    }
+    val Delete: ImageVector by lazy {
+        icon(
+            "M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z",
+            "m12 9 6 6",
+            "m18 9-6 6",
         )
     }
     val Volume2: ImageVector by lazy {

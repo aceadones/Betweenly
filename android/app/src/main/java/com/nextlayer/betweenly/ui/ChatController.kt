@@ -49,6 +49,21 @@ class OutgoingDraft(
 class StagedCapture(val uri: Uri, val video: Boolean)
 
 object ChatController {
+    /**
+     * Messages I just sent that are not in the database yet. The chat shows them at once, so the
+     * bubble appears the moment Send is tapped; the save and the network run in the background.
+     */
+    /** When this phone last sent a message. The chat polls fast for a while after, so the second tick arrives quickly. */
+    @Volatile var lastSentAt = 0L
+
+    private val optimisticMut = kotlinx.coroutines.flow.MutableStateFlow<List<ChatMessage>>(emptyList())
+    val optimistic: kotlinx.coroutines.flow.StateFlow<List<ChatMessage>> = optimisticMut
+
+    fun dropOptimistic(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        optimisticMut.value = optimisticMut.value.filter { it.id !in ids }
+    }
+
     private val notesMut = MutableSharedFlow<Int>(extraBufferCapacity = 8)
 
     /** String resource ids for short failures (too large, could not read, could not send). */
@@ -137,6 +152,7 @@ object ChatController {
         install(context)
         val reply = resolveReply(replyId)
         AppScope.scope.launch {
+            val placeholder = if (isVideo) null else placeholderFor(context, uri, reply, caption)
             val result = try {
                 ChatMedia.fromUri(context, uri, asVideo = isVideo, asFile = false)
             } catch (e: CancellationException) {
@@ -144,7 +160,69 @@ object ChatController {
             } catch (_: Exception) {
                 MediaResult.Failed
             }
-            deliver(context, result, reply, caption)
+            deliver(context, result, reply, caption, placeholder)
+        }
+    }
+
+    /**
+     * Shows a photo bubble at once, with a small preview, while the full photo is still being
+     * resized and encrypted. Returns the id and time the real message will reuse, or null for
+     * anything that is not a plain still image.
+     */
+    private fun placeholderFor(context: Context, uri: Uri, reply: String?, caption: String): Pair<String, Long>? {
+        if (!Store.isPaired(context)) return null
+        try {
+            val mime = context.contentResolver.getType(uri).orEmpty()
+            if (!mime.startsWith("image/") || mime == "image/gif") return null
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val orientation = try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    android.media.ExifInterface(input).getAttributeInt(
+                        android.media.ExifInterface.TAG_ORIENTATION,
+                        android.media.ExifInterface.ORIENTATION_NORMAL,
+                    )
+                } ?: android.media.ExifInterface.ORIENTATION_NORMAL
+            } catch (_: Exception) {
+                android.media.ExifInterface.ORIENTATION_NORMAL
+            }
+            val turn = when (orientation) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                else -> 0f
+            }
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 240) sample *= 2
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            val small = context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) } ?: return null
+            val shown = if (turn == 0f) small else {
+                val m = android.graphics.Matrix().apply { postRotate(turn) }
+                android.graphics.Bitmap.createBitmap(small, 0, 0, small.width, small.height, m, true)
+            }
+            val out = java.io.ByteArrayOutputStream()
+            shown.compress(android.graphics.Bitmap.CompressFormat.JPEG, 60, out)
+            val thumb = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+            val w = shown.width
+            val h = shown.height
+            val id = ChatStore.newId()
+            val ts = System.currentTimeMillis()
+            lastSentAt = ts
+            val json = JSONObject()
+                .put("t", "att").put("id", id).put("ts", ts).put("kind", "photo").put("mime", "image/jpeg")
+                .put("name", "photo.jpg").put("size", 0).put("fid", "").put("key", "")
+                .put("w", w).put("h", h).put("thumb", thumb).put("text", "")
+            putCaption(json, "photo", caption)
+            putReply(json, reply)
+            optimisticMut.value = optimisticMut.value + ChatMessage(id, ts, outgoing = true, status = ChatStore.SENDING, json = json)
+            return id to ts
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        } catch (_: OutOfMemoryError) {
+            return null
         }
     }
 
@@ -203,6 +281,7 @@ object ChatController {
             drafts.forEachIndexed { index, draft ->
                 val cap = if (index == drafts.lastIndex) caption else ""
                 val quoted = if (index == 0) reply else null
+                val placeholder = if (draft.bytes == null && draft.uri != null && !draft.asFile && !draft.video) placeholderFor(context, draft.uri, quoted, cap) else null
                 val result = try {
                     when {
                         draft.bytes != null && (draft.kind == "gif" || draft.kind == "sticker") -> ChatMedia.asAttachment(
@@ -227,7 +306,7 @@ object ChatController {
                 } catch (_: Exception) {
                     MediaResult.Failed
                 }
-                deliver(context, result, quoted, cap)
+                deliver(context, result, quoted, cap, placeholder)
             }
         }
     }
@@ -257,6 +336,68 @@ object ChatController {
         }
     }
 
+    /**
+     * A sticker that still has to be downloaded. The bubble shows at once with the small preview and the
+     * panel can close; the real (animated) file is fetched in the background and then sent.
+     */
+    fun sendDeferred(context: Context, preview: ByteArray?, kind: String, replyId: String?, load: suspend () -> ByteArray?) {
+        install(context)
+        val reply = resolveReply(replyId)
+        AppScope.scope.launch {
+            val placeholder = placeholderFromPreview(context, preview, kind, reply)
+            val bytes = try {
+                load()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (bytes == null) {
+                placeholder?.let { dropOptimistic(setOf(it.first)) }
+                note(R.string.chat_attach_failed)
+                return@launch
+            }
+            val mime = com.nextlayer.betweenly.ui.sniffImageMime(bytes)
+            val ext = if (mime == "image/webp") "webp" else if (mime == "image/gif") "gif" else "png"
+            val result = try {
+                ChatMedia.asAttachment(bytes, mime, kind, "$kind.$ext")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                MediaResult.Failed
+            }
+            deliver(context, result, reply, "", placeholder)
+        }
+    }
+
+    private fun placeholderFromPreview(context: Context, preview: ByteArray?, kind: String, reply: String?): Pair<String, Long>? {
+        if (preview == null || !Store.isPaired(context)) return null
+        return try {
+            val bmp = android.graphics.BitmapFactory.decodeByteArray(preview, 0, preview.size) ?: return null
+            val k = 160f / maxOf(bmp.width, bmp.height)
+            val small = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt().coerceAtLeast(1), (bmp.height * k).toInt().coerceAtLeast(1), true) else bmp
+            val out = java.io.ByteArrayOutputStream()
+            small.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            val id = ChatStore.newId()
+            val ts = System.currentTimeMillis()
+            lastSentAt = ts
+            val json = JSONObject()
+                .put("t", "att").put("id", id).put("ts", ts).put("kind", kind).put("mime", "image/png")
+                .put("name", "$kind.png").put("size", 0).put("fid", "").put("key", "")
+                .put("w", bmp.width).put("h", bmp.height)
+                .put("thumb", android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)).put("text", "")
+            putReply(json, reply)
+            optimisticMut.value = optimisticMut.value + ChatMessage(id, ts, outgoing = true, status = ChatStore.SENDING, json = json)
+            id to ts
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
     /** A saved drawing. Resized like any other photo. */
     fun sendLocalImage(context: Context, bytes: ByteArray, mime: String, replyId: String? = null) {
         sendRich(context, bytes, mime, replyId, caption = "")
@@ -272,14 +413,21 @@ object ChatController {
         val text = raw.trim().take(10_000)
         if (text.isEmpty() || !Store.isPaired(context)) return false
         val reply = resolveReply(replyId)
+        val url = LinkPreview.firstHttpsUrl(text)
+        val id = ChatStore.newId()
+        val ts = System.currentTimeMillis()
+        val shown = JSONObject().put("t", if (url == null) "chat" else "link").put("id", id).put("ts", ts).put("text", text)
+        if (url != null) shown.put("url", url).put("title", "").put("desc", "").put("img", "")
+        putReply(shown, reply)
+        lastSentAt = System.currentTimeMillis()
+        optimisticMut.value = optimisticMut.value + ChatMessage(id, ts, outgoing = true, status = ChatStore.SENDING, json = shown)
         AppScope.scope.launch {
             try {
-                if (!Store.isPaired(context)) return@launch
-                val url = LinkPreview.firstHttpsUrl(text)
+                if (!Store.isPaired(context)) { dropOptimistic(setOf(id)); return@launch }
                 if (url == null) {
-                    sendChat(context, text, reply)
+                    sendChat(context, text, reply, id, ts)
                 } else {
-                    sendLink(context, text, url, reply)
+                    sendLink(context, text, url, reply, id, ts)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -288,6 +436,25 @@ object ChatController {
             }
         }
         return true
+    }
+
+    /**
+     * Sends a typed reply from the notification's Reply button and waits until it is on its way, so a
+     * background receiver can finish safely. True when it was sent. DATA-FLOW: same as [sendText].
+     */
+    suspend fun sendTextNow(context: Context, raw: String): Boolean {
+        install(context)
+        val text = raw.trim().take(10_000)
+        if (text.isEmpty() || !Store.isPaired(context)) return false
+        val url = LinkPreview.firstHttpsUrl(text)
+        return try {
+            if (url == null) sendChat(context, text, null) else sendLink(context, text, url, null)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun retry(context: Context, id: String) {
@@ -406,6 +573,51 @@ object ChatController {
         }
     }
 
+    /** A sticker left under a Moments photo: a small picture (base64) in a comment record. */
+    fun sendStickerComment(context: Context, postId: String, parentId: String?, imgB64: String) {
+        install(context)
+        val post = ChatStore.normalizeId(postId) ?: return
+        if (imgB64.isEmpty() || !Store.isPaired(context)) return
+        AppScope.scope.launch {
+            try {
+                val id = ChatStore.newId()
+                val ts = System.currentTimeMillis()
+                val json = JSONObject().put("t", "fcom").put("id", id).put("ts", ts).put("p", post).put("text", "").put("img", imgB64)
+                parentId?.let { ChatStore.normalizeId(it) }?.let { json.put("r", it) }
+                if (!fit(json)) { note(R.string.chat_attach_failed); return@launch }
+                if (!ChatStore.insert(context, ChatMessage(id, ts, outgoing = true, status = ChatStore.SENDING, json = json))) return@launch
+                // DATA-FLOW: a small sticker picture (up to ~48 KB) as a comment, encrypted, to my partner.
+                val ok = transmit(context, json)
+                ChatStore.setStatus(context, id, if (ok) ChatStore.SENT else ChatStore.FAILED)
+                if (!ok) note(R.string.chat_send_failed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                note(R.string.chat_send_failed)
+            }
+        }
+    }
+
+    /** Hides a Moments post of mine from the feed on both phones, or brings it back. Only my own posts. */
+    fun setArchived(context: Context, id: String, on: Boolean) {
+        val safe = ChatStore.normalizeId(id) ?: return
+        install(context)
+        AppScope.scope.launch {
+            try {
+                val message = ChatStore.get(context, safe) ?: return@launch
+                if (!message.outgoing) return@launch
+                if (!ChatStore.setFlag(context, safe, "arch", if (on) 1 else 0)) return@launch
+                // DATA-FLOW: the post id and one flag (archived or not), encrypted, to my partner.
+                val json = JSONObject().put("t", "farch").put("id", safe).put("a", if (on) 1 else 0)
+                if (!transmit(context, json)) note(R.string.chat_send_failed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                note(R.string.chat_send_failed)
+            }
+        }
+    }
+
     fun react(context: Context, id: String, emoji: String) {
         val clean = emoji.trim().filter { it >= ' ' }.take(16)
         val safe = ChatStore.normalizeId(id) ?: return
@@ -489,32 +701,44 @@ object ChatController {
         notesMut.tryEmit(resId)
     }
 
-    private suspend fun deliver(context: Context, result: MediaResult, reply: String?, caption: String = "") {
+    private suspend fun deliver(context: Context, result: MediaResult, reply: String?, caption: String = "", placeholder: Pair<String, Long>? = null) {
         when (result) {
-            is MediaResult.TooLarge -> note(if (result.video) R.string.chat_too_large else R.string.chat_file_too_large)
-            is MediaResult.Failed -> note(R.string.chat_attach_failed)
-            is MediaResult.Ok -> sendPrepared(context, result.prepared, reply, caption)
+            is MediaResult.TooLarge -> {
+                placeholder?.let { dropOptimistic(setOf(it.first)) }
+                note(if (result.video) R.string.chat_too_large else R.string.chat_file_too_large)
+            }
+            is MediaResult.Failed -> {
+                placeholder?.let { dropOptimistic(setOf(it.first)) }
+                note(R.string.chat_attach_failed)
+            }
+            is MediaResult.Ok -> sendPrepared(context, result.prepared, reply, caption, placeholder = placeholder)
         }
     }
 
-    private suspend fun sendPrepared(context: Context, prepared: PreparedMedia, reply: String?, caption: String = "", frame: Boolean = false) {
-        if (!Store.isPaired(context)) return
-        val id = ChatStore.newId()
-        val ts = System.currentTimeMillis()
+    private suspend fun sendPrepared(context: Context, prepared: PreparedMedia, reply: String?, caption: String = "", frame: Boolean = false, placeholder: Pair<String, Long>? = null) {
+        if (!Store.isPaired(context)) {
+            placeholder?.let { dropOptimistic(setOf(it.first)) }
+            return
+        }
+        val id = placeholder?.first ?: ChatStore.newId()
+        val ts = placeholder?.second ?: System.currentTimeMillis()
         val json = attJson(id, ts, prepared, fid = "", key = "")
         putCaption(json, prepared.kind, caption)
         putReply(json, reply)
         if (frame) json.put("fr", 1)
         if (!fit(json)) {
+            placeholder?.let { dropOptimistic(setOf(it.first)) }
             note(R.string.chat_attach_failed)
             return
         }
         if (!ChatStore.writeAttachment(context, id, prepared.bytes)) {
+            placeholder?.let { dropOptimistic(setOf(it.first)) }
             note(R.string.chat_attach_failed)
             return
         }
         val message = ChatMessage(id, ts, outgoing = true, status = ChatStore.SENDING, json = json)
         if (!ChatStore.insert(context, message)) {
+            placeholder?.let { dropOptimistic(setOf(it.first)) }
             note(R.string.chat_attach_failed)
             return
         }
@@ -559,17 +783,18 @@ object ChatController {
         if (!ok) note(R.string.chat_send_failed)
     }
 
-    private suspend fun sendChat(context: Context, text: String, reply: String?) {
-        val id = ChatStore.newId()
-        val ts = System.currentTimeMillis()
+    private suspend fun sendChat(context: Context, text: String, reply: String?, presetId: String? = null, presetTs: Long = 0L) {
+        val id = presetId ?: ChatStore.newId()
+        val ts = if (presetTs > 0L) presetTs else System.currentTimeMillis()
         val json = JSONObject().put("t", "chat").put("id", id).put("ts", ts).put("text", text)
         putReply(json, reply)
         if (!fit(json)) {
+            dropOptimistic(setOf(id))
             note(R.string.chat_send_failed)
             return
         }
         val message = ChatMessage(id, ts, outgoing = true, status = ChatStore.SENDING, json = json)
-        if (!ChatStore.insert(context, message)) return
+        if (!ChatStore.insert(context, message)) { dropOptimistic(setOf(id)); return }
         if (skipSend(context, id)) return
         val ok = transmit(context, json)
         if (skipSend(context, id)) return
@@ -577,9 +802,9 @@ object ChatController {
         if (!ok) note(R.string.chat_send_failed)
     }
 
-    private suspend fun sendLink(context: Context, text: String, url: String, reply: String?) {
-        val id = ChatStore.newId()
-        val ts = System.currentTimeMillis()
+    private suspend fun sendLink(context: Context, text: String, url: String, reply: String?, presetId: String? = null, presetTs: Long = 0L) {
+        val id = presetId ?: ChatStore.newId()
+        val ts = if (presetTs > 0L) presetTs else System.currentTimeMillis()
         val json = JSONObject()
             .put("t", "link")
             .put("id", id)
@@ -591,7 +816,7 @@ object ChatController {
             .put("img", "")
         putReply(json, reply)
         val message = ChatMessage(id, ts, outgoing = true, status = ChatStore.SENDING, json = json)
-        if (!ChatStore.insert(context, message)) return
+        if (!ChatStore.insert(context, message)) { dropOptimistic(setOf(id)); return }
         val card = try {
             withTimeoutOrNull(12_000) { LinkPreview.fetch(url) }
         } catch (e: CancellationException) {
@@ -743,7 +968,7 @@ object ChatController {
         if (Msg.pad(sending) == null) return false
         return try {
             if (sending.optString("t") == "unsend") {
-                // DATA-FLOW: unsend (the id of one of my messages, no text), padded and sealed, posted to my relay outbox. wake is off, so no FCM ping. The relay stores ciphertext only.
+                // DATA-FLOW: unsend (the id of one of my messages, no text), padded and sealed, posted to my relay outbox. wake is on for delivery receipts only (an empty FCM ping, no content). The relay stores ciphertext only.
                 Outbox.send(context, sending, wake = false)
             } else {
                 // DATA-FLOW: chat text, a link card, a reaction, or an attachment pointer (fid + key, not the file bytes), padded and sealed, posted to my relay outbox. wake=1 asks for an empty FCM ping. The relay stores ciphertext only.
@@ -791,6 +1016,8 @@ object ChatController {
     private const val PREFS = "app"
     private const val UNSEND = "chat_unsend_pending"
     private val unsendLock = Any()
+
+    @Volatile private var lastSeenWake = 0L
 
     private val receiptLock = Any()
     private val dlvQueue = LinkedHashSet<String>()
@@ -890,7 +1117,12 @@ object ChatController {
             val ids = JSONArray()
             batch.forEach { ids.put(it) }
             json.put("ids", ids)
-            val ok = transmitReceipt(context, json)
+            // A delivery receipt wakes the sender so the second tick shows at once, even if their app is closed.
+            // A seen receipt stays quiet, unless my partner turned on seen notices: then it wakes them, at most once a minute.
+            val now = System.currentTimeMillis()
+            val wakeSeen = read && Store.partnerWantsSeen(context) && now - lastSeenWake > 60_000L
+            if (wakeSeen) lastSeenWake = now
+            val ok = transmitReceipt(context, json, wake = !read || wakeSeen)
             if (!ok) {
                 synchronized(receiptLock) {
                     val queue = if (read) seenQueue else dlvQueue
@@ -916,11 +1148,11 @@ object ChatController {
         }
     }
 
-    private suspend fun transmitReceipt(context: Context, json: JSONObject): Boolean {
+    private suspend fun transmitReceipt(context: Context, json: JSONObject, wake: Boolean = false): Boolean {
         if (Msg.pad(json) == null) return false
         return try {
-            // DATA-FLOW: delivery or read receipt (message ids only, no text and no names), padded and sealed, posted to my relay outbox. wake is off, so no FCM ping. The relay stores ciphertext only.
-            Outbox.send(context, json, wake = false)
+            // DATA-FLOW: delivery or read receipt (message ids only, no text and no names), padded and sealed, posted to my relay outbox. wake is on for delivery receipts only (an empty FCM ping, no content). The relay stores ciphertext only.
+            Outbox.send(context, json, wake = wake)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

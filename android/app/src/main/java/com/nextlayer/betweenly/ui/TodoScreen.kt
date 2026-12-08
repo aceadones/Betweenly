@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -74,8 +77,8 @@ fun TodoScreen(onBack: () -> Unit) {
                 Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ordered.forEach { c ->
@@ -85,32 +88,45 @@ fun TodoScreen(onBack: () -> Unit) {
                         Motion.tween(160),
                         label = "chip",
                     )
-                    Text(
-                        c.d.optString("name"),
+                    Box(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(50))
                             .background(bg)
                             .clickable { selectedId = c.id }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (on) Color.White else LdColors.colors.ink,
-                    )
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            c.d.optString("name"),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (on) Color.White else LdColors.colors.ink,
+                            maxLines = 1,
+                        )
+                    }
                 }
-                Text(
-                    stringResource(R.string.todo_new_list),
+                Box(
                     modifier = Modifier
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(50))
                         .border(1.dp, LdColors.primary, RoundedCornerShape(50))
                         .clickable { draft = ""; naming = true }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = LdColors.primary,
-                )
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        stringResource(R.string.todo_new_list),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = LdColors.primary,
+                        maxLines = 1,
+                    )
+                }
             }
             if (current == null) {
-                Box(Modifier.weight(1f).fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                     Text(
                         stringResource(R.string.todo_empty),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         style = MaterialTheme.typography.bodyLarge,
                         color = LdColors.colors.inkMuted,
                     )
@@ -122,8 +138,8 @@ fun TodoScreen(onBack: () -> Unit) {
                 var newText by remember(current.id) { mutableStateOf("") }
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "head") {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -133,12 +149,16 @@ fun TodoScreen(onBack: () -> Unit) {
                                 style = MaterialTheme.typography.titleLarge,
                                 color = LdColors.colors.ink,
                             )
-                            Text(
-                                stringResource(R.string.todo_manage),
-                                modifier = Modifier.clickable { editing = current }.padding(8.dp),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = LdColors.primary,
-                            )
+                            Box(
+                                Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50)).clickable { editing = current }.padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    stringResource(R.string.todo_manage),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = LdColors.primary,
+                                )
+                            }
                         }
                     }
                     items(mine, key = { it.id }) { item ->
@@ -149,23 +169,27 @@ fun TodoScreen(onBack: () -> Unit) {
                                 .fillMaxWidth()
                                 .animateItem()
                                 .ldGlass(RoundedCornerShape(LdRadius.card))
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             val fill by animateColorAsState(if (done) LdColors.primary else Color.Transparent, Motion.tween(160), label = "tick")
                             Box(
                                 Modifier
-                                    .size(26.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(fill)
-                                    .border(2.dp, LdColors.primary, CircleShape)
                                     .clickable {
                                         val d = JSONObject(item.d.toString()).put("done", if (done) 0 else 1)
                                         AppScope.scope.launch { Shared.put(context, "todo", item.id, d) }
                                     },
                                 contentAlignment = Alignment.Center,
-                            ) { if (done) LuIcon(Lu.Check, null, tint = Color.White, size = 16.dp) }
+                            ) {
+                                Box(
+                                    Modifier.size(26.dp).clip(CircleShape).background(fill).border(2.dp, LdColors.primary, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) { if (done) LuIcon(Lu.Check, null, tint = Color.White, size = 16.dp) }
+                            }
                             Text(
                                 item.d.optString("text"),
                                 modifier = Modifier.weight(1f),
@@ -174,22 +198,23 @@ fun TodoScreen(onBack: () -> Unit) {
                                 ),
                                 color = LdColors.onGlass.copy(alpha = alpha),
                             )
-                            Text(
-                                "✕",
-                                modifier = Modifier
-                                    .clickable { AppScope.scope.launch { Shared.remove(context, "todo", item.id) } }
-                                    .padding(6.dp),
-                                color = LdColors.onGlassMuted,
-                            )
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { AppScope.scope.launch { Shared.remove(context, "todo", item.id) } },
+                                contentAlignment = Alignment.Center,
+                            ) { Text("\u2715", color = LdColors.onGlassMuted) }
                         }
                     }
                 }
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(12.dp)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 4.dp)
                         .ldGlass(RoundedCornerShape(50))
-                        .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        .heightIn(min = 56.dp)
+                        .padding(start = 18.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     fun add() {
@@ -207,7 +232,7 @@ fun TodoScreen(onBack: () -> Unit) {
                         cursorBrush = SolidColor(LdColors.onGlass),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { add() }),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
                         decorationBox = { inner ->
                             if (newText.isEmpty()) Text(stringResource(R.string.todo_add), color = LdColors.onGlassMuted)
                             inner()
@@ -215,7 +240,7 @@ fun TodoScreen(onBack: () -> Unit) {
                     )
                     Box(
                         Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(if (newText.isBlank()) Color(0x33808080) else LdColors.primary)
                             .clickable(enabled = newText.isNotBlank()) { add() },
@@ -236,7 +261,7 @@ fun TodoScreen(onBack: () -> Unit) {
                     singleLine = true,
                     textStyle = MaterialTheme.typography.titleLarge.copy(color = LdColors.colors.ink),
                     cursorBrush = SolidColor(LdColors.primary),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 8.dp),
                     decorationBox = { inner ->
                         if (draft.isEmpty()) Text(stringResource(R.string.todo_name_hint), color = LdColors.colors.inkMuted)
                         inner()
@@ -244,22 +269,19 @@ fun TodoScreen(onBack: () -> Unit) {
                 )
             },
             confirmButton = {
-                Text(
-                    stringResource(R.string.photo_edit_done),
-                    modifier = Modifier
-                        .clickable {
-                            val name = draft.trim()
-                            if (name.isNotEmpty()) {
-                                AppScope.scope.launch {
-                                    val id = Shared.put(context, "todo_cat", null, JSONObject().put("name", name))
-                                    selectedId = id
-                                }
+                TextButton(
+                    onClick = {
+                        val name = draft.trim()
+                        if (name.isNotEmpty()) {
+                            AppScope.scope.launch {
+                                val id = Shared.put(context, "todo_cat", null, JSONObject().put("name", name))
+                                selectedId = id
                             }
-                            naming = false
                         }
-                        .padding(12.dp),
-                    color = LdColors.primary,
-                )
+                        naming = false
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) { Text(stringResource(R.string.photo_edit_done), color = LdColors.primary) }
             },
         )
     }
@@ -269,28 +291,24 @@ fun TodoScreen(onBack: () -> Unit) {
             title = { Text(cat.d.optString("name")) },
             text = { Text(stringResource(R.string.todo_delete_help)) },
             confirmButton = {
-                Text(
-                    stringResource(R.string.todo_delete_list),
-                    modifier = Modifier
-                        .clickable {
-                            val id = cat.id
-                            editing = null
-                            selectedId = null
-                            AppScope.scope.launch {
-                                entries.filter { it.d.optString("cat") == id }.forEach { Shared.remove(context, "todo", it.id) }
-                                Shared.remove(context, "todo_cat", id)
-                            }
+                TextButton(
+                    onClick = {
+                        val id = cat.id
+                        editing = null
+                        selectedId = null
+                        AppScope.scope.launch {
+                            entries.filter { it.d.optString("cat") == id }.forEach { Shared.remove(context, "todo", it.id) }
+                            Shared.remove(context, "todo_cat", id)
                         }
-                        .padding(12.dp),
-                    color = LdColors.primary,
-                )
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) { Text(stringResource(R.string.todo_delete_list), color = LdColors.primary) }
             },
             dismissButton = {
-                Text(
-                    stringResource(R.string.frame_cancel),
-                    modifier = Modifier.clickable { editing = null }.padding(12.dp),
-                    color = LdColors.colors.ink,
-                )
+                TextButton(
+                    onClick = { editing = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) { Text(stringResource(R.string.frame_cancel), color = LdColors.colors.ink) }
             },
         )
     }

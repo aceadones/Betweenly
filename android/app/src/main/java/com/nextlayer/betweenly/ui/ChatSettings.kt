@@ -45,6 +45,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +58,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.nextlayer.betweenly.BubbleChoice
+import com.nextlayer.betweenly.BubbleStyleSync
 import com.nextlayer.betweenly.ChatStore
 import com.nextlayer.betweenly.ChatWallpaperSync
 import com.nextlayer.betweenly.R
@@ -63,6 +68,11 @@ import com.nextlayer.betweenly.Store
 import com.nextlayer.betweenly.ui.icons.Lu
 import com.nextlayer.betweenly.ui.icons.LuIcon
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import androidx.compose.ui.layout.positionOnScreen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -75,6 +85,11 @@ fun ChatSettings(onBack: () -> Unit) {
     val autoSave = remember(revision) { Store.chatAutoSaveMedia(context) }
     val receipts = remember(revision) { Store.chatReadReceipts(context) }
     val hideActivity = remember(revision) { Store.chatHideActivity(context) }
+    val seenNotice = remember(revision) { Store.notifySeen(context) }
+    val typingNotice = remember(revision) { Store.notifyTyping(context) }
+    val seenSound = remember(revision) { Store.seenSound(context) }
+    val typingSound = remember(revision) { Store.typingSound(context) }
+    val noticeScope = androidx.compose.runtime.rememberCoroutineScope()
     BackHandler(onBack = onBack)
     // Opaque page: the chat underneath must not show through the settings.
     Box(Modifier.fillMaxSize()) {
@@ -112,6 +127,40 @@ fun ChatSettings(onBack: () -> Unit) {
                 checked = hideActivity,
                 enabled = true,
                 onCheckedChange = { Store.setChatHideActivity(context, it) },
+            )
+            ToggleRow(
+                title = stringResource(R.string.chat_seen_notice),
+                help = stringResource(R.string.chat_seen_notice_help),
+                checked = seenNotice,
+                enabled = true,
+                onCheckedChange = {
+                    Store.setNotifySeen(context, it)
+                    noticeScope.launch { com.nextlayer.betweenly.NoticePrefs.publishIfChanged(context) }
+                },
+            )
+            if (seenNotice) ToggleRow(
+                title = stringResource(R.string.chat_notice_sound),
+                help = stringResource(R.string.chat_notice_sound_help),
+                checked = seenSound,
+                enabled = true,
+                onCheckedChange = { Store.setSeenSound(context, it) },
+            )
+            ToggleRow(
+                title = stringResource(R.string.chat_typing_notice),
+                help = stringResource(R.string.chat_typing_notice_help),
+                checked = typingNotice,
+                enabled = true,
+                onCheckedChange = {
+                    Store.setNotifyTyping(context, it)
+                    noticeScope.launch { com.nextlayer.betweenly.NoticePrefs.publishIfChanged(context) }
+                },
+            )
+            if (typingNotice) ToggleRow(
+                title = stringResource(R.string.chat_notice_sound),
+                help = stringResource(R.string.chat_notice_sound_help),
+                checked = typingSound,
+                enabled = true,
+                onCheckedChange = { Store.setTypingSound(context, it) },
             )
         }
     }
@@ -198,11 +247,11 @@ fun ChatBackground(onBack: () -> Unit) {
             busy = false
         }
     }
-    var wheel by remember { mutableStateOf<Boolean?>(null) }
+    var wheel by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
     val swatch = if (shown.kind == "color") ChatTheme.wallpapers.getOrNull(shown.color) else null
     val dim = wallScrim(shown.kind, swatch)
-    val look = rememberBubbleLook()
+    val mineChoice = BubbleStyleSync.choices(context).mine
     Column(
         Modifier
             .fillMaxSize()
@@ -370,42 +419,21 @@ fun ChatBackground(onBack: () -> Unit) {
                 ) {
                     CompositionLocalProvider(LocalOnGlass provides true) {
                         Text(
-                            stringResource(R.string.chat_theme_colors),
+                            stringResource(R.string.chat_bubble_style),
                             style = MaterialTheme.typography.titleMedium,
                             color = LdColors.onGlass,
                         )
-                        BubbleColorRow(
-                            title = stringResource(R.string.chat_theme_mine),
-                            builtin = LdColors.bubbleMineStart,
-                            selected = look.mine,
-                            glass = look.mineGlass,
-                            onColor = { Store.setChatBubbleMine(context, it) },
-                            onGlass = { Store.setChatBubbleMineGlass(context, it) },
-                            onCustom = { wheel = true },
-                        )
-                        BubbleColorRow(
-                            title = stringResource(R.string.chat_theme_theirs),
-                            builtin = Color(0xFF2A1218),
-                            selected = look.theirs,
-                            glass = look.theirsGlass,
-                            onColor = { Store.setChatBubbleTheirs(context, it) },
-                            onGlass = { Store.setChatBubbleTheirsGlass(context, it) },
-                            onCustom = { wheel = false },
-                        )
+                        BubbleStylePicker(onCustomColor = { wheel = true })
                     }
                 }
             }
         }
     }
-    val picking = wheel
-    if (picking != null) {
-        val argb = if (picking) {
-            if (look.mine == 0) look.minePaint().toArgb() else look.mine
-        } else {
-            if (look.theirs == 0) look.theirsPaint().toArgb() else look.theirs
-        }
+    if (wheel) {
+        val style = BubbleStyle.of(mineChoice.style)
+        val argb = if (mineChoice.color != 0) mineChoice.color else style.defaultColor.toArgb()
         androidx.compose.ui.window.Dialog(
-            onDismissRequest = { wheel = null },
+            onDismissRequest = { wheel = false },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         ) {
             CompositionLocalProvider(LocalOnGlass provides true) {
@@ -418,9 +446,9 @@ fun ChatBackground(onBack: () -> Unit) {
                     DrawWheelBody(
                         colorArgb = argb,
                         onColor = { value ->
-                            if (picking) Store.setChatBubbleMine(context, value) else Store.setChatBubbleTheirs(context, value)
+                            BubbleStyleSync.setMine(context, BubbleChoice(mineChoice.style, value))
                         },
-                        onDone = { wheel = null },
+                        onDone = { wheel = false },
                     )
                 }
             }
@@ -533,104 +561,9 @@ private fun WallPaint(token: WallToken) {
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
+            WallGlassSource(shown)
         }
     }
-}
-
-@Composable
-private fun BubbleColorRow(
-    title: String,
-    builtin: Color,
-    selected: Int,
-    glass: Boolean,
-    onColor: (Int) -> Unit,
-    onGlass: (Boolean) -> Unit,
-    onCustom: () -> Unit,
-) {
-    val presets = listOf(
-        0,
-        LdColors.bubbleMineStart.toArgb(),
-        LdColors.inkBlue.toArgb(),
-        LdColors.inkPurple.toArgb(),
-        LdColors.inkGreen.toArgb(),
-        LdColors.navy.toArgb(),
-        Color.White.toArgb(),
-    )
-    val customOn = selected != 0 && selected !in presets
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, color = LdColors.onGlass)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            presets.forEach { argb ->
-                ColorDot(
-                    color = if (argb == 0) builtin else Color(argb),
-                    selected = selected == argb,
-                    label = title,
-                    onClick = { onColor(argb) },
-                )
-            }
-            ColorDot(
-                color = if (customOn) Color(selected) else LdColors.onGlass.copy(alpha = 0.2f),
-                selected = customOn,
-                label = stringResource(R.string.chat_theme_custom),
-                onClick = onCustom,
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StyleChip(
-                label = stringResource(R.string.chat_bubble_glass),
-                selected = glass,
-                onClick = { onGlass(true) },
-            )
-            StyleChip(
-                label = stringResource(R.string.chat_bubble_solid),
-                selected = !glass,
-                onClick = { onGlass(false) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun ColorDot(color: Color, selected: Boolean, label: String, onClick: () -> Unit) {
-    val press = remember { MutableInteractionSource() }
-    Box(
-        Modifier
-            .pressScale(press)
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(color)
-            .border(if (selected) 2.dp else 1.dp, if (selected) LdColors.white else Color.White.copy(alpha = 0.35f), CircleShape)
-            .clickable(interactionSource = press, indication = null, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (selected) {
-            LuIcon(Lu.Check, contentDescription = label, tint = contrastInk(color), size = 16.dp)
-        }
-    }
-}
-
-@Composable
-private fun StyleChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val press = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(LdRadius.chip)
-    Text(
-        label,
-        color = if (selected) LdColors.navy else LdColors.onGlass,
-        style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier
-            .pressScale(press)
-            .heightIn(min = 48.dp)
-            .clip(shape)
-            .background(if (selected) Color.White else Color.White.copy(alpha = 0.12f))
-            .clickable(interactionSource = press, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    )
 }
 
 @Composable
@@ -666,4 +599,64 @@ private fun WallRow(
             LuIcon(Lu.Check, contentDescription = null, tint = LdColors.onGlass, size = 20.dp)
         }
     }
+}
+
+/**
+ * Publishes a very small, blurred copy of the wallpaper, placed where it sits in the window, so
+ * glass cards in the chat show the photo frosted behind them. Cleared when the wallpaper leaves.
+ *
+ * The copy is made once per wallpaper size on a background thread ([AppBgEngine.wallCopy]), never
+ * while composing, and the position is only the rectangle, so scrolling or the keyboard moving the
+ * screen never rebuilds it.
+ */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+@Composable
+private fun WallGlassSource(photo: Bitmap) {
+    var at by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val mine = remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(photo) {
+        androidx.compose.runtime.snapshotFlow { box }
+            .filter { it.width >= 8 && it.height >= 8 }
+            .distinctUntilChanged()
+            .debounce(150)
+            .collectLatest { size ->
+                val made = withContext(Dispatchers.Default) {
+                    try {
+                        AppBgEngine.wallCopy(photo, size.width, size.height).asImageBitmap()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    } catch (_: OutOfMemoryError) {
+                        null
+                    }
+                }
+                if (made != null) {
+                    mine.value = made
+                    Backdrop.wall = made
+                }
+            }
+    }
+    LaunchedEffect(at, box) {
+        if (box.width >= 8 && box.height >= 8) {
+            Backdrop.wallRect = androidx.compose.ui.geometry.Rect(at.x, at.y, at.x + box.width, at.y + box.height)
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            if (Backdrop.wall === mine.value) {
+                Backdrop.wall = null
+                Backdrop.wallRect = androidx.compose.ui.geometry.Rect.Zero
+            }
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned {
+                at = it.positionOnScreen() - Backdrop.origin
+                box = it.size
+            },
+    )
 }

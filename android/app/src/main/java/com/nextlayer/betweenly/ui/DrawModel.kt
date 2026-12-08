@@ -220,6 +220,14 @@ internal class DrawingViewModel : ViewModel() {
     var floatXf by mutableStateOf(FloatXf(0.5f, 0.5f, 0.8f, 0f))
         private set
 
+    /** Colour picking: touch and slide over the page, lift to take the colour under the finger. */
+    private var eyedropState by mutableStateOf(false)
+    val eyedrop: Boolean get() = eyedropState
+    var eyeAt by mutableStateOf<DrawPt?>(null)
+        private set
+    var eyeArgb by mutableIntStateOf(0)
+        private set
+
     /** How the paper is turned and zoomed on screen. Not saved. */
     var viewScale by mutableFloatStateOf(1f)
     var viewRot by mutableFloatStateOf(0f)
@@ -377,6 +385,65 @@ internal class DrawingViewModel : ViewModel() {
 
     fun setEraser(on: Boolean) {
         setTool(if (on) DrawTool.Eraser else DrawTool.Brush)
+    }
+
+    fun setEyedrop(on: Boolean) {
+        if (drawing) endStroke()
+        eyedropState = on
+        eyeAt = null
+        frame++
+    }
+
+    fun eyeMove(nx: Float, ny: Float, partner: Bitmap?) {
+        val x = nx.coerceIn(0f, 1f)
+        val y = ny.coerceIn(0f, 1f)
+        eyeAt = DrawPt(x, y)
+        eyeArgb = sampleAt(x, y, partner)
+        frame++
+    }
+
+    /** Takes the colour last shown. False when the spot was clear. */
+    fun eyeCommit(): Boolean {
+        val c = eyeArgb
+        val had = eyeAt != null
+        eyedropState = false
+        eyeAt = null
+        frame++
+        if (!had || (c ushr 24) == 0) return false
+        setColor(c)
+        pushRecent(c)
+        return true
+    }
+
+    /** What is seen at that point: paper, their layer, then each visible layer. 0 when it is clear. */
+    private fun sampleAt(nx: Float, ny: Float, partner: Bitmap?): Int {
+        var out = paper.argb ?: 0
+        if (partner != null && !partner.isRecycled && partner.width > 0 && partner.height > 0) {
+            val px = (nx * (partner.width - 1)).roundToInt().coerceIn(0, partner.width - 1)
+            val py = (ny * (partner.height - 1)).roundToInt().coerceIn(0, partner.height - 1)
+            out = blendOver(out, partner.getPixel(px, py), 1f)
+        }
+        val x = (nx * (side - 1)).roundToInt().coerceIn(0, side - 1)
+        val y = (ny * (side - 1)).roundToInt().coerceIn(0, side - 1)
+        for (l in layers) {
+            if (!l.visible || l.empty || l.bmp.isRecycled) continue
+            out = blendOver(out, l.bmp.getPixel(x, y), l.opacity)
+        }
+        return out
+    }
+
+    private fun blendOver(dst: Int, src: Int, scale: Float): Int {
+        val sa = ((src ushr 24) / 255f) * scale
+        if (sa <= 0f) return dst
+        val da = (dst ushr 24) / 255f
+        val oa = sa + da * (1f - sa)
+        if (oa <= 0f) return 0
+        fun ch(shift: Int): Int {
+            val s = (src shr shift) and 0xFF
+            val d = (dst shr shift) and 0xFF
+            return ((s * sa + d * da * (1f - sa)) / oa).roundToInt().coerceIn(0, 255)
+        }
+        return ((oa * 255f).roundToInt().coerceIn(0, 255) shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
     }
 
     fun setTool(next: DrawTool) {

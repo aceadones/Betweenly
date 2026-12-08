@@ -55,6 +55,11 @@ object ChatWallpaperSync {
     fun onIncoming(context: Context, json: JSONObject) {
         try {
             val kind = json.optString("kind")
+            if (kind == "bubble") {
+                // The partner's bubble style rides the same sealed "wall" message type.
+                BubbleStyleSync.onIncoming(context, json)
+                return
+            }
             if (kind != "default" && kind != "color" && kind != "image") return
             val ts = json.optLong("ts", 0L)
             if (ts <= 0L) return

@@ -2,7 +2,19 @@ package com.nextlayer.betweenly.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,20 +43,22 @@ import org.json.JSONObject
 fun CountdownScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val items by rememberShared("cd")
-    val record = items.firstOrNull { it.id == Shared.COUNTDOWN_ID }
-    val met = record?.d?.optString("met").orEmpty().let { runCatching { LocalDate.parse(it) }.getOrNull() }
-    val irl = record?.d?.optString("irl").orEmpty().let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val entries = Countdowns.entries(context, items)
+    val met = entries.first { it.key == Countdowns.MET }.date
+    val irl = entries.first { it.key == Countdowns.IRL }.date
     val today = LocalDate.now()
+    var editing by remember { mutableStateOf<CdEntry?>(null) }
+    var adding by remember { mutableStateOf(false) }
 
     fun save(newMet: LocalDate?, newIrl: LocalDate?) {
         val d = JSONObject().put("met", newMet?.toString() ?: "").put("irl", newIrl?.toString() ?: "")
-        AppScope.scope.launch { Shared.put(context, "cd", Shared.COUNTDOWN_ID, d) }
+        AppScope.scope.launch { Shared.put(context, "cd", Shared.COUNTDOWN_ID, d, wake = true) }
     }
 
     FeatureScaffold(stringResource(R.string.cd_title), onBack) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             CountCard(
                 modifier = Modifier.appear(0),
@@ -65,8 +79,95 @@ fun CountdownScreen(onBack: () -> Unit) {
                 emptyLabel = stringResource(R.string.cd_set_irl),
                 onEdit = { pickDate(context, irl ?: today.plusDays(30)) { save(met, it) } },
             )
+            entries.filter { !it.builtin }.forEachIndexed { i, e ->
+                CountCard(
+                    modifier = Modifier.appear(2 + i),
+                    label = e.name,
+                    date = e.date,
+                    today = today,
+                    futureLabel = stringResource(R.string.cd_until_suffix),
+                    pastLabel = stringResource(R.string.cd_ago),
+                    emptyLabel = stringResource(R.string.cd_set_irl),
+                    onEdit = { editing = e },
+                )
+            }
+            AccentPill(stringResource(R.string.cd_add), { adding = true }, modifier = Modifier.fillMaxWidth())
         }
     }
+
+    if (adding) {
+        CountdownDialog(
+            initial = null,
+            onDismiss = { adding = false },
+            onSave = { name, date ->
+                adding = false
+                val d = JSONObject().put("name", name).put("date", date.toString())
+                AppScope.scope.launch { Shared.put(context, "cd", null, d, wake = true) }
+            },
+            onDelete = null,
+        )
+    }
+    editing?.let { e ->
+        CountdownDialog(
+            initial = e,
+            onDismiss = { editing = null },
+            onSave = { name, date ->
+                editing = null
+                val d = JSONObject().put("name", name).put("date", date.toString())
+                AppScope.scope.launch { Shared.put(context, "cd", e.key, d, wake = true) }
+            },
+            onDelete = {
+                editing = null
+                AppScope.scope.launch { Shared.remove(context, "cd", e.key) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CountdownDialog(
+    initial: CdEntry?,
+    onDismiss: () -> Unit,
+    onSave: (String, LocalDate) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    val context = LocalContext.current
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var date by remember { mutableStateOf(initial?.date ?: LocalDate.now().plusDays(30)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(if (initial == null) R.string.cd_add else R.string.cd_edit)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(40) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.cd_name_hint)) },
+                )
+                TextButton(
+                    onClick = { pickDate(context, date) { date = it } },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) { Text(date.toString()) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (name.isNotBlank()) onSave(name.trim(), date) },
+                enabled = name.isNotBlank(),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) { Text(stringResource(R.string.widget_save)) }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(stringResource(R.string.cd_delete)) }
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(stringResource(android.R.string.cancel)) }
+            }
+        },
+    )
 }
 
 @Composable
@@ -81,7 +182,7 @@ private fun CountCard(
     onEdit: () -> Unit,
 ) {
     GlassCardButton(onEdit, modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(20.dp).heightIn(min = 48.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, style = MaterialTheme.typography.labelLarge, color = LdColors.onGlassMuted)
             if (date == null) {
                 Text(emptyLabel, style = MaterialTheme.typography.titleLarge, color = LdColors.onGlass)

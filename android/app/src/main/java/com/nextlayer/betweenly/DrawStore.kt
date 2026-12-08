@@ -26,6 +26,8 @@ import java.io.FileOutputStream
  * - `filesDir/drawings/shared/partner.png` — the partner's transparent layer
  * - `filesDir/drawings/shared/partner.ts` — that layer's sender timestamp
  * - `filesDir/drawings/separate.png` — this phone's private page, separate mode
+ * - `filesDir/drawings/shared/mine_base.png`, `filesDir/drawings/separate_base.png` — the
+ *   layer as it was when the studio opened or last saved/sent. Discard goes back to it.
  *
  * Paper colors used when compositing match the studio: White `0xFFFFFFFF`,
  * Cream `0xFFF3E6D0`, Dark `0xFF17191F`, Clear (no fill). The pref key is `paper`
@@ -45,6 +47,8 @@ object DrawStore {
     private const val LAYER_TS = "partner.ts"
     private const val PAGE = "page"
     private const val SEPARATE = "separate.png"
+    private const val MINE_BASE = "mine_base.png"
+    private const val SEPARATE_BASE = "separate_base.png"
     private const val PREFS = "draw"
     private const val PREF_PAPER = "paper"
     private const val MAX_PNG = 24 * 1024 * 1024
@@ -181,7 +185,10 @@ object DrawStore {
         } catch (_: Exception) {
             false
         }
-        if (ok) bump()
+        if (ok) {
+            DrawNotes.clear(context, "s$ts")
+            bump()
+        }
         ok
     }
 
@@ -248,6 +255,7 @@ object DrawStore {
             } catch (_: Exception) {
                 // Best effort. [Store.unpair] still proceeds.
             }
+            DrawNotes.wipe(context)
             bumpPartner()
         }
     }
@@ -303,6 +311,51 @@ object DrawStore {
         }
     }
 
+    /**
+     * Marks the layer on disk as the committed drawing (the studio just opened it, or
+     * a save/send succeeded, or the user changed page or mode). Discard returns to it.
+     * No layer on disk means no committed drawing, so the baseline is removed.
+     */
+    fun commitBase(context: Context, shared: Boolean): Unit = synchronized(lock) {
+        try {
+            val mine = if (shared) layerFile(context, MINE) else separateFile(context)
+            val base = baseFile(context, shared)
+            if (!mine.isFile || mine.length() <= 0L) {
+                deleteQuiet(base)
+                return
+            }
+            val tmp = File(base.parentFile, base.name + ".tmp")
+            mine.copyTo(tmp, overwrite = true)
+            if (!replace(tmp, base)) deleteQuiet(base)
+        } catch (_: Exception) {
+            // Without a baseline Discard falls back to the last autosaved layer.
+        }
+    }
+
+    /**
+     * Puts the committed drawing back as this phone's layer, dropping only what was
+     * drawn since [commitBase]. Without a baseline the layer is removed (nothing was
+     * ever committed). Returns false when a baseline exists but could not be restored,
+     * in which case the layer on disk is left untouched.
+     */
+    fun restoreBase(context: Context, shared: Boolean): Boolean = synchronized(lock) {
+        try {
+            val base = baseFile(context, shared)
+            if (!base.isFile || base.length() <= 0L) {
+                deleteMine(context, shared)
+                return true
+            }
+            val dest = if (shared) layerFile(context, MINE) else separateFile(context)
+            val tmp = File(dest.parentFile, dest.name + ".tmp")
+            base.copyTo(tmp, overwrite = true)
+            val ok = replace(tmp, dest)
+            if (ok) bump()
+            ok
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** Removes this phone's layer file for the shared page or the private page. */
     fun deleteMine(context: Context, shared: Boolean) {
         synchronized(lock) {
@@ -350,6 +403,7 @@ object DrawStore {
                     if (Store.generation() != expectedGeneration || !Store.isPaired(context)) return false
                     if (!writePage(context, target)) return false
                     clearMineLocked(context)
+                    deleteQuiet(layerFile(context, MINE_BASE))
                     deleteQuiet(layerFile(context, PARTNER_LAYER))
                     deleteQuiet(File(sharedFolder(context), LAYER_TS))
                     moved = true
@@ -413,8 +467,10 @@ object DrawStore {
                 if (Store.generation() != expectedGeneration || !Store.isPaired(context)) return false
                 if (!writePage(context, page)) return false
                 clearMineLocked(context)
+                    deleteQuiet(layerFile(context, MINE_BASE))
                 deleteQuiet(layerFile(context, PARTNER_LAYER))
                 deleteQuiet(File(sharedFolder(context), LAYER_TS))
+                DrawNotes.clearShared(context)
                 bumpPartner()
                 true
             } catch (_: Exception) {
@@ -442,8 +498,10 @@ object DrawStore {
                 }
                 if (!writePage(context, newPage)) return false
                 clearMineLocked(context)
+                    deleteQuiet(layerFile(context, MINE_BASE))
                 deleteQuiet(layerFile(context, PARTNER_LAYER))
                 deleteQuiet(File(sharedFolder(context), LAYER_TS))
+                DrawNotes.clearShared(context)
                 bumpPartner()
                 true
             } catch (_: Exception) {
@@ -714,7 +772,7 @@ object DrawStore {
      * White, cream, and dark match [com.nextlayer.betweenly.ui.PaperKind].
      * Clear paper returns null so the composite stays transparent.
      */
-    private fun paperFill(context: Context): Int? {
+    fun paperFill(context: Context): Int? {
         val name = try {
             context.applicationContext
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -875,6 +933,9 @@ object DrawStore {
             null
         }
     }
+
+    private fun baseFile(context: Context, shared: Boolean): File =
+        if (shared) layerFile(context, MINE_BASE) else File(root(context), SEPARATE_BASE)
 
     private fun sharedFolder(context: Context): File {
         val b = board(context)

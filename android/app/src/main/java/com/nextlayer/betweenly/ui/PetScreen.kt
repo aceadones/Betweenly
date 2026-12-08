@@ -60,6 +60,8 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -237,13 +239,6 @@ fun PetScreen(onBack: () -> Unit) {
 private fun StreakCard(state: PetStore.State, partner: String) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(LdRadius.card)
-    val name = partner.ifBlank { stringResource(R.string.partner_default) }
-    val line = when {
-        state.mineToday && state.theirsToday -> stringResource(R.string.pet_both_today)
-        state.mineToday -> stringResource(R.string.pet_wait_partner, name)
-        state.theirsToday -> stringResource(R.string.pet_wait_you, name)
-        else -> stringResource(R.string.pet_none_today)
-    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -278,16 +273,6 @@ private fun StreakCard(state: PetStore.State, partner: String) {
                 },
                 style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
                 color = LdColors.onGlass,
-            )
-            Text(
-                line,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                color = LdColors.onGlassMuted,
-            )
-            Text(
-                stringResource(R.string.pet_day_note),
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                color = LdColors.onGlassMuted,
             )
         }
     }
@@ -610,12 +595,13 @@ private fun Pet(
                 val iw = size.height / aspect
                 val ih = size.height
                 val left = (size.width - iw) / 2f
+                drawOutfit(worn, look.skin, left, iw, ih, behind = true)
                 drawImage(
                     image,
                     dstOffset = IntOffset(left.toInt(), 0),
                     dstSize = IntSize(iw.toInt(), ih.toInt()),
                 )
-                if (!sad) drawOutfit(worn, look.skin, left, iw, ih)
+                drawOutfit(worn, look.skin, left, iw, ih)
                 if (blink > 0f) {
                     eyes.forEachIndexed { i, e ->
                         val cx = left + e.x * iw
@@ -754,10 +740,12 @@ fun PetOverlay(onOpen: () -> Unit) {
                 val hMine = each * image.height / image.width
                 val hTheirs = each * imageP.height / imageP.width
                 translate(0f, size.height - hMine) {
+                    drawOutfit(wornO, skinO, 0f, each, hMine, behind = true)
                     drawImage(image, dstSize = IntSize(each.toInt(), hMine.toInt()))
                     if (!sadO) drawOutfit(wornO, skinO, 0f, each, hMine)
                 }
                 translate(size.width - each, size.height - hTheirs) {
+                    drawOutfit(wornP, partnerSkinO, 0f, each, hTheirs, behind = true)
                     drawImage(imageP, dstSize = IntSize(each.toInt(), hTheirs.toInt()))
                     if (!sadO) drawOutfit(wornP, partnerSkinO, 0f, each, hTheirs)
                 }
@@ -829,8 +817,18 @@ fun petRes(skin: Int, sad: Boolean): Int = when {
 fun petIsSad(state: PetStore.State): Boolean = !(state.mineToday && state.theirsToday)
 
 /** One wearable. [slot] 0 head, 1 face, 2 neck, 3 hand. */
-class PetItem(val id: Int, val slot: Int, val res: Int, val label: Int)
+class PetItem(
+    val id: Int,
+    val slot: Int,
+    /** Image resource, or 0 for an accessory drawn in code by [draw]. */
+    val res: Int,
+    val label: Int,
+    /** Height / width of a drawn accessory. */
+    val aspect: Float = 1f,
+    val draw: (DrawScope.(Float, Float) -> Unit)? = null,
+)
 
+/** The picture accessories. The home-screen widget draws these only. */
 val petItems = listOf(
     PetItem(0, 0, R.drawable.acc_party, R.string.acc_party),
     PetItem(1, 0, R.drawable.acc_crown, R.string.acc_crown),
@@ -841,12 +839,23 @@ val petItems = listOf(
     PetItem(6, 2, R.drawable.acc_bowtie, R.string.acc_bowtie),
     PetItem(7, 2, R.drawable.acc_scarf, R.string.acc_scarf),
     PetItem(8, 3, R.drawable.acc_guitar, R.string.acc_guitar),
+    PetItem(11, 0, R.drawable.acc_halo, R.string.acc_halo),
+    PetItem(15, 1, R.drawable.acc_specs, R.string.acc_roundglasses),
+    PetItem(19, 3, R.drawable.acc_cape, R.string.acc_cape),
+    PetItem(20, 3, R.drawable.acc_balloon, R.string.acc_balloon),
+    PetItem(21, 3, R.drawable.acc_wand, R.string.acc_wand),
 )
 
-/** Where one accessory sits on a pet, as fractions of the pet picture. Head items anchor at their bottom edge. */
-private class Spot(val cx: Float, val cy: Float, val width: Float, val rotate: Float = 0f)
+/** The cape hangs behind the pet, so it is drawn before the pet picture. */
+internal fun petBehind(item: PetItem): Boolean = item.id == 19
 
-private fun spotFor(item: PetItem, skin: Int): Spot {
+/** Everything the wardrobe offers: pictures first, then the ones drawn in code. */
+val petWardrobe: List<PetItem> get() = petItems + petDrawnItems
+
+/** Where one accessory sits on a pet, as fractions of the pet picture. Head items anchor at their bottom edge. */
+internal class Spot(val cx: Float, val cy: Float, val width: Float, val rotate: Float = 0f)
+
+internal fun spotFor(item: PetItem, skin: Int): Spot {
     val bunny = skin == 0
     return when (item.id) {
         0 -> Spot(0.50f, if (bunny) 0.27f else 0.15f, 0.30f)
@@ -858,37 +867,55 @@ private fun spotFor(item: PetItem, skin: Int): Spot {
         5 -> Spot(if (bunny) 0.515f else 0.507f, if (bunny) 0.438f else 0.331f, if (bunny) 0.72f else 0.745f)
         6 -> Spot(0.50f, if (bunny) 0.64f else 0.61f, 0.26f)
         7 -> Spot(0.50f, if (bunny) 0.66f else 0.63f, 0.52f)
+        9 -> Spot(0.50f, if (bunny) 0.30f else 0.185f, 0.46f)
+        10 -> Spot(0.50f, if (bunny) 0.30f else 0.18f, 0.40f)
+        11 -> Spot(0.50f, if (bunny) 0.26f else 0.13f, 0.30f)
+        12 -> Spot(0.50f, if (bunny) 0.33f else 0.22f, 0.54f)
+        13 -> Spot(0.50f, if (bunny) 0.38f else 0.27f, 0.56f)
+        14 -> Spot(0.64f, if (bunny) 0.30f else 0.19f, 0.18f, 14f)
+        15 -> Spot(0.515f, if (bunny) 0.434f else 0.327f, 0.54f)
+        16 -> Spot(0.515f, if (bunny) 0.47f else 0.37f, 0.54f)
+        17 -> Spot(0.50f, if (bunny) 0.67f else 0.64f, 0.34f)
+        18 -> Spot(0.50f, if (bunny) 0.65f else 0.62f, 0.26f)
+        19 -> Spot(0.50f, if (bunny) 0.60f else 0.52f, if (bunny) 1.18f else 1.12f)
+        20 -> Spot(0.90f, if (bunny) 0.52f else 0.49f, 0.20f, 8f)
+        21 -> Spot(0.85f, if (bunny) 0.68f else 0.64f, 0.36f, -6f)
         else -> Spot(0.74f, if (bunny) 0.78f else 0.72f, 0.52f, -18f)
     }
 }
 
 /** Loads the worn accessories once per look. Order is the slot order, so the scarf sits under the guitar. */
 @Composable
-private fun wornItems(look: PetStore.Look): List<Pair<PetItem, ImageBitmap>> {
-    val out = ArrayList<Pair<PetItem, ImageBitmap>>(4)
+internal fun wornItems(look: PetStore.Look): List<Pair<PetItem, ImageBitmap?>> {
+    val out = ArrayList<Pair<PetItem, ImageBitmap?>>(4)
     for (slot in 0..3) {
         val id = look.outfit.getOrNull(slot) ?: -1
-        val item = petItems.firstOrNull { it.id == id } ?: continue
-        out.add(item to ImageBitmap.imageResource(item.res))
+        val item = petWardrobe.firstOrNull { it.id == id } ?: continue
+        out.add(item to (if (item.res != 0) ImageBitmap.imageResource(item.res) else null))
     }
     return out
 }
 
 /** Draws the worn accessories on a pet picture of size [iw] x [ih] whose left edge is at [left]. */
-private fun DrawScope.drawOutfit(worn: List<Pair<PetItem, ImageBitmap>>, skin: Int, left: Float, iw: Float, ih: Float) {
+internal fun DrawScope.drawOutfit(worn: List<Pair<PetItem, ImageBitmap?>>, skin: Int, left: Float, iw: Float, ih: Float, behind: Boolean = false) {
     for ((item, bmp) in worn) {
+        if (petBehind(item) != behind) continue
         val spot = spotFor(item, skin)
         val w = spot.width * iw
-        val h = w * bmp.height / bmp.width
+        val h = if (bmp != null) w * bmp.height / bmp.width else w * item.aspect
         val cx = left + spot.cx * iw
         val cy = spot.cy * ih
         val top = if (item.slot == 0) cy - h else cy - h / 2f
         rotate(spot.rotate, Offset(cx, cy)) {
-            drawImage(
-                bmp,
-                dstOffset = IntOffset((cx - w / 2f).toInt(), top.toInt()),
-                dstSize = IntSize(w.toInt(), h.toInt()),
-            )
+            if (bmp != null) {
+                drawImage(
+                    bmp,
+                    dstOffset = IntOffset((cx - w / 2f).toInt(), top.toInt()),
+                    dstSize = IntSize(w.toInt(), h.toInt()),
+                )
+            } else {
+                item.draw?.let { d -> translate(cx - w / 2f, top) { d(this, w, h) } }
+            }
         }
     }
 }
@@ -904,31 +931,51 @@ private fun Wardrobe(look: PetStore.Look, onToggle: (PetItem) -> Unit) {
             style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
             color = LdColors.colors.inkMuted,
         )
-        Row(
+        val all = petWardrobe
+        val perRow = (all.size + 1) / 2
+        Column(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            petItems.forEach { item ->
-                val worn = look.outfit.getOrNull(item.slot) == item.id
-                Box(
-                    Modifier
-                        .size(64.dp)
-                        .ldGlass(RoundedCornerShape(LdRadius.card))
-                        .border(
-                            if (worn) 3.dp else 0.dp,
-                            if (worn) LdColors.primary else Color.Transparent,
-                            RoundedCornerShape(LdRadius.card),
-                        )
-                        .clickable { onToggle(item) }
-                        .padding(8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    androidx.compose.foundation.Image(
-                        painter = androidx.compose.ui.res.painterResource(item.res),
-                        contentDescription = stringResource(item.label),
-                    )
+            all.chunked(perRow).forEach { rowItems ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rowItems.forEach { item ->
+                        val worn = look.outfit.getOrNull(item.slot) == item.id
+                        Box(
+                            Modifier
+                                .size(64.dp)
+                                .ldGlass(RoundedCornerShape(LdRadius.card))
+                                .border(
+                                    if (worn) 3.dp else 0.dp,
+                                    if (worn) LdColors.primary else Color.Transparent,
+                                    RoundedCornerShape(LdRadius.card),
+                                )
+                                .clickable { onToggle(item) }
+                                .padding(8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val draw = item.draw
+                            if (draw == null) {
+                                androidx.compose.foundation.Image(
+                                    painter = androidx.compose.ui.res.painterResource(item.res),
+                                    contentDescription = stringResource(item.label),
+                                )
+                            } else {
+                                val desc = stringResource(item.label)
+                                Canvas(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .semantics { contentDescription = desc },
+                                ) {
+                                    val w = minOf(size.width, size.height / item.aspect)
+                                    val h = w * item.aspect
+                                    translate((size.width - w) / 2f, (size.height - h) / 2f) { draw(this, w, h) }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

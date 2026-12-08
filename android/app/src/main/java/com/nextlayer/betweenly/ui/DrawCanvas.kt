@@ -92,7 +92,10 @@ internal fun StudioPaper(
                     var moved = false
                     val origin = down.position
                     val startAt = toPaper(origin)
-                    if (floating) {
+                    if (model.eyedrop) {
+                        mode = 5
+                        model.eyeMove(startAt.x, startAt.y, partner)
+                    } else if (floating) {
                         mode = 3
                     } else if (tool != DrawTool.Fill) {
                         model.beginStroke(startAt.x, startAt.y)
@@ -107,11 +110,13 @@ internal fun StudioPaper(
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.isEmpty()) {
+                                if (mode == 5) model.eyeCommit()
                                 if (mode == 0 && !moved && tool == DrawTool.Fill) model.tapFill(startAt.x, startAt.y)
                                 break
                             }
                             if (pressed.size >= 2) {
                                 if (mode == 1) model.cancelStroke()
+                                if (mode == 5) model.setEyedrop(false)
                                 if (mode != 2) {
                                     mode = 2
                                     prevA = pressed[0].position
@@ -162,6 +167,10 @@ internal fun StudioPaper(
                                 1 -> {
                                     val q = toPaper(pos)
                                     model.moveStroke(q.x, q.y)
+                                }
+                                5 -> {
+                                    val q = toPaper(pos)
+                                    model.eyeMove(q.x, q.y, partner)
                                 }
                                 3 -> {
                                     val before = toPaper(lastSingle)
@@ -272,6 +281,16 @@ private fun DrawScope.drawPaper(model: DrawingViewModel, partner: Bitmap?) {
                 style = Stroke(width = 1.dp.toPx()),
             )
         }
+    }
+    val eye = model.eyeAt
+    if (model.eyedrop && eye != null) {
+        val at = Offset(eye.x * size.width, eye.y * size.height)
+        val lens = Offset(at.x, (at.y - 72.dp.toPx()).coerceAtLeast(30.dp.toPx()))
+        drawCircle(Color.Black.copy(alpha = 0.5f), 4.dp.toPx(), at)
+        drawCircle(Color.White, 3.dp.toPx(), at)
+        drawCircle(Color(model.eyeArgb or 0xFF000000.toInt()), 26.dp.toPx(), lens)
+        drawCircle(Color.White, 26.dp.toPx(), lens, style = Stroke(width = 3.dp.toPx()))
+        drawCircle(Color.Black.copy(alpha = 0.4f), 28.dp.toPx(), lens, style = Stroke(width = 1.dp.toPx()))
     }
     val cursor = model.cursor
     val ring = model.toolRadiusPx()

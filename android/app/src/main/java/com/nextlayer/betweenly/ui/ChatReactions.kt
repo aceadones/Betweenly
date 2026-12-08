@@ -205,7 +205,7 @@ fun ReactionPill(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                 ) {
-                    Text(emoji, style = MaterialTheme.typography.titleLarge)
+                    EmojiText(emoji, style = MaterialTheme.typography.titleLarge)
                 }
             }
         }
@@ -256,6 +256,8 @@ fun MessageActionCard(
     onUnsend: () -> Unit,
     canSaveSticker: Boolean = false,
     onSaveSticker: () -> Unit = {},
+    deliveredAt: Long = 0L,
+    seenAt: Long = 0L,
 ) {
     Column(
         modifier = Modifier
@@ -263,6 +265,12 @@ fun MessageActionCard(
             .ldGlass(RoundedCornerShape(LdRadius.card), solid = true)
             .padding(vertical = 8.dp),
     ) {
+        if (seenAt > 0L) {
+            ReceiptRow(stringResource(R.string.chat_seen_at, chatTime(seenAt)))
+        }
+        if (deliveredAt > 0L) {
+            ReceiptRow(stringResource(R.string.chat_delivered_at, chatTime(deliveredAt)))
+        }
         if (canReply) {
             ActionRow(Lu.Reply, stringResource(R.string.chat_reply), onReply)
         }
@@ -280,6 +288,19 @@ fun MessageActionCard(
             ActionRow(Lu.Undo2, stringResource(R.string.chat_unsend), onUnsend)
         }
     }
+}
+
+/** A quiet line at the top of the card: when my message was delivered or seen. */
+@Composable
+private fun ReceiptRow(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = LdColors.onGlassMuted,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    )
 }
 
 @Composable

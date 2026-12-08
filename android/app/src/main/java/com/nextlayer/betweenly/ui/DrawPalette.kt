@@ -145,6 +145,7 @@ internal fun ColorSheet(
     onSwatch: (Int) -> Unit,
     onWheelPlaced: (Float, Float) -> Unit,
     onWheel: () -> Unit,
+    onEyedrop: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -187,6 +188,27 @@ internal fun ColorSheet(
         ) {
             LuIcon(Lu.Palette, contentDescription = null, tint = LdColors.navy)
             Text(stringResource(R.string.draw_picker), style = LdType.Title, color = LdColors.navy)
+        }
+        val dropInteraction = remember { MutableInteractionSource() }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pressScale(dropInteraction)
+                .heightIn(min = 48.dp)
+                .clip(shape)
+                .background(Color.White.copy(alpha = 0.14f))
+                .clickable(
+                    interactionSource = dropInteraction,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onEyedrop,
+                )
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LuIcon(Lu.Pipette, contentDescription = null, tint = surfaceInk())
+            Text(stringResource(R.string.draw_eyedropper), style = LdType.Title, color = surfaceInk())
         }
     }
 }
@@ -319,7 +341,7 @@ private fun Checker() {
 }
 
 @Composable
-private fun sliderColors() = SliderDefaults.colors(
+internal fun sliderColors() = SliderDefaults.colors(
     thumbColor = LdColors.white,
     activeTrackColor = LdColors.white.copy(alpha = 0.85f),
     inactiveTrackColor = Color.White.copy(alpha = 0.28f),

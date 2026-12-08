@@ -33,13 +33,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
@@ -75,12 +82,40 @@ object LdColors {
     val navy = Color(0xFF1A0A12)
     val heart = Color(0xFFFF4E4D)
     /** White at 92% and 70%. Both clear 4.5:1 on [glassFill] over the lightest blush. */
-    val onGlass: Color get() = if (glassLight) Color(0xFF2A0F18) else Color.White.copy(alpha = 0.92f)
-    val onGlassMuted: Color get() = if (glassLight) Color(0xFF5E3A46) else Color.White.copy(alpha = 0.70f)
+    val onGlass: Color get() = when {
+        solidCards -> if (cardIsLight) Color(0xFF241018) else Color.White.copy(alpha = 0.94f)
+        glassLight -> Color(0xFF2A0F18)
+        else -> Color.White.copy(alpha = 0.92f)
+    }
+    val onGlassMuted: Color get() = when {
+        solidCards -> if (cardIsLight) Color(0xFF5E3A46) else Color.White.copy(alpha = 0.72f)
+        glassLight -> Color(0xFF5E3A46)
+        else -> Color.White.copy(alpha = 0.70f)
+    }
     /** True in light mode: glass is a light frosted fill with dark text. Set by [BetweenlyTheme]. */
     var glassLight by androidx.compose.runtime.mutableStateOf(false)
-    /** Near-black wine at 78%. Dialogs use this; cards use [darkGlass]. */
-    val glassFill: Color get() = if (glassLight) Color(0xEEFFFFFF) else Color(0xC70C060A)
+
+    /** "off", "blur" or "glass". Set by [BetweenlyTheme] from the saved setting. */
+    /** What is drawn: the chosen style, or "off" while battery saver is on and the saver option is set. */
+    var surfaceStyle by androidx.compose.runtime.mutableStateOf("off")
+    /** What the person picked in Settings. */
+    var surfaceChosen by androidx.compose.runtime.mutableStateOf("off")
+    /** The solid card colour picked in Settings (0 = default). Used when Card style is Off. */
+    var cardColor by androidx.compose.runtime.mutableStateOf(0)
+    /** The plain page colour picked in Settings (0 = default). Used when there is no photo. */
+    var appBgColor by androidx.compose.runtime.mutableStateOf(0)
+    /** Card style Off: every card, bar and dialog is one solid, fully opaque colour. */
+    val solidCards: Boolean get() = surfaceStyle == "off"
+    val cardFill: Color get() = when {
+        cardColor != 0 -> Color(cardColor or 0xFF000000.toInt())
+        glassLight -> Color.White
+        else -> Color(0xFF2D1A25)
+    }
+    private val cardIsLight: Boolean get() = cardFill.luminance() > 0.5f
+    /** The default plain page colour, for the current theme. */
+    val defaultPage: Color get() = if (glassLight) Color(0xFFFBEFF2) else Color(0xFF1E0E18)
+    /** Near-black wine at 78%, or the solid card colour when Card style is Off. Dialogs use this; cards use [darkGlass]. */
+    val glassFill: Color get() = if (solidCards) cardFill else if (glassLight) Color(0xEEFFFFFF) else Color(0xF2160A11)
     val success = Color(0xFF34C759)
     val white = Color(0xFFFFFFFF)
     val black = Color(0xFF111318)
@@ -378,6 +413,22 @@ private val DarkColors = darkColorScheme(
 fun BetweenlyTheme(content: @Composable () -> Unit) {
     LdColors.glassLight = !isSystemInDarkTheme()
     val context = LocalContext.current
+    val chosen = Store.surfaceStyleFlow(context).collectAsState().value
+    val saver = Store.glassSaverFlow(context).collectAsState().value != false
+    val pm = remember { context.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager }
+    var saving by remember { androidx.compose.runtime.mutableStateOf(pm.isPowerSaveMode) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val rx = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context?, i: android.content.Intent?) { saving = pm.isPowerSaveMode }
+        }
+        context.registerReceiver(rx, android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        saving = pm.isPowerSaveMode
+        onDispose { try { context.unregisterReceiver(rx) } catch (_: Exception) {} }
+    }
+    LdColors.surfaceChosen = chosen
+    LdColors.cardColor = Store.cardColorFlow(context).collectAsState().value
+    LdColors.appBgColor = Store.bgColorFlow(context).collectAsState().value
+    LdColors.surfaceStyle = if (saver && saving) "off" else chosen
     val animationsOn = Store.animationsFlow(context).collectAsState().value
     Motion.bind(animationsOn)
     MaterialTheme(
@@ -393,37 +444,69 @@ fun BetweenlyTheme(content: @Composable () -> Unit) {
 }
 
 /**
- * Blush or wine gradient, soft blobs, and a static rose doodle tile.
- * The doodle is drawn once into a bitmap and painted at a very low alpha.
+ * The page behind everything. By default a soft mesh of rose, peach and lilac light (deep plum and
+ * wine with glowing rose and violet in dark mode) with a very fine grain. The person can put a photo
+ * there instead, with blur and dim ([AppBackgroundPicker]).
+ *
+ * It is made once into a small bitmap by [AppBgEngine], off the main thread, and drawn as one
+ * stretched rectangle. The same bitmap, blurred further, is what [darkGlass] shows through cards.
  */
 @Composable
 fun AppBackground(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     val c = LdColors.colors
     val dark = isSystemInDarkTheme()
-    val tile = remember(dark) { doodleTile(dark) }
-    val doodleAlpha = if (dark) 0.08f else 0.07f
-    Box(
+    val cfg by Store.appBgFlow(context).collectAsState()
+    val win = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val wantGlass = LdColors.surfaceStyle != "off"
+    var look by remember { mutableStateOf<AppBgLook?>(null) }
+    val plainColor = LdColors.appBgColor.let { if (it != 0) it or 0xFF000000.toInt() else LdColors.defaultPage.toArgb() }
+    LaunchedEffect(dark, win, cfg.rev, cfg.blur, cfg.dim, plainColor) {
+        if (win.width < 8 || win.height < 8) return@LaunchedEffect
+        // A slider drag restarts this block; only the last position is rendered.
+        if (look != null) kotlinx.coroutines.delay(90)
+        look = AppBgEngine.look(context, dark, win.width, win.height, cfg, plainColor)
+    }
+    val glassImage = remember(look) { look?.glass?.asImageBitmap() }
+    val visibleImage = remember(look) { look?.visible?.asImageBitmap() }
+    androidx.compose.runtime.LaunchedEffect(glassImage, wantGlass, win) {
+        Backdrop.size = win
+        Backdrop.image = if (wantGlass) glassImage else null
+    }
+    androidx.compose.runtime.SideEffect {
+        AppBgEngine.shown = visibleImage
+        AppBgEngine.shownScrim = look?.scrim ?: 0f
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { Backdrop.image = null }
+    }
+    val grain = remember(dark) { AppBgEngine.grainTile(dark) }
+    val grainBrush = remember(grain) {
+        androidx.compose.ui.graphics.ShaderBrush(
+            androidx.compose.ui.graphics.ImageShader(
+                grain,
+                androidx.compose.ui.graphics.TileMode.Repeated,
+                androidx.compose.ui.graphics.TileMode.Repeated,
+            ),
+        )
+    }
+    Canvas(
         modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(c.skyTop, c.skyMid, c.skyBottom))),
+            .onGloballyPositioned { Backdrop.origin = it.positionOnScreen() },
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawCircle(c.blobA, radius = size.minDimension * 0.62f, center = Offset(size.width * 0.08f, size.height * 0.06f))
-            drawCircle(c.blobB, radius = size.minDimension * 0.48f, center = Offset(size.width * 0.98f, size.height * 0.20f))
-            drawCircle(c.blobC, radius = size.minDimension * 0.72f, center = Offset(size.width * 0.40f, size.height * 0.82f))
-            val tw = tile.width.toFloat()
-            val th = tile.height.toFloat()
-            if (tw > 1f && th > 1f) {
-                var y = 0f
-                while (y < size.height) {
-                    var x = 0f
-                    while (x < size.width) {
-                        drawImage(tile, topLeft = Offset(x, y), alpha = doodleAlpha)
-                        x += tw
-                    }
-                    y += th
-                }
-            }
+        val img = visibleImage
+        if (img == null) {
+            drawRect(Color(plainColor))
+        } else {
+            drawImage(
+                img,
+                dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
+            )
+            val scrim = look?.scrim ?: 0f
+            if (scrim > 0f) drawRect(Color.Black.copy(alpha = scrim))
+            if (cfg.rev > 0) drawRect(grainBrush, alpha = if (dark) 0.05f else 0.04f)
         }
     }
 }
@@ -439,18 +522,13 @@ fun Modifier.ldGlass(
     return this.darkGlass(shape)
 }
 
-/** Gradient rim used on dialogs that draw their own fill. */
+/**
+ * For dialogs that paint their own (translucent) container: puts the blurred page and a light rim
+ * under it, so the dialog reads as glass instead of a flat sheet. Use with `containerColor = LdColors.glassFill`.
+ */
 @Composable
-fun Modifier.ldPopupFrame(shape: Shape = MaterialTheme.shapes.extraLarge): Modifier {
-    return this.border(
-        width = 1.dp,
-        brush = Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.35f),
-            1f to Color.White.copy(alpha = 0.04f),
-        ),
-        shape = shape,
-    )
-}
+fun Modifier.ldPopupFrame(shape: Shape = MaterialTheme.shapes.extraLarge): Modifier =
+    this.glassSurface(shape, LdColors.glassFill, frame = true, popupHint = true)
 
 /** Accent tap pill. Same control as [LdButton] primary. */
 @Composable
@@ -580,78 +658,4 @@ private fun greetingPhrase(): String {
         else -> R.string.greeting_night
     }
     return stringResource(id)
-}
-
-private fun doodleTile(dark: Boolean): ImageBitmap {
-    val size = 480
-    val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-    val canvas = android.graphics.Canvas(bitmap)
-    val ink = if (dark) 0xFFFF5C76.toInt() else 0xFFA31230.toInt()
-    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.STROKE
-        strokeWidth = 2.4f
-        strokeCap = android.graphics.Paint.Cap.ROUND
-        strokeJoin = android.graphics.Paint.Join.ROUND
-        color = ink
-    }
-    val dot = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.FILL
-        color = ink
-    }
-    val rnd = java.util.Random(0x10F1ED0DL)
-    val margin = 28f
-    repeat(22) {
-        val x = margin + rnd.nextFloat() * (size - margin * 2f)
-        val y = margin + rnd.nextFloat() * (size - margin * 2f)
-        val s = 12f + rnd.nextFloat() * 14f
-        when (rnd.nextInt(5)) {
-            0 -> doodleHeart(canvas, paint, x, y, s)
-            1 -> doodleCloud(canvas, paint, x, y, s)
-            2 -> doodleStar(canvas, paint, x, y, s)
-            3 -> doodlePlane(canvas, paint, x, y, s)
-            else -> canvas.drawCircle(x, y, 2.2f, dot)
-        }
-    }
-    return bitmap.asImageBitmap()
-}
-
-private fun doodleHeart(canvas: android.graphics.Canvas, paint: android.graphics.Paint, x: Float, y: Float, s: Float) {
-    val path = android.graphics.Path()
-    path.moveTo(x, y + s * 0.35f)
-    path.cubicTo(x - s, y - s * 0.45f, x - s * 0.2f, y - s * 0.95f, x, y - s * 0.25f)
-    path.cubicTo(x + s * 0.2f, y - s * 0.95f, x + s, y - s * 0.45f, x, y + s * 0.35f)
-    canvas.drawPath(path, paint)
-}
-
-private fun doodleCloud(canvas: android.graphics.Canvas, paint: android.graphics.Paint, x: Float, y: Float, s: Float) {
-    val path = android.graphics.Path()
-    path.moveTo(x - s * 0.7f, y + s * 0.15f)
-    path.cubicTo(x - s, y - s * 0.15f, x - s * 0.35f, y - s * 0.7f, x, y - s * 0.25f)
-    path.cubicTo(x + s * 0.15f, y - s * 0.85f, x + s * 0.9f, y - s * 0.35f, x + s * 0.55f, y + s * 0.15f)
-    path.cubicTo(x + s * 0.95f, y + s * 0.45f, x + s * 0.2f, y + s * 0.55f, x - s * 0.15f, y + s * 0.2f)
-    canvas.drawPath(path, paint)
-}
-
-private fun doodleStar(canvas: android.graphics.Canvas, paint: android.graphics.Paint, x: Float, y: Float, s: Float) {
-    val path = android.graphics.Path()
-    path.moveTo(x, y - s)
-    path.lineTo(x + s * 0.22f, y - s * 0.22f)
-    path.lineTo(x + s, y)
-    path.lineTo(x + s * 0.22f, y + s * 0.22f)
-    path.lineTo(x, y + s)
-    path.lineTo(x - s * 0.22f, y + s * 0.22f)
-    path.lineTo(x - s, y)
-    path.lineTo(x - s * 0.22f, y - s * 0.22f)
-    path.close()
-    canvas.drawPath(path, paint)
-}
-
-private fun doodlePlane(canvas: android.graphics.Canvas, paint: android.graphics.Paint, x: Float, y: Float, s: Float) {
-    val path = android.graphics.Path()
-    path.moveTo(x - s * 0.8f, y + s * 0.15f)
-    path.lineTo(x + s * 0.85f, y - s * 0.55f)
-    path.lineTo(x - s * 0.05f, y - s * 0.05f)
-    path.close()
-    canvas.drawPath(path, paint)
-    canvas.drawLine(x - s * 0.05f, y - s * 0.05f, x + s * 0.2f, y + s * 0.5f, paint)
 }

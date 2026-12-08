@@ -109,27 +109,19 @@ fun CameraScreen(onResult: (uri: Uri, isVideo: Boolean) -> Unit, onClose: () -> 
     Box(Modifier.fillMaxSize().background(CameraChrome.background)) {
         val clip = vm.clipPath
         when {
-            clip != null -> CameraConfirm(
-                path = clip,
-                isVideo = vm.clipIsVideo,
-                sendEnabled = !vm.handedOff,
-                onRetake = { vm.retake() },
-                onSend = {
+            clip != null -> {
+                // A shot goes straight to the chat's caption and edit page. No separate confirm page.
+                androidx.compose.runtime.LaunchedEffect(clip) {
                     val video = vm.clipIsVideo
-                    val file = vm.handOff() ?: return@CameraConfirm
-                    if (!file.exists() || file.length() <= 0L || !file.canRead()) {
+                    val file = vm.handOff()
+                    if (file == null || !file.exists() || file.length() <= 0L || !file.canRead()) {
                         vm.clearHandOff()
                         vm.fail()
-                        return@CameraConfirm
+                    } else {
+                        onResult(CameraFiles.uriOf(context, file), video)
                     }
-                    onResult(CameraFiles.uriOf(context, file), video)
-                },
-                onClose = {
-                    vm.session.discard()
-                    vm.discard()
-                    onClose()
-                },
-            )
+                }
+            }
             !granted -> CameraPermission(
                 asked = CameraPrefs.cameraAsked(context),
                 onAsked = { CameraPrefs.setCameraAsked(context) },

@@ -11,6 +11,8 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -33,6 +35,8 @@ data class UpdateInfo(
     val sha256: String,
     val notes: String,
     val apkUrl: String = "",
+    /** Published size of the APK in bytes, or 0 when unknown. Used to spot a cut-off download early. */
+    val size: Long = 0L,
 ) {
     fun identity(): String = "$versionCode|$versionName"
 
@@ -75,6 +79,128 @@ object UpdatePrompt {
     fun clear() {
         infoState.value = null
         dialogState.value = false
+    }
+}
+
+enum class UpdateFailure { Network, Server, Hash, Signer }
+
+/** State of the one update download. The banner and the dialog both read it. */
+sealed interface UpdateDl {
+    data object Idle : UpdateDl
+    data class Running(val identity: String, val progress: Float, val attempt: Int, val verifying: Boolean) : UpdateDl
+    data class Ready(val identity: String, val path: String) : UpdateDl
+    data class Failed(val identity: String, val why: UpdateFailure) : UpdateDl
+}
+
+/**
+ * The only place an update APK is downloaded. One download at a time, no matter how many buttons
+ * or taps: it runs in the process-wide scope, so closing the dialog does not cancel it, and a
+ * second tap while it runs does nothing. A failed try is repeated up to four times with a growing
+ * pause, resuming where it stopped when the server allows. If the checksum is wrong the offer is
+ * refreshed once, because a stale saved offer for an older build can never match a newer file.
+ *
+ * Before this, the banner and the dialog each ran their own download into the same temporary file
+ * and a single dropped connection ended in "update failed" with nothing kept.
+ */
+object UpdateDownload {
+    private const val ATTEMPTS = 4
+    private val mutable = MutableStateFlow<UpdateDl>(UpdateDl.Idle)
+    val state: StateFlow<UpdateDl> = mutable
+    private val lock = Any()
+    private var job: kotlinx.coroutines.Job? = null
+
+    fun start(context: Context, info: UpdateInfo) {
+        val app = context.applicationContext
+        synchronized(lock) {
+            if (job?.isActive == true) return
+            val cur = mutable.value
+            if (cur is UpdateDl.Ready && cur.identity == info.identity() && File(cur.path).isFile) return
+            mutable.value = UpdateDl.Running(info.identity(), 0f, 1, false)
+            job = AppScope.scope.launch {
+                try {
+                    run(app, info)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    mutable.value = UpdateDl.Failed(info.identity(), UpdateFailure.Network)
+                }
+            }
+        }
+    }
+
+    /** Forget a failure (or a finished file for another version) so the screen goes back to "Download". */
+    fun reset() {
+        synchronized(lock) {
+            if (job?.isActive != true) mutable.value = UpdateDl.Idle
+        }
+    }
+
+    private suspend fun run(app: Context, first: UpdateInfo) {
+        var info = first
+        val dest = File(app.cacheDir, "update.apk")
+        val part = File(app.cacheDir, "update.apk.part")
+        // Left over from an earlier tap or an earlier launch of the app, and still good?
+        if (dest.isFile && Updater.verifyApk(app, dest, info) == null) {
+            mutable.value = UpdateDl.Ready(info.identity(), dest.absolutePath)
+            return
+        }
+        dest.delete()
+        var attempt = 0
+        var refreshed = false
+        var failure = UpdateFailure.Network
+        var lastShown = -1f
+        while (attempt < ATTEMPTS) {
+            attempt++
+            val tryNo = attempt
+            mutable.value = UpdateDl.Running(info.identity(), 0f, tryNo, false)
+            val result = Updater.fetchOnce(info, part) { done, total ->
+                if (total > 0L) {
+                    val p = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    if (p - lastShown >= 0.005f || p >= 1f) {
+                        lastShown = p
+                        mutable.value = UpdateDl.Running(info.identity(), p, tryNo, false)
+                    }
+                }
+            }
+            when (result) {
+                Updater.Fetch.Done -> {
+                    mutable.value = UpdateDl.Running(info.identity(), 1f, tryNo, true)
+                    if (!part.renameTo(dest)) {
+                        part.copyTo(dest, overwrite = true)
+                        part.delete()
+                    }
+                    val bad = Updater.verifyApk(app, dest, info)
+                    if (bad == null) {
+                        mutable.value = UpdateDl.Ready(info.identity(), dest.absolutePath)
+                        return
+                    }
+                    dest.delete()
+                    failure = bad
+                    if (bad == UpdateFailure.Signer) break
+                    if (!refreshed) {
+                        refreshed = true
+                        val again = try {
+                            // DATA-FLOW: update metadata from the relay and, when public, GitHub. No pair data.
+                            Updater.check(app, force = true)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (again is UpdateCheck.Available && again.info.sha256 != info.sha256) {
+                            info = again.info
+                            UpdatePrompt.publish(info, dialog = false)
+                            attempt-- // a fresh offer gets a full set of tries
+                        }
+                    }
+                }
+                Updater.Fetch.Network -> failure = UpdateFailure.Network
+                Updater.Fetch.Server -> failure = UpdateFailure.Server
+            }
+            if (attempt < ATTEMPTS) delay(1_000L shl (attempt - 1).coerceIn(0, 3))
+        }
+        part.delete()
+        mutable.value = UpdateDl.Failed(info.identity(), failure)
     }
 }
 
@@ -144,39 +270,6 @@ object Updater {
     }
 
     /**
-     * Downloads [info] into cacheDir/update.apk and returns it only when the
-     * SHA-256 matches and the APK is signed by the same certificate as this
-     * install. [onProgress] is called from a background thread with 0..1.
-     */
-    suspend fun downloadAndVerify(
-        context: Context,
-        info: UpdateInfo,
-        onProgress: (Float) -> Unit,
-    ): File? = withContext(Dispatchers.IO) {
-        val expected = hexBytes(info.sha256) ?: return@withContext null
-        val dest = File(context.cacheDir, "update.apk")
-        val ok = if (info.apkUrl.isBlank()) {
-            // DATA-FLOW: APK bytes, from the relay, not encrypted, no user data.
-            Relay.downloadApk(dest, onProgress)
-        } else {
-            // DATA-FLOW: APK bytes from the GitHub release named by the check.
-            // Not encrypted, no user data. Redirects are limited to GitHub hosts.
-            downloadHttps(info.apkUrl, dest, onProgress)
-        }
-        if (!ok || !dest.isFile) return@withContext null
-        val actual = sha256(dest)
-        if (!MessageDigest.isEqual(actual, expected)) {
-            dest.delete()
-            return@withContext null
-        }
-        if (!sameSigner(context, dest)) {
-            dest.delete()
-            return@withContext null
-        }
-        dest
-    }
-
-    /**
      * Starts the system package installer for [file]. Returns false when the
      * "install unknown apps" screen was opened instead, or when no activity
      * could handle the intent. Returns true when the installer was opened.
@@ -231,6 +324,7 @@ object Updater {
                 versionName = json.optString("versionName"),
                 sha256 = sha,
                 notes = json.optString("notes").take(2000),
+                size = json.optLong("size", 0L).coerceAtLeast(0L),
             ),
         )
     }
@@ -367,71 +461,118 @@ object Updater {
         return HttpText(-1, null)
     }
 
-    private fun downloadHttps(url: String, dest: File, onProgress: (Float) -> Unit): Boolean {
-        if (!allowedHttps(url)) return false
-        var current = url
-        var conn: HttpsURLConnection? = null
-        try {
-            repeat(5) {
-                val opened = open(current) ?: return false
-                conn = opened
-                opened.setRequestProperty("Accept-Encoding", "identity")
-                val code = opened.responseCode
-                if (code in 300..399) {
-                    val loc = opened.getHeaderField("Location") ?: return false
+    /** One try at getting the APK into [part]. Resumes with a Range request when [part] already has bytes. */
+    internal sealed interface Fetch {
+        data object Done : Fetch
+        data object Network : Fetch
+        data object Server : Fetch
+    }
+
+    /**
+     * DATA-FLOW: APK bytes, from the relay (/update/apk) or from the GitHub release named by the check.
+     * Not encrypted, no user data. Redirects are followed only between GitHub hosts.
+     */
+    internal fun fetchOnce(info: UpdateInfo, part: File, onProgress: (Long, Long) -> Unit): Fetch {
+        val viaRelay = info.apkUrl.isBlank()
+        var current = if (viaRelay) BuildConfig.RELAY_URL.trim().trimEnd('/') + "/update/apk" else info.apkUrl
+        if (viaRelay && !current.startsWith("https://")) return Fetch.Server
+        if (!viaRelay && !allowedHttps(current)) return Fetch.Server
+        repeat(6) {
+            val conn = openForApk(current) ?: return Fetch.Server
+            try {
+                val have = if (part.isFile) part.length() else 0L
+                if (have > 0L) conn.setRequestProperty("Range", "bytes=$have-")
+                val code = conn.responseCode
+                if (code in 300..399 && !viaRelay) {
+                    val loc = conn.getHeaderField("Location") ?: return Fetch.Server
                     val next = URL(URL(current), loc).toString()
-                    opened.disconnect()
-                    conn = null
-                    if (!allowedHttps(next)) return false
+                    if (!allowedHttps(next)) return Fetch.Server
                     current = next
                     return@repeat
                 }
-                if (code !in 200..299) return false
-                val total = opened.contentLengthLong
-                if (total > APK_CAP) return false
-                val part = File(dest.parentFile, dest.name + ".part")
-                onProgress(0f)
-                opened.inputStream.use { input ->
-                    FileOutputStream(part).use { out ->
-                        val buf = ByteArray(8192)
-                        var read = 0L
+                val append: Boolean
+                when (code) {
+                    200 -> append = false
+                    206 -> {
+                        // "bytes start-end/total": only trust it when it continues exactly where we stopped.
+                        val start = conn.getHeaderField("Content-Range")
+                            ?.substringAfter("bytes ", "")?.substringBefore('-')?.trim()?.toLongOrNull()
+                        if (start != have) {
+                            part.delete()
+                            return Fetch.Network
+                        }
+                        append = true
+                    }
+                    416 -> {
+                        part.delete()
+                        return Fetch.Network
+                    }
+                    else -> return Fetch.Server
+                }
+                val base = if (append) have else 0L
+                val length = conn.contentLengthLong
+                val total = when {
+                    length >= 0L -> base + length
+                    info.size > 0L -> info.size
+                    else -> -1L
+                }
+                if (total > APK_CAP) return Fetch.Server
+                var written = base
+                onProgress(written, total)
+                conn.inputStream.use { input ->
+                    FileOutputStream(part, append).use { out ->
+                        val buf = ByteArray(32 * 1024)
                         while (true) {
                             val n = input.read(buf)
                             if (n < 0) break
-                            read += n
-                            if (read > APK_CAP) {
-                                part.delete()
-                                return false
-                            }
                             out.write(buf, 0, n)
-                            if (total > 0L) onProgress((read.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                            written += n
+                            if (written > APK_CAP) {
+                                part.delete()
+                                return Fetch.Server
+                            }
+                            onProgress(written, total)
                         }
                     }
                 }
-                if (!part.isFile || part.length() <= 0L) {
-                    part.delete()
-                    return false
-                }
-                if (!part.renameTo(dest)) {
-                    part.copyTo(dest, overwrite = true)
-                    part.delete()
-                }
-                try {
-                    onProgress(1f)
-                } catch (_: Exception) {
-                    // The file is complete. Progress must not fail the download.
-                }
-                return true
+                // A cut-off body ends without an error on some networks. Catch it by length, keep what we have.
+                if (total > 0L && written != total) return Fetch.Network
+                if (written <= 0L) return Fetch.Server
+                return Fetch.Done
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: java.io.IOException) {
+                return Fetch.Network
+            } finally {
+                conn.disconnect()
             }
-            return false
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            File(dest.parentFile, dest.name + ".part").delete()
-            return false
-        } finally {
-            conn?.disconnect()
         }
+        return Fetch.Server
+    }
+
+    /** Like [open], but the URL is built by this app (relay) or already checked, with longer timeouts for a 7 MB body. */
+    private fun openForApk(url: String): HttpsURLConnection? {
+        return try {
+            val connection = URL(url).openConnection()
+            if (connection !is HttpsURLConnection) return null
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 45_000
+            connection.useCaches = false
+            connection.setRequestProperty("User-Agent", "Betweenly/${BuildConfig.VERSION_NAME}")
+            connection.setRequestProperty("Accept", "application/octet-stream")
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            connection
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun verifyApk(context: Context, file: File, info: UpdateInfo): UpdateFailure? {
+        val expected = hexBytes(info.sha256) ?: return UpdateFailure.Hash
+        if (!MessageDigest.isEqual(sha256(file), expected)) return UpdateFailure.Hash
+        if (!sameSigner(context, file)) return UpdateFailure.Signer
+        return null
     }
 
     private fun open(url: String): HttpsURLConnection? {
@@ -568,6 +709,7 @@ object Updater {
         .put("sha256", info.sha256)
         .put("notes", info.notes)
         .put("apkUrl", info.apkUrl)
+        .put("size", info.size)
         .toString()
 
     private fun readOffer(context: Context): UpdateInfo? {
@@ -580,6 +722,7 @@ object Updater {
                 sha256 = json.optString("sha256"),
                 notes = json.optString("notes"),
                 apkUrl = json.optString("apkUrl"),
+                size = json.optLong("size", 0L),
             )
             if (shaOk(info.sha256)) info else null
         } catch (_: Exception) {

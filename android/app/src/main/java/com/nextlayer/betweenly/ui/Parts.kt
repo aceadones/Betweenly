@@ -1,5 +1,8 @@
 package com.nextlayer.betweenly.ui
 
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.collectAsState
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -11,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -76,57 +80,26 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Dark glass in both app themes. No blur. Fill is near-black wine at 78% so white
- * at 70% stays above 4.5:1 on the light blush. A short white sheen sits at the top.
- * The rim fades from 35% white at the top-left to 4% at the bottom-right.
+ * Glass in both app themes: the blurred page shows through the surface (see [glassSurface]), with a
+ * frost veil, a thin tint, a soft top highlight and a light rim. Off draws a flat tint. Menus and
+ * dialogs are detected and drawn opaque over the blurred picture so nothing behind them reads through.
  */
 @Composable
 fun Modifier.darkGlass(
     shape: Shape = RoundedCornerShape(LdRadius.card),
     fill: Color = LdColors.glassFill,
 ): Modifier {
-    val light = LdColors.glassLight
-    val sheen = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = if (light) 0.55f else 0.16f),
-        0.24f to Color.White.copy(alpha = if (light) 0.12f else 0.04f),
-        0.55f to Color.Transparent,
-    )
-    val rim = if (light) {
-        Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.95f),
-            1f to Color(0xFFD62448).copy(alpha = 0.18f),
-        )
-    } else {
-        Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.35f),
-            1f to Color.White.copy(alpha = 0.04f),
-        )
-    }
+    val glass = LdColors.surfaceStyle == "glass"
     return this
         .shadow(
-            elevation = 8.dp,
+            elevation = if (glass) 8.dp else 6.dp,
             shape = shape,
             clip = false,
             ambientColor = Color.Black.copy(alpha = 0.22f),
             spotColor = Color.Black.copy(alpha = 0.16f),
         )
         .clip(shape)
-        .drawWithCache {
-            val strokePx = 1.dp.toPx()
-            val inset = strokePx / 2f
-            val inner = Size(
-                (size.width - strokePx).coerceAtLeast(1f),
-                (size.height - strokePx).coerceAtLeast(1f),
-            )
-            val outline = shape.createOutline(inner, layoutDirection, this)
-            onDrawBehind {
-                drawRect(fill)
-                drawRect(sheen)
-                translate(left = inset, top = inset) {
-                    drawOutline(outline, rim, style = Stroke(width = strokePx))
-                }
-            }
-        }
+        .glassSurface(shape, fill)
 }
 
 /** Title row used by settings and the privacy page. */
@@ -370,13 +343,8 @@ internal fun ToggleRow(
                         }
                     },
             )
-            Text(
-                help,
-                style = MaterialTheme.typography.bodySmall,
-                color = surfaceInk(muted = true),
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
+        if (help.isNotBlank()) HelpDot(help)
         // The row owns the toggle. The thumb does not take the click.
         LdSwitch(checked = checked, enabled = enabled)
     }
@@ -446,4 +414,45 @@ fun RingButton(snackbar: SnackbarHostState, modifier: Modifier = Modifier) {
         enabled = !sending,
         modifier = modifier,
     )
+}
+
+
+/**
+ * A small "?" that opens a short explanation. Tap anywhere outside to close it.
+ * [extra] can add buttons under the text.
+ */
+@Composable
+fun HelpDot(text: String, modifier: Modifier = Modifier, extra: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? = null) {
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    Box(modifier) {
+        Box(
+            Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(Color(0x22808080))
+                .clickable { open = true },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("?", style = MaterialTheme.typography.labelLarge, color = surfaceInk(muted = true))
+        }
+        if (open) {
+            androidx.compose.ui.window.Popup(
+                alignment = Alignment.TopEnd,
+                onDismissRequest = { open = false },
+                properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+            ) {
+                Column(
+                    Modifier
+                        .padding(top = 30.dp)
+                        .width(260.dp)
+                        .darkGlass(RoundedCornerShape(LdRadius.card))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(text, style = MaterialTheme.typography.bodyMedium, color = LdColors.onGlass)
+                    extra?.invoke(this)
+                }
+            }
+        }
+    }
 }

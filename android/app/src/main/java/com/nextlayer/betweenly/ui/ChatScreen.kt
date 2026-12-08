@@ -140,6 +140,7 @@ import com.nextlayer.betweenly.FileTransfer
 import com.nextlayer.betweenly.Inbox
 import com.nextlayer.betweenly.R
 import com.nextlayer.betweenly.StickerStore
+import com.nextlayer.betweenly.Reels
 import com.nextlayer.betweenly.Store
 import com.nextlayer.betweenly.ui.icons.Lu
 import com.nextlayer.betweenly.ui.icons.LuIcon
@@ -166,6 +167,8 @@ import kotlin.math.roundToInt
 fun ChatScreen(
     onBack: () -> Unit,
     onOpenCamera: () -> Unit,
+    /** True for the Reels tab: the same conversation page, but only shared reels, and no composer. */
+    reels: Boolean = false,
 ) {
     val context = LocalContext.current
     SideEffect { ChatController.install(context) }
@@ -176,10 +179,15 @@ fun ChatScreen(
     DisposableEffect(openLifecycle) {
         fun sync() {
             val on = openLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            AppState.chatOpen = on
+            if (reels) AppState.reelsOpen = on else AppState.chatOpen = on
             if (on) {
-                ChatStore.markRead(context)
-                ChatNotifications.cancel(context)
+                if (reels) {
+                    ChatStore.markReelsRead(context)
+                    ChatNotifications.cancelReels(context)
+                } else {
+                    ChatStore.markRead(context)
+                    ChatNotifications.cancel(context)
+                }
             }
         }
         val observer = LifecycleEventObserver { _, _ -> sync() }
@@ -187,7 +195,7 @@ fun ChatScreen(
         sync()
         onDispose {
             openLifecycle.removeObserver(observer)
-            AppState.chatOpen = false
+            if (reels) AppState.reelsOpen = false else AppState.chatOpen = false
             VoicePlay.stop()
         }
     }
@@ -199,6 +207,7 @@ fun ChatScreen(
             onOpenSettings = { settings = true },
             onOpenBackground = { background = true },
             onBack = onBack,
+            reels = reels,
         )
         if (background) ChatBackground(onBack = { background = false })
         if (settings) ChatSettings(onBack = { settings = false })
@@ -211,6 +220,7 @@ private fun ChatBody(
     onOpenSettings: () -> Unit,
     onOpenBackground: () -> Unit,
     onBack: () -> Unit,
+    reels: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -220,20 +230,36 @@ private fun ChatBody(
     val failedDownloads by ChatStore.failedDownloads.collectAsState()
     val fileProgress by FileTransfer.progress.collectAsState()
     val wall by ChatWallpaperSync.wall.collectAsState()
-    var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var loadedMessages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    val optimistic by ChatController.optimistic.collectAsState()
+    val messages = remember(loadedMessages, optimistic) {
+        if (optimistic.isEmpty()) loadedMessages else {
+            val have = loadedMessages.mapTo(HashSet()) { it.id }
+            loadedMessages + optimistic.filter { it.id !in have }
+        }
+    }
+    LaunchedEffect(loadedMessages) {
+        val have = loadedMessages.mapTo(HashSet()) { it.id }
+        ChatController.dropOptimistic(optimistic.filter { it.id in have }.mapTo(HashSet()) { it.id })
+    }
     var ready by remember { mutableStateOf<Set<String>>(emptySet()) }
     var text by rememberSaveable { mutableStateOf("") }
     var replyId by remember { mutableStateOf(ChatController.peekReply()) }
+    // Bumped when a reply starts, so the field takes focus and the keyboard opens.
+    var focusTick by remember { mutableIntStateOf(0) }
     var attachOpen by remember { mutableStateOf(false) }
     var stickersOn by remember { mutableStateOf(false) }
     var activitiesOn by remember { mutableStateOf(false) }
     var overflowOpen by remember { mutableStateOf(false) }
+    var partnerOpen by remember { mutableStateOf(false) }
     var drafts by remember { mutableStateOf<List<ChatDraft>>(emptyList()) }
     var previewOn by remember { mutableStateOf(false) }
     var caption by remember { mutableStateOf("") }
     var draftIndex by remember { mutableIntStateOf(0) }
     var recording by remember { mutableStateOf(false) }
     var recordLocked by remember { mutableStateOf(false) }
+    var recordPaused by remember { mutableStateOf(false) }
+    var lastAttachDismiss by remember { mutableStateOf(0L) }
     var recordCancel by remember { mutableStateOf(false) }
     var recordMs by remember { mutableIntStateOf(0) }
     var levels by remember { mutableStateOf<List<Int>>(emptyList()) }
@@ -248,6 +274,7 @@ private fun ChatBody(
     var rowRect by remember { mutableStateOf(Rect.Zero) }
     var bubbleRect by remember { mutableStateOf(Rect.Zero) }
     var viewingId by remember { mutableStateOf<String?>(null) }
+    var playingVideo by remember { mutableStateOf<ChatMessage?>(null) }
     var highlightId by remember { mutableStateOf<String?>(null) }
     var viewingRect by remember { mutableStateOf<Rect?>(null) }
     var composerPx by remember { mutableIntStateOf(0) }
@@ -282,21 +309,42 @@ private fun ChatBody(
         } catch (_: Exception) {
             // The wallpaper photo stays pending for the next open.
         }
+        try {
+            // Sends my bubble style again if the first send never got through.
+            com.nextlayer.betweenly.BubbleStyleSync.ensurePublished(context)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Tried again on the next open.
+        }
     }
     LaunchedEffect(Unit) {
         ChatController.notes.collect { id ->
             snackbar.showSnackbar(context.getString(id))
         }
     }
+    var freshIds by remember { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(chatRev) {
         val loaded = withContext(Dispatchers.IO) { ChatStore.list(context) }
-        messages = loaded.filter { it.json.optInt("fr") != 1 && it.json.optString("t") != "fcom" && it.json.optString("t") != "sd" }
-        ready = withContext(Dispatchers.IO) {
-            loaded.mapNotNull { message ->
-                if (ChatStore.hasAttachment(context, message.id)) message.id else null
-            }.toSet()
+        val reelsApart = Store.reelsTab(context)
+        val shown = loaded.filter {
+            it.json.optInt("fr") != 1 && it.json.optString("t") != "fcom" && it.json.optString("t") != "sd" &&
+                // With the Reels tab on, reels live there and not in the chat.
+                (if (reels) Reels.isReel(it.json) else !(reelsApart && Reels.isReel(it.json)))
         }
-        if (AppState.chatOpen) {
+        if (loadedMessages.isNotEmpty()) {
+            val old = loadedMessages.mapTo(HashSet()) { it.id }
+            freshIds = freshIds + shown.filter { it.id !in old }.map { it.id }
+        }
+        loadedMessages = shown
+        ready = withContext(Dispatchers.IO) {
+            val have = ChatStore.attachmentIds(context)
+            loaded.mapNotNull { message -> if (message.id in have) message.id else null }.toSet()
+        }
+        if (reels && AppState.reelsOpen) {
+            ChatStore.markReelsRead(context)
+            ChatNotifications.cancelReels(context)
+        } else if (!reels && AppState.chatOpen) {
             ChatStore.markRead(context)
             ChatNotifications.cancel(context)
         }
@@ -313,7 +361,7 @@ private fun ChatBody(
             }
             // Poll faster while the two of you are clearly in a live exchange.
             val now = System.currentTimeMillis()
-            val live = now - maxOf(ChatStore.partnerHeardAt, Typing.lastIncoming) < 60_000L
+            val live = now - maxOf(ChatStore.partnerHeardAt, Typing.lastIncoming) < 60_000L || now - ChatController.lastSentAt < 20_000L
             val typing = Typing.partnerUntil.value > now
             delay(if (typing) 800L else if (live) 1_000L else 4_000L)
         }
@@ -425,6 +473,7 @@ private fun ChatBody(
         }
         recording = true
         recordLocked = locked
+        recordPaused = false
         recordCancel = false
         recordMs = 0
         levels = emptyList()
@@ -435,6 +484,7 @@ private fun ChatBody(
     }
 
     fun finishVoice() {
+        recordPaused = false
         val clip = voice.finish()
         recording = false
         recordLocked = false
@@ -443,7 +493,18 @@ private fun ChatBody(
         if (clip != null && clip.durationMs >= 400) voiceDraft = clip
     }
 
+    fun togglePause() {
+        if (recordPaused) {
+            voice.resume()
+            recordPaused = false
+        } else {
+            voice.pause()
+            recordPaused = true
+        }
+    }
+
     fun cancelVoice() {
+        recordPaused = false
         voice.cancel()
         recording = false
         recordLocked = false
@@ -456,6 +517,11 @@ private fun ChatBody(
         ChatController.sendVoice(context, clip.bytes, clip.durationMs, clip.wave, replyId)
         voiceDraft = null
         replyId = null
+    }
+
+    fun sendRecording() {
+        finishVoice()
+        if (voiceDraft != null) sendVoiceNote()
     }
 
     fun sendPreview() {
@@ -509,7 +575,7 @@ private fun ChatBody(
     LaunchedEffect(recording) {
         if (!recording) return@LaunchedEffect
         while (isActive && recording) {
-            levels = voice.sample()
+            if (!recordPaused) levels = voice.sample()
             recordMs = voice.elapsed()
             if (recordMs >= 5 * 60 * 1000) {
                 val vibrator = context.getSystemService(Vibrator::class.java)
@@ -599,14 +665,18 @@ private fun ChatBody(
     val view = LocalView.current
     val partnerActive = now - seenAt in 0..90_000L
     LaunchedEffect(text) {
-        if (Store.chatHideActivity(context) || !partnerActive) return@LaunchedEffect
+        val wantsNotice = Store.partnerWantsTyping(context)
+        if (Store.chatHideActivity(context) || (!partnerActive && !wantsNotice)) return@LaunchedEffect
         val t = System.currentTimeMillis()
         if (text.isNotBlank()) {
             if (t - Typing.lastSentOn > 3_000L) {
                 Typing.lastSentOn = t
                 Typing.sentOn = true
-                // DATA-FLOW: a tiny "typing" signal, encrypted, to the partner via the relay.
-                Outbox.send(context, Typing.message(true))
+                // Wake my partner's phone for the first signal of a typing spell only when they asked for typing notices.
+                val wake = wantsNotice && t - Typing.lastWake > 30_000L
+                if (wake) Typing.lastWake = t
+                // DATA-FLOW: a tiny "typing" signal, encrypted, to the partner via the relay. Plus an empty wake ping only if they turned typing notices on.
+                Outbox.send(context, Typing.message(true), wake = wake)
             }
         } else if (Typing.sentOn) {
             Typing.sentOn = false
@@ -662,6 +732,9 @@ private fun ChatBody(
                     message.json.optString("t") != "gone"
             }
         }
+    }
+    LaunchedEffect(partnerTyping) {
+        if (partnerTyping && primed && pinned && !renderMenu) listState.animateScrollToItem(0)
     }
     LaunchedEffect(composerPx) {
         if (primed && pinned && composerPx > 0 && !renderMenu) {
@@ -740,6 +813,7 @@ private fun ChatBody(
             if (wallDim > 0f) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = wallDim)))
             }
+            if (partnerOpen) PartnerSheet(storeRev) { partnerOpen = false }
             Box(Modifier.fillMaxSize()) {
                 Row(
                     Modifier
@@ -761,6 +835,8 @@ private fun ChatBody(
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .darkGlass(RoundedCornerShape(LdRadius.chip))
+                            .clip(RoundedCornerShape(LdRadius.chip))
+                            .clickable { partnerOpen = true }
                             .padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -774,9 +850,10 @@ private fun ChatBody(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (presence != null) {
+                            val subtitle = if (reels) stringResource(R.string.tab_reels) else presence
+                            if (subtitle != null) {
                                 Text(
-                                    presence,
+                                    subtitle,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = LdColors.onGlassMuted,
                                     maxLines = 1,
@@ -832,7 +909,7 @@ private fun ChatBody(
                             Modifier.fillMaxSize().padding(top = headerHeight, bottom = composerHeight),
                             contentAlignment = Alignment.Center,
                         ) {
-                            ChatSystemNote(stringResource(R.string.chat_empty))
+                            ChatSystemNote(stringResource(if (reels) R.string.reels_empty else R.string.chat_empty))
                         }
                     } else {
                         LazyColumn(
@@ -848,7 +925,9 @@ private fun ChatBody(
                             ),
                         ) {
                             if (partnerTyping) {
-                                items(count = 1, key = { "typing-dots" }) { TypingBubble() }
+                                items(count = 1, key = { "typing-dots" }) {
+                                    Box(Modifier.animateItem()) { TypingBubble() }
+                                }
                             }
                             itemsIndexed(
                                 items = rows,
@@ -859,7 +938,28 @@ private fun ChatBody(
                                     }
                                 },
                             ) { index, row ->
-                                Box(Modifier.padding(top = rowGap(rows, index))) {
+                                val rowFresh = row is ChatRow.Msg && (row.message.id in freshIds || optimistic.any { it.id == row.message.id })
+                                val enter = remember(row is ChatRow.Msg, if (row is ChatRow.Msg) row.message.id else "") {
+                                    androidx.compose.animation.core.Animatable(if (rowFresh) 0f else 1f)
+                                }
+                                LaunchedEffect(enter) {
+                                    if (enter.value < 1f) enter.animateTo(1f, Motion.spring())
+                                }
+                                val mineRow = row is ChatRow.Msg && row.message.outgoing
+                                Box(
+                                    Modifier
+                                        .animateItem()
+                                        .graphicsLayer {
+                                            val v = enter.value
+                                            alpha = v.coerceIn(0f, 1f)
+                                            translationY = (1f - v) * 36.dp.toPx()
+                                            val sc = 0.88f + 0.12f * v
+                                            scaleX = sc
+                                            scaleY = sc
+                                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (mineRow) 1f else 0f, 1f)
+                                        }
+                                        .padding(top = rowGap(rows, index)),
+                                ) {
                                     when (row) {
                                         is ChatRow.Day -> ChatDateLabel(chatDayLabel(row.day, today))
                                         is ChatRow.Msg -> {
@@ -882,7 +982,11 @@ private fun ChatBody(
                                                         viewingRect = rect.takeIf { it.width > 1f && it.height > 1f }
                                                     },
                                                     onOpenExternal = {
-                                                        openExternal(context, scope, snackbar, message)
+                                                        if (message.json.optString("kind") == "video") {
+                                                            playingVideo = message
+                                                        } else {
+                                                            openExternal(context, scope, snackbar, message)
+                                                        }
                                                     },
                                                     onOpenLink = { url -> openLink(context, scope, snackbar, url) },
                                                     onRetryDownload = {
@@ -920,6 +1024,7 @@ private fun ChatBody(
                                                     onReply = {
                                                         replyId = message.id
                                                         ChatController.armReply(message.id)
+                                                        focusTick++
                                                     },
                                                 )
                                             }
@@ -942,7 +1047,7 @@ private fun ChatBody(
                             }
                         },
                     )
-                    Column(
+                    if (!reels) Column(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .onSizeChanged { composerPx = it.height },
@@ -954,15 +1059,14 @@ private fun ChatBody(
                                     replyId = null
                                     stickersOn = false
                                 },
-                                onSticker = { bytes, mime, kind ->
-                                    ChatController.sendKind(
-                                        context,
-                                        bytes,
-                                        mime,
-                                        kind,
-                                        if (kind == "gif") "gif.gif" else if (mime == "image/webp") "sticker.webp" else "sticker.png",
-                                        replyId,
-                                    )
+                                onSticker = { bytes, mime ->
+                                    val ext = if (mime == "image/webp") "webp" else "png"
+                                    ChatController.sendKind(context, bytes, mime, "sticker", "sticker.$ext", replyId)
+                                    replyId = null
+                                    stickersOn = false
+                                },
+                                onStickerLoading = { preview, load ->
+                                    ChatController.sendDeferred(context, preview, "sticker", replyId, load)
                                     replyId = null
                                     stickersOn = false
                                 },
@@ -972,6 +1076,7 @@ private fun ChatBody(
                         Composer(
                             text = text,
                             quoting = replyId?.let { id -> messages.firstOrNull { it.id == id } },
+                            focusTick = focusTick,
                             turn = turn,
                             attachOpen = attachOpen,
                             recording = recording,
@@ -984,13 +1089,20 @@ private fun ChatBody(
                             onSend = { sendDraft() },
                             onKeyboardSend = { sendDraft() },
                             onToggleAttach = {
-                                attachOpen = !attachOpen
+                                // A tap on the cross also counts as an outside touch that already closed the menu.
+                                val sinceDismiss = System.currentTimeMillis() - lastAttachDismiss
                                 if (attachOpen) {
+                                    attachOpen = false
+                                } else if (sinceDismiss > 300L) {
+                                    attachOpen = true
                                     overflowOpen = false
                                     stickersOn = false
                                 }
                             },
-                            onDismissAttach = { attachOpen = false },
+                            onDismissAttach = {
+                                attachOpen = false
+                                lastAttachDismiss = System.currentTimeMillis()
+                            },
                             onGallery = {
                                 attachOpen = false
                                 try {
@@ -1040,14 +1152,17 @@ private fun ChatBody(
                                 if (recording) {
                                     when {
                                         cancelled -> cancelVoice()
-                                        recordLocked && tap -> finishVoice()
                                         tap -> recordLocked = true
-                                        else -> finishVoice()
+                                        else -> sendRecording()
                                     }
                                 }
                             },
                             onSendVoice = { sendVoiceNote() },
                             onDeleteVoice = { voiceDraft = null },
+                            recordPaused = recordPaused,
+                            onPauseRecording = { togglePause() },
+                            onCancelRecording = { cancelVoice() },
+                            onSendRecording = { sendRecording() },
                         )
                     }
                 }
@@ -1099,6 +1214,7 @@ private fun ChatBody(
                         val id = selected?.id ?: return@MessageMenu
                         replyId = id
                         ChatController.armReply(id)
+                        focusTick++
                         closeMenu()
                     },
                     onCopy = {
@@ -1150,7 +1266,18 @@ private fun ChatBody(
                         viewingId = null
                         viewingRect = null
                     },
-                    onPlay = { item -> openExternal(context, scope, snackbar, item) },
+                    onPlay = { item -> playingVideo = item },
+                )
+            }
+            val video = playingVideo
+            if (video != null) {
+                ChatVideoPlayer(
+                    message = video,
+                    onClose = { playingVideo = null },
+                    onOpenOther = {
+                        playingVideo = null
+                        openExternal(context, scope, snackbar, video)
+                    },
                 )
             }
             if (activitiesOn) {
@@ -1492,6 +1619,8 @@ private fun LiftedMessage(
                     onRetry = onRetry,
                     onDelete = onDelete,
                     onUnsend = onUnsend,
+                    deliveredAt = if (outgoing) message.json.optLong("dat", 0L) else 0L,
+                    seenAt = if (outgoing) message.json.optLong("rat", 0L) else 0L,
                 )
             }
         },
@@ -1603,6 +1732,7 @@ private fun JumpButton(
 private fun Composer(
     text: String,
     quoting: ChatMessage?,
+    focusTick: Int,
     turn: Float,
     attachOpen: Boolean,
     recording: Boolean,
@@ -1629,20 +1759,22 @@ private fun Composer(
     onMicUp: (Boolean, Boolean) -> Unit,
     onSendVoice: () -> Unit,
     onDeleteVoice: () -> Unit,
+    recordPaused: Boolean,
+    onPauseRecording: () -> Unit,
+    onCancelRecording: () -> Unit,
+    onSendRecording: () -> Unit,
 ) {
     val down = rememberUpdatedState(onMicDown)
     val drag = rememberUpdatedState(onMicDrag)
     val up = rememberUpdatedState(onMicUp)
     val showTools = !recording && voiceDraft == null && text.isBlank()
-    val showSend = !recording && (text.isNotBlank() || voiceDraft != null)
+    val showSend = (recording && recordLocked) || (!recording && (text.isNotBlank() || voiceDraft != null))
     val showPlus = !recording && voiceDraft == null
     // The scaffold's safe-drawing and ime insets keep this row above the gesture bar and the keyboard.
     Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth()) {
         if (quoting != null && !recording) {
-            QuoteCard(
+            ReplyBar(
                 quoted = quoting,
-                missing = false,
-                outgoing = false,
                 onClose = onCancelReply,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
             )
@@ -1662,7 +1794,7 @@ private fun Composer(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     when {
-                        recording -> VoiceRecordBar(recordMs, levels, recordCancel, recordLocked)
+                        recording -> VoiceRecordBar(recordMs, levels, recordCancel, recordLocked, recordPaused, onPauseRecording, onCancelRecording)
                         voiceDraft != null -> VoiceDraftBar(voiceDraft)
                         else -> ChatInputField(
                             text = text,
@@ -1671,6 +1803,7 @@ private fun Composer(
                             onKeyboardSend = onKeyboardSend,
                             onImage = onImage,
                             modifier = Modifier.fillMaxWidth(),
+                            focusTick = focusTick,
                         )
                     }
                 }
@@ -1719,7 +1852,7 @@ private fun Composer(
                 MicOrSend(
                     send = showSend,
                     locked = recordLocked,
-                    onSend = if (voiceDraft != null) onSendVoice else onSend,
+                    onSend = if (recording && recordLocked) onSendRecording else if (voiceDraft != null) onSendVoice else onSend,
                     onDown = down.value,
                     onDrag = drag.value,
                     onUp = up.value,
@@ -2046,15 +2179,7 @@ private fun RingIconButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.18f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            LuIcon(icon, contentDescription = description, tint = LdColors.onGlass, size = 20.dp)
-        }
+        LuIcon(icon, contentDescription = description, tint = LdColors.onGlass, size = 22.dp)
     }
 }
 

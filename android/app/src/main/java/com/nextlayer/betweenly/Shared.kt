@@ -57,6 +57,7 @@ object Shared {
         } else {
             ChatStore.updateJson(context, id, json)
         }
+        com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
         try {
             // DATA-FLOW: this record, padded and sealed, posted to my relay outbox. The relay stores ciphertext only.
             Outbox.send(context, json, wake)
@@ -71,10 +72,28 @@ object Shared {
         if (json.optString("f").isEmpty()) return
         val ts = json.optLong("ts", System.currentTimeMillis())
         val existing = ChatStore.get(context, id)
+        var event: NotifEvent? = null
         if (existing == null) {
             ChatStore.insert(context, ChatMessage(id, ts, outgoing = false, status = ChatStore.RECEIVED, json = json))
+            if (json.optInt("del") != 1) {
+                event = when (json.optString("f")) {
+                    "cd" -> NotifEvent.CountdownNew
+                    "xo", "dab" -> NotifEvent.GameStart
+                    "letter" -> NotifEvent.Letter
+                    else -> null
+                }
+            }
         } else if (ts > existing.json.optLong("ts", 0L)) {
             ChatStore.updateJson(context, id, json)
+            if (json.optInt("del") != 1) {
+                event = when (json.optString("f")) {
+                    "cd" -> NotifEvent.CountdownChanged
+                    "xo", "dab" -> NotifEvent.GameMove
+                    else -> null
+                }
+            }
         }
+        com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
+        if (event != null) ChatNotifications.onActivity(context, event)
     }
 }

@@ -60,6 +60,7 @@ Mailbox retention, all sealed types: `GET /box/{id}` deletes the queue. The queu
 | `draw` | Layer: `t`, `ts`, `fid`, `key`, `size`, `layer` = `shared`, `page`. Full drawing: same without `layer`. New page: `t`, `op` = `newpage`, `page`, `ts`. | The PNG is the file. New page is short. | Off | PNG ciphertext, 24 MB cap. New page has no file. | File: 7 days. Pointer: mailbox rules |
 | `music` | The JSON object Duet supplied. Betweenly requires `t` = `music` and refuses UTF-8 over 60,000 bytes. It does not add fields. | Rejected above 60,000 bytes, before padding. | On only when `op` is `invite`. Off for every other op. | None. Betweenly does not upload audio for this type. | Mailbox rules |
 | `plist` | The JSON object Duet supplied. Betweenly requires `t` = `plist` and the same 60,000 byte cap. | Same cap. | Off | None | Mailbox rules |
+| `bkkey` | `t`, `k` (base64 32-byte backup recovery key), `at` (when the key was made) | Short. | Off | None | Mailbox rules |
 
 These JSON types never leave the phone: chat `gone` (unsend tombstone), chat `note`, and the local keys `rx`, `mx`, `gal`.
 
@@ -103,6 +104,14 @@ A shared send uploads only that phone’s transparent layer. The composite stays
 
 Wallpaper `kind` `default` or `color` is a small sealed message. `image` also uploads a JPEG of at most 3 MB. The newest `ts` wins.
 
+### Moments, pins, layers, Dots and Boxes (0.4.0)
+
+- Moments photos, comments, hearts, archive and delete use the same encrypted chat records as before (`fr` photo, `fcom` comment, `react`, `farch`). Nothing new leaves the phone.
+- Pinned Moments (up to three) and pinned Activity tiles are stored in this phone's preferences only. The partner never sees them.
+- Drawing layers and photos placed on the canvas stay on this phone. A send still uploads one encrypted flat PNG of this phone's drawing; the layers are merged before it is sent. The widget reads the saved file on the phone.
+- Dots and Boxes is a shared record (`sd`, feature `dab`) with the line letters, the box owners and whose turn it is (about 60 characters), sealed like X and O.
+- A new chat message now also shows a notice while the app is open on another tab. It is a local notice built from the message already on the phone.
+
 ### Duet and listen together
 
 Betweenly does not play songs and does not read the on-phone library. Duet is a separate app. It binds locally to `MusicBridgeService`. That binder is not a network call.
@@ -138,3 +147,72 @@ See the table in [README.md](README.md#data-at-rest). In short: the session and 
 - `android/`: the only phone code that touches GPS, the network, and storage.
 - `scripts/release.sh`: a developer uploads the public APK. Phones do not run it.
 - `ui/PrivacyScreen.kt`: a short in-app summary. It does not list chat, files, or the 7-day file TTL. This file is the exhaustive one.
+
+## In-app video player (0.4.3)
+
+Playing a chat video decrypts it into the app's private cache (`cache/chat-open`) so the system VideoView can read it. Nothing leaves the phone. The file is deleted when the player closes, and the folder is also wiped on unpair. "Open in another app" is the only path that hands the file to another app, and only when you tap it.
+
+## Notification reply and mute (0.4.4)
+
+The Reply button on a message notice sends your text as an ordinary chat message through the same encrypted path as typing in the chat (see ChatController). The receiver is not exported. Mute is two timestamps in a private preferences file on this phone (`notice_mute`); nothing is sent to the relay or your partner, and it cannot be set longer than 6 hours ahead. The Ring alarm is never muted.
+
+## Lock screen (0.4.5)
+
+The app is not allowed to show over the lock screen or turn the screen on, except while the Ring alarm is sounding on this phone (so it can be stopped). It is put back behind the lock screen when the alarm ends. No data moves.
+
+## App lock (0.5.0)
+
+Nothing leaves the phone. The PIN is never stored: only a salted PBKDF2 hash that is also signed with a key in the Android Keystore (it cannot be exported, so copying the file off the phone does not allow offline guessing). The wrong-try counters and block timers are saved in a private preferences file (`app_lock`) and use the phone's running clock, so closing the app or changing the date does not reset a block. Fingerprint uses Android's own prompt: the app only learns "matched" or "not", never the fingerprint. While locked, the app hides its picture in the recent-apps list (and blocks screenshots on Android 12 and older). Notices, the widget, and a notification Reply still work while locked; they do not open the app.
+
+## Emoji styles (0.5.1)
+
+Nothing is downloaded until you tap Download in Settings > Emoji style. That makes one HTTPS request to GitHub for a public font file (no account, no id, nothing about you). The file is checked against a fixed SHA-256 in the code; a mismatch is thrown away. It is stored in the app's private files and used only to draw emoji inside the app. Delete removes it.
+
+## Forgot PIN (0.5.2)
+
+"Forgot PIN?" sends your partner one small encrypted message with a random request id, plus an empty wake ping, like any other message. Their answer (yes or no, with the same id) comes back the same way. The PIN is never sent and your partner never learns it; approval simply deletes the PIN on your phone. The answer is accepted only if you have a request waiting with that exact id, less than an hour old, and only once. Only your partner can answer, because only they hold the chat keys. The prompt on their phone makes them type a sentence with your name before Approve works.
+
+## Encrypted backup (0.6.0)
+
+A backup is one file made on the phone and saved where the person chooses (Drive, a PC, a memory stick, or a folder for the automatic mode). The app uses Android's own file picker, so it gets no Google account, uses no Google library, and sends the file nowhere itself.
+
+- **What it holds:** chat messages and their photos, videos and files, saved drawings, the chat wallpaper and app background, the person's own settings (name, photo, looks, bubble colors, notice wording) and the pet. **It never holds:** the pairing keys or session, the location, the app-lock PIN, or any Keystore key. A stolen file cannot act as you.
+- **How it is locked:** the phone makes one random 256-bit recovery key and shows it as 24 words (made-up four-letter words, with a check byte so a typo is caught). Each file is sealed in 1 MiB chunks with AES-256-GCM. The chunk key and nonce prefix come from HKDF-SHA256 over the recovery key and a fresh random 16-byte salt, so every file has its own key although the words never change. A chunk's authenticated data says whether it is the last one, so a cut, reordered or extended file fails to open. The data is padded to a whole MiB. The file name is neutral (`backup-<date>.dat`), and the file has no readable header.
+- **What a cloud sees:** that a file exists, its size (to the nearest MiB), its date and its name. It cannot read the contents without the 24 words.
+- **The words:** kept on the phone wrapped by the Keystore, and sent once per pairing to the partner as a `bkkey` message (encrypted like all chat traffic) so either of you can show them again. The relay sees only ciphertext. If both phones make a key at once, the older one wins on both.
+- **Restore:** pick the file, type the 24 words. The whole file is checked before anything on the phone changes, then the missing messages, files and drawings are added (nothing already on the phone is replaced). The restore needs a paired phone; a new phone pairs first.
+- **A new partner phone:** "Partner has a new phone" drops the old session but keeps the chat, files, drawings and pet on that phone, then pairs again with a new code.
+- **Automatic backup:** an alarm around 2:30 am starts a job that waits for the charger and writes to the chosen folder, keeping the last 3 files. Reminders (manual mode, or if the automatic save fails): a quiet notice after 2, 5 and 7 days, then every 7 days. Both are local; nothing is sent.
+
+## Moving sticker and GIF previews (0.6.1)
+
+The sticker search grid now also downloads the small animated version of each sticker on screen (up to about 160 KB) from the sticker service, in addition to the still picture. The request is the same kind as before (an image URL on the service's server) and carries no message, name or key. GIF previews reuse the file already downloaded.
+
+## Share to Betweenly and reels (0.7.0)
+
+- **Share button:** Betweenly is a target of Android's Share sheet for text and links (`ShareActivity`, no screen). A shared link or text is sent to the partner exactly like something typed: one encrypted `link` or `chat` message plus a wake ping. Nothing else leaves the phone. The partner can also appear as a direct target in the Share row (a local shortcut, never sent anywhere).
+- **Reels:** an Instagram reel/post or TikTok link is recognised from its address on both phones, so there is no new message type. Before sending, the tracking part after `?` (share id, device id) is removed, so the link says nothing about who shared it from which phone.
+- **Preview:** the sender's phone builds the card. For TikTok it asks `tiktok.com/oembed` about that one link and downloads the cover picture. For Instagram it fetches the page as a link-preview fetcher (`facebookexternalhit` user agent), because Instagram shows the title and picture only to those. Only the sender's IP address touches Instagram or TikTok. The partner's phone contacts nothing; it receives the title, caption and a small JPEG inside the encrypted message. If the service refuses, the card has no picture.
+- **Opening:** tapping a card opens the link; Android hands it to the Instagram or TikTok app if installed.
+- **Settings (local only):** "Reels in their own tab" (reels are filtered out of the chat and shown in a Reels tab; the bottom bar then shows icons only) and "Reel notifications" (mutes only reel notices). A reel notice has its own channel and follows the message wording setting.
+
+
+## Drawing comments, seen and typing notices (0.8.0)
+
+- **Drawing comments:** a comment on the shared page is one small encrypted `dcom` message (`k` = page, `id`, `ts`, `text`) plus a wake ping, like a chat message; clearing a layer sends `dcom` with `op` = `clear` and the page number, no text. A new page removes the old page's comments on each phone by itself. Comments on a saved drawing are private notes kept on this phone only; they are removed when the drawing is deleted. Not included in backups.
+- **Notice preferences:** when "Seen notifications" or "Typing notifications" is turned on or off, one encrypted `nprefs` message (`sn`, `tn`: two yes/no values) tells the partner's phone whether to wake this phone for those signals. Nothing is sent while both are off and never were on.
+- **Seen notifications (off by default):** with it on, your partner's phone sends the usual seen receipt with an empty wake ping, at most once a minute. This phone shows one notice, at most once a minute, only while the chat is not open.
+- **Typing notifications (off by default):** with it on, your partner's phone sends the first "typing" signal of a typing spell with an empty wake ping (at most one every 30 seconds) even if you were not recently active, and this phone shows a quiet "typing" notice for up to 15 seconds while the app is in the background. Both switches cost the other phone a little battery, which the settings text says.
+- **Share ranking:** after a share, the app tells Android its partner shortcut was used (a local call), so Android can list Betweenly higher in the Share sheet over time.
+
+## Game chat (0.8.3)
+
+The small chat under X and O and under Dots and Boxes is now kept on this phone for each game (up to 100 lines, sealed with the Keystore key) so it is still there when you come back, and removed when the pair is removed. It is shown only on that game's screen, not in the main chat, and not in backups. Each line is one encrypted `gc` message (`g` = game, `x` = text, up to 200 characters) to the partner, no wake ping. The centred "new game" bubbles are made on each phone by itself; nothing is sent for them.
+
+## Battery refresh (0.8.4)
+
+Tapping the battery card on the Location page sends one encrypted `batreq` message (no content) with an empty wake ping, at most once every 20 seconds. Your partner's phone answers with its usual encrypted battery message, at most once every 30 seconds, and shows no notification.
+
+## Live kiss (0.9.0)
+
+The Touch screen has a Kiss mode. While you hold the heart it sends encrypted `kiss` messages (`on` = true, with an empty wake ping on the first one, then a keep-alive about every 1.5 seconds) and one with `on` = false when you let go. They carry no content. Your partner's phone buzzes for a few seconds on each `on` and stops by itself if the signal stops. The Touch screen refreshes the inbox every second while it is open.
