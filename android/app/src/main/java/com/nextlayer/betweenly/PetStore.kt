@@ -125,7 +125,7 @@ object PetStore {
     private const val OUTFIT = "outfit"
     private const val PET_NAME = "pet_name"
 
-    /** The shared pet's look: skin 0 bunny / 1 kitten, and one accessory id (or -1) per slot. */
+    /** One pet's look: skin 0 bunny / 1 kitten, and one accessory id (or -1) per slot. */
     data class Look(val skin: Int, val outfit: List<Int>, val name: String = "")
 
     private fun parseOutfit(text: String?): List<Int> {
@@ -180,15 +180,31 @@ object PetStore {
         return save(context, cur.copy(name = clean))
     }
 
-    /** The partner's look, applied when it is newer than mine. */
+    private const val P_SKIN = "p_skin"
+    private const val P_TS = "p_ts"
+    private const val P_OUTFIT = "p_outfit"
+    private const val P_NAME = "p_name"
+
+    /** The partner's own pet. Until they send it, it shows the other animal from mine. */
+    fun partnerLook(context: Context): Look {
+        val p = prefs(context)
+        val fallback = 1 - look(context).skin
+        return Look(
+            p.getInt(P_SKIN, fallback).coerceIn(0, 1),
+            parseOutfit(p.getString(P_OUTFIT, "")),
+            p.getString(P_NAME, "") ?: "",
+        )
+    }
+
+    /** The partner's look, applied when it is newer than the one I already have. Each of us keeps our own pet. */
     fun applyRemote(context: Context, skin: Int, outfit: String?, name: String?, ts: Long) {
         val p = prefs(context)
-        if (ts <= p.getLong(SKIN_TS, 0L)) return
+        if (ts <= p.getLong(P_TS, 0L)) return
         p.edit()
-            .putInt(SKIN, skin.coerceIn(0, 1))
-            .putString(OUTFIT, parseOutfit(outfit).joinToString(","))
-            .putString(PET_NAME, (name ?: "").trim().take(20))
-            .putLong(SKIN_TS, ts)
+            .putInt(P_SKIN, skin.coerceIn(0, 1))
+            .putString(P_OUTFIT, parseOutfit(outfit).joinToString(","))
+            .putString(P_NAME, (name ?: "").trim().take(20))
+            .putLong(P_TS, ts)
             .apply()
         rev.value = rev.value + 1
     }
@@ -196,7 +212,8 @@ object PetStore {
     /** The current look as the encrypted partner message. */
     fun message(context: Context, ts: Long): org.json.JSONObject {
         val l = look(context)
-        return Msg.pet(l.skin, l.outfit.joinToString(","), l.name, ts)
+        val stamp = if (ts > 0L) ts else maxOf(1L, prefs(context).getLong(SKIN_TS, 1L))
+        return Msg.pet(l.skin, l.outfit.joinToString(","), l.name, stamp)
     }
 
     /** Clears the pet when the pair is removed. */

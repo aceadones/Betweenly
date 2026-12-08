@@ -268,17 +268,31 @@ private fun PetMedia(streak: Int, skinRev: Int = 0) {
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(Color(0xFFFFE3E7), Color(0xFFFFB7C2)))),
     ) {
-        val skin = com.nextlayer.betweenly.PetStore.skin(androidx.compose.ui.platform.LocalContext.current)
-        androidx.compose.foundation.Image(
-            painter = androidx.compose.ui.res.painterResource(petRes(skin, petIsSad(com.nextlayer.betweenly.PetStore.state(androidx.compose.ui.platform.LocalContext.current)))),
-            contentDescription = null,
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxHeight(0.86f),
-        )
+        val petCtx = androidx.compose.ui.platform.LocalContext.current
+        val skin = com.nextlayer.betweenly.PetStore.skin(petCtx)
+        val partnerSkin = com.nextlayer.betweenly.PetStore.partnerLook(petCtx).skin
+        val sadNow = petIsSad(com.nextlayer.betweenly.PetStore.state(petCtx))
+        Row(
+            Modifier.align(Alignment.BottomCenter).fillMaxHeight(0.8f),
+            horizontalArrangement = Arrangement.spacedBy((-6).dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(petRes(skin, sadNow)),
+                contentDescription = null,
+                modifier = Modifier.fillMaxHeight(),
+            )
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(petRes(partnerSkin, sadNow)),
+                contentDescription = null,
+                modifier = Modifier.fillMaxHeight(),
+            )
+        }
         Row(
             Modifier.align(Alignment.TopEnd).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Flame(lit = streak > 0, modifier = Modifier.size(24.dp))
+            Flame(lit = streak > 0, modifier = Modifier.size(24.dp), streak = streak)
             if (streak > 0) {
                 Text(
                     "$streak",

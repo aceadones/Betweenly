@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.imageResource
@@ -104,26 +105,24 @@ fun PetScreen(onBack: () -> Unit) {
             val look = remember(rev) { PetStore.look(context) }
             val skin = look.skin
             val scope = rememberCoroutineScope()
-            Box(Modifier.fillMaxWidth().padding(horizontal = 60.dp)) {
+            val partnerLook = remember(rev) { PetStore.partnerLook(context) }
+            // Tell the partner my pet once, so they can see it next to theirs.
+            LaunchedEffect(Unit) {
+                // DATA-FLOW: my pet's look and name, encrypted, to the partner via the relay.
+                com.nextlayer.betweenly.Outbox.send(context, PetStore.message(context, 0L))
+            }
+            Box(Modifier.fillMaxWidth()) {
+                PetPair(
+                    mine = look,
+                    theirs = partnerLook,
+                    sad = petIsSad(state),
+                    myLabel = look.name.ifBlank { me.ifBlank { stringResource(R.string.pet_name) } },
+                    theirLabel = partnerLook.name.ifBlank { partner.ifBlank { stringResource(R.string.pet_name) } },
+                )
                 StreakBadge(
                     state.streak,
-                    Modifier.align(Alignment.TopEnd).padding(top = 4.dp),
+                    Modifier.align(Alignment.TopCenter).padding(top = 0.dp),
                 )
-                key(skin) {
-                    Pet(
-                        sad = petIsSad(state),
-                        res = petRes(skin, petIsSad(state)),
-                        eyes = if (skin == 0) {
-                            listOf(Offset(0.339f, 0.434f), Offset(0.690f, 0.434f))
-                        } else {
-                            listOf(Offset(0.325f, 0.327f), Offset(0.689f, 0.328f))
-                        },
-                        eyeRadius = 0.085f,
-                        label = look.name.ifBlank { stringResource(R.string.pet_name) },
-                        phase = 0f,
-                        look = look,
-                    )
-                }
             }
             Text(
                 stringResource(R.string.pet_choose),
@@ -253,7 +252,7 @@ private fun StreakCard(state: PetStore.State, partner: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Flame(lit = state.streak > 0, modifier = Modifier.size(56.dp))
+        Flame(lit = state.streak > 0, modifier = Modifier.size(56.dp), streak = state.streak)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (state.restorable > 0) {
                 Text(
@@ -294,9 +293,57 @@ private fun StreakCard(state: PetStore.State, partner: String) {
     }
 }
 
+/** The three layers of a flame and its glow. */
+private class FlameTone(val outer: List<Color>, val mid: List<Color>, val core: List<Color>, val glow: Color)
+
+/** The fire changes colour every 10 days of streak: orange, red, pink, purple, blue, teal, green, then gold-white. */
+private fun flameTone(streak: Int): FlameTone = when ((streak.coerceAtLeast(0) / 10) % 8) {
+    0 -> FlameTone(
+        listOf(Color(0xFFE5282A), Color(0xFFFF6A00), Color(0xFFFF9A00)),
+        listOf(Color(0xFFFF8A00), Color(0xFFFFC21F), Color(0xFFFFD84D)),
+        listOf(Color(0xFFFFE27A), Color(0xFFFFF7D6)), Color(0x66FF8A00),
+    )
+    1 -> FlameTone(
+        listOf(Color(0xFF8E0B1B), Color(0xFFD7152B), Color(0xFFFF3B30)),
+        listOf(Color(0xFFE5282A), Color(0xFFFF5A3C), Color(0xFFFF8A5B)),
+        listOf(Color(0xFFFFB199), Color(0xFFFFE3D8)), Color(0x66E5282A),
+    )
+    2 -> FlameTone(
+        listOf(Color(0xFFB3125F), Color(0xFFE8317F), Color(0xFFFF6FA9)),
+        listOf(Color(0xFFFF4F97), Color(0xFFFF8FBF), Color(0xFFFFB3D2)),
+        listOf(Color(0xFFFFD3E5), Color(0xFFFFF1F7)), Color(0x66FF4F97),
+    )
+    3 -> FlameTone(
+        listOf(Color(0xFF4B1A9E), Color(0xFF7B3FE4), Color(0xFFA777FF)),
+        listOf(Color(0xFF8E5BFF), Color(0xFFB896FF), Color(0xFFD3BEFF)),
+        listOf(Color(0xFFE6DAFF), Color(0xFFF7F2FF)), Color(0x667B3FE4),
+    )
+    4 -> FlameTone(
+        listOf(Color(0xFF0B3DB8), Color(0xFF1F6BFF), Color(0xFF5BA0FF)),
+        listOf(Color(0xFF3A86FF), Color(0xFF7DB4FF), Color(0xFFAECFFF)),
+        listOf(Color(0xFFD3E6FF), Color(0xFFF2F8FF)), Color(0x661F6BFF),
+    )
+    5 -> FlameTone(
+        listOf(Color(0xFF00707A), Color(0xFF00B3B8), Color(0xFF3FE0D6)),
+        listOf(Color(0xFF16C9C0), Color(0xFF6BEBE0), Color(0xFFA6F5EC)),
+        listOf(Color(0xFFD2FBF6), Color(0xFFF1FFFD)), Color(0x6600B3B8),
+    )
+    6 -> FlameTone(
+        listOf(Color(0xFF0F6B2E), Color(0xFF1FB455), Color(0xFF6BE08A)),
+        listOf(Color(0xFF34D06A), Color(0xFF8BEFA6), Color(0xFFBDF7CC)),
+        listOf(Color(0xFFDDFBE5), Color(0xFFF4FFF7)), Color(0x661FB455),
+    )
+    else -> FlameTone(
+        listOf(Color(0xFFC79200), Color(0xFFFFC72C), Color(0xFFFFE27A)),
+        listOf(Color(0xFFFFD84D), Color(0xFFFFF0A3), Color(0xFFFFF8CC)),
+        listOf(Color(0xFFFFFFFF), Color(0xFFFFFDF2)), Color(0x66FFD84D),
+    )
+}
+
 /** A flame drawn with gradients. Lit when a streak is alive, grey when it is not. */
 @Composable
-fun Flame(lit: Boolean, modifier: Modifier = Modifier) {
+fun Flame(lit: Boolean, modifier: Modifier = Modifier, streak: Int = 0) {
+    val tone = flameTone(streak)
     val flicker = if (lit && Motion.enabled) {
         val t = rememberInfiniteTransition(label = "flame")
         val v by t.animateFloat(
@@ -320,7 +367,7 @@ fun Flame(lit: Boolean, modifier: Modifier = Modifier) {
         if (lit) {
             drawCircle(
                 Brush.radialGradient(
-                    listOf(Color(0x66FF8A00), Color.Transparent),
+                    listOf(tone.glow, Color.Transparent),
                     center = Offset(w / 2f, h * 0.66f),
                     radius = w * 0.7f,
                 ),
@@ -357,13 +404,102 @@ fun Flame(lit: Boolean, modifier: Modifier = Modifier) {
             close()
         }
         if (lit) {
-            flame(outer, Brush.verticalGradient(listOf(Color(0xFFE5282A), Color(0xFFFF6A00), Color(0xFFFF9A00))))
-            flame(mid, Brush.verticalGradient(listOf(Color(0xFFFF8A00), Color(0xFFFFC21F), Color(0xFFFFD84D))))
-            flame(core, Brush.verticalGradient(listOf(Color(0xFFFFE27A), Color(0xFFFFF7D6))))
+            flame(outer, Brush.verticalGradient(tone.outer))
+            flame(mid, Brush.verticalGradient(tone.mid))
+            flame(core, Brush.verticalGradient(tone.core))
         } else {
             flame(outer, Brush.verticalGradient(listOf(Color(0xFF9B8F95), Color(0xFFB9AEB3))))
             flame(mid, Brush.verticalGradient(listOf(Color(0xFFB9AEB3), Color(0xFFCFC6CA))))
             flame(core, Brush.verticalGradient(listOf(Color(0xFFD9D2D5), Color(0xFFEDE8EA))))
+        }
+    }
+}
+
+private fun eyesFor(skin: Int): List<Offset> =
+    if (skin == 0) listOf(Offset(0.339f, 0.434f), Offset(0.690f, 0.434f)) else listOf(Offset(0.325f, 0.327f), Offset(0.689f, 0.328f))
+
+/**
+ * My pet and my partner's side by side. When nothing is happening they lean toward each other
+ * now and then and send up a few hearts.
+ */
+@Composable
+private fun PetPair(
+    mine: PetStore.Look,
+    theirs: PetStore.Look,
+    sad: Boolean,
+    myLabel: String,
+    theirLabel: String,
+) {
+    val lean = remember { Animatable(0f) }
+    val hearts = remember { List(3) { Animatable(0f) } }
+    LaunchedEffect(Motion.enabled, sad) {
+        if (!Motion.enabled || sad) return@LaunchedEffect
+        while (true) {
+            delay(Random.nextLong(5000, 9000))
+            lean.animateTo(1f, tween(450, easing = Motion.easeOut))
+            hearts.forEachIndexed { i, h ->
+                launch {
+                    delay(i * 200L)
+                    h.snapTo(0f)
+                    h.animateTo(1f, tween(1200, easing = Motion.easeOut))
+                }
+            }
+            delay(1000)
+            lean.animateTo(0f, tween(520, easing = Motion.easeInOut))
+        }
+    }
+    Box(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.weight(1f)) {
+                key(mine.skin) {
+                    Pet(
+                        sad = sad,
+                        res = petRes(mine.skin, sad),
+                        eyes = eyesFor(mine.skin),
+                        eyeRadius = 0.085f,
+                        label = myLabel,
+                        phase = 0f,
+                        look = mine,
+                        lean = { lean.value },
+                        leanDir = 1,
+                        height = 170.dp,
+                    )
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                key(theirs.skin) {
+                    Pet(
+                        sad = sad,
+                        res = petRes(theirs.skin, sad),
+                        eyes = eyesFor(theirs.skin),
+                        eyeRadius = 0.085f,
+                        label = theirLabel,
+                        phase = 0.5f,
+                        look = theirs,
+                        lean = { lean.value },
+                        leanDir = -1,
+                        height = 170.dp,
+                    )
+                }
+            }
+        }
+        hearts.forEachIndexed { i, h ->
+            val p = h.value
+            if (p in 0.001f..0.999f) {
+                Text(
+                    "❤",
+                    color = LdColors.primary.copy(alpha = 1f - p),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .graphicsLayer {
+                            translationY = 90.dp.toPx() - p * 70.dp.toPx()
+                            translationX = (i - 1) * 14.dp.toPx() + sin(p * PI.toFloat() * 2f + i) * 8.dp.toPx()
+                            scaleX = 0.7f + 0.5f * p
+                            scaleY = 0.7f + 0.5f * p
+                        },
+                    style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
+                )
+            }
         }
     }
 }
@@ -382,6 +518,9 @@ private fun Pet(
     label: String,
     phase: Float,
     look: PetStore.Look,
+    lean: () -> Float = { 0f },
+    leanDir: Int = 0,
+    height: androidx.compose.ui.unit.Dp = 210.dp,
 ) {
     val image = ImageBitmap.imageResource(res)
     val worn = wornItems(look)
@@ -439,7 +578,7 @@ private fun Pet(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(220.dp),
+                .height(height + 10.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
             val colors = remember(image) {
@@ -453,14 +592,14 @@ private fun Pet(
             Canvas(
                 Modifier
                     .fillMaxWidth()
-                    .height(210.dp)
+                    .height(height)
                     .graphicsLayer {
                         val b = 0.025f * breathe
                         scaleX = 1f - b * 0.5f
                         scaleY = 1f + b
-                        translationX = shiver * 2.dp.toPx()
+                        translationX = shiver * 2.dp.toPx() + lean() * leanDir * 12.dp.toPx()
                         translationY = -hop.value * 26.dp.toPx()
-                        rotationZ = tilt.value
+                        rotationZ = tilt.value + lean() * leanDir * 7f
                         transformOrigin = TransformOrigin(0.5f, 1f)
                     }
                     .clickable(
@@ -535,13 +674,17 @@ fun PetOverlay(onOpen: () -> Unit) {
     val scope = rememberCoroutineScope()
     val petRevO by PetStore.changes.collectAsState()
     val skinO = remember(petRevO) { PetStore.skin(context) }
+    val partnerSkinO = remember(petRevO) { PetStore.partnerLook(context).skin }
     val sadO = petIsSad(PetStore.state(context))
     val image = ImageBitmap.imageResource(petRes(skinO, sadO))
+    val imageP = ImageBitmap.imageResource(petRes(partnerSkinO, sadO))
     val wornO = wornItems(PetStore.look(context))
+    val wornP = wornItems(PetStore.partnerLook(context))
     val density = androidx.compose.ui.platform.LocalDensity.current
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-        val petW = 64.dp
-        val petH = 64.dp * (image.height.toFloat() / image.width.toFloat())
+        // Both pets sit side by side: mine on the left, my partner's on the right.
+        val petW = 112.dp
+        val petH = 54.dp * maxOf(image.height.toFloat() / image.width.toFloat(), imageP.height.toFloat() / imageP.width.toFloat())
         val wPx = with(density) { maxWidth.toPx() }
         val hPx = with(density) { maxHeight.toPx() }
         val pw = with(density) { petW.toPx() }
@@ -607,8 +750,33 @@ fun PetOverlay(onOpen: () -> Unit) {
                 ),
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                drawImage(image, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
-                if (!sadO) drawOutfit(wornO, skinO, 0f, size.width, size.height)
+                val each = size.width * 0.47f
+                val hMine = each * image.height / image.width
+                val hTheirs = each * imageP.height / imageP.width
+                translate(0f, size.height - hMine) {
+                    drawImage(image, dstSize = IntSize(each.toInt(), hMine.toInt()))
+                    if (!sadO) drawOutfit(wornO, skinO, 0f, each, hMine)
+                }
+                translate(size.width - each, size.height - hTheirs) {
+                    drawImage(imageP, dstSize = IntSize(each.toInt(), hTheirs.toInt()))
+                    if (!sadO) drawOutfit(wornP, partnerSkinO, 0f, each, hTheirs)
+                }
+            }
+            if (!sadO) {
+                // Idle love: a small heart that pulses between the two.
+                Text(
+                    "❤",
+                    color = LdColors.primary,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .graphicsLayer {
+                            val k = 0.75f + 0.35f * breathe
+                            scaleX = k
+                            scaleY = k
+                            alpha = 0.55f + 0.45f * breathe
+                        },
+                    style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                )
             }
             val streakNow = PetStore.state(context).streak
             StreakBadge(
@@ -631,7 +799,7 @@ fun StreakBadge(streak: Int, modifier: Modifier = Modifier, small: Boolean = fal
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Flame(lit = true, modifier = Modifier.size(if (small) 16.dp else 24.dp))
+        Flame(lit = true, modifier = Modifier.size(if (small) 16.dp else 24.dp), streak = streak)
         Text(
             "$streak",
             style = if (small) {
@@ -685,7 +853,9 @@ private fun spotFor(item: PetItem, skin: Int): Spot {
         1 -> Spot(0.50f, if (bunny) 0.27f else 0.15f, 0.36f)
         2 -> Spot(0.50f, if (bunny) 0.27f else 0.15f, 0.40f)
         3 -> Spot(0.52f, if (bunny) 0.30f else 0.18f, 0.46f)
-        4, 5 -> Spot(0.515f, if (bunny) 0.434f else 0.327f, 0.58f)
+        // Wide enough that the two lenses sit over the two eyes.
+        4 -> Spot(if (bunny) 0.515f else 0.507f, if (bunny) 0.434f else 0.327f, if (bunny) 0.69f else 0.71f)
+        5 -> Spot(if (bunny) 0.515f else 0.507f, if (bunny) 0.438f else 0.331f, if (bunny) 0.72f else 0.745f)
         6 -> Spot(0.50f, if (bunny) 0.64f else 0.61f, 0.26f)
         7 -> Spot(0.50f, if (bunny) 0.66f else 0.63f, 0.52f)
         else -> Spot(0.74f, if (bunny) 0.78f else 0.72f, 0.52f, -18f)
