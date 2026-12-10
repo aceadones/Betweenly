@@ -23,8 +23,24 @@ object AppScope {
  * may register with Google; see [Fcm].
  */
 class App : Application() {
+    companion object {
+        /** A screen that was open when the app last died (crash or freeze). Never reopened on the next start. */
+        @Volatile var suspectScreen: String? = null
+        private const val GUARD = "screen_guard"
+
+        /** Remembers the screen while it is open; cleared when the user leaves it. */
+        fun guardScreen(context: android.content.Context, name: String?) {
+            context.applicationContext.getSharedPreferences(GUARD, MODE_PRIVATE).edit().apply {
+                if (name == null) remove("open") else putString("open", name)
+            }.apply()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        val guard = getSharedPreferences(GUARD, MODE_PRIVATE)
+        suspectScreen = guard.getString("open", null)
+        guard.edit().remove("open").apply()
         ProblemReport.install(this)
         Fcm.init(this)
         if (Store.isPaired(this) && Store.shareOn(this)) {

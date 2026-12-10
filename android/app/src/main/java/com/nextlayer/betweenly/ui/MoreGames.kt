@@ -106,7 +106,11 @@ fun ConnectFourScreen(onBack: () -> Unit) {
         GameChat.openKey = "c4"
         onDispose { GameChat.openKey = null }
     }
-    LaunchedEffect(game?.id) { GameChat.noteGame(context, "c4", game?.id, game?.mine == true, her) }
+    LaunchedEffect(game?.id) {
+        val gid = game?.id
+        val mine = game?.mine == true
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GameChat.noteGame(context, "c4", gid, mine, her) }
+    }
 
     val p = pending
     val usePending = p != null && p.ts > (game?.ts ?: 0L)
@@ -258,7 +262,11 @@ fun HangmanScreen(onBack: () -> Unit) {
         GameChat.openKey = "hang"
         onDispose { GameChat.openKey = null }
     }
-    LaunchedEffect(game?.id) { GameChat.noteGame(context, "hang", game?.id, game?.mine == true, her) }
+    LaunchedEffect(game?.id) {
+        val gid = game?.id
+        val mine = game?.mine == true
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GameChat.noteGame(context, "hang", gid, mine, her) }
+    }
 
     val p = pending
     val usePending = p != null && p.ts > (game?.ts ?: 0L)

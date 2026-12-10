@@ -225,8 +225,17 @@ private fun Root(startOpen: String?) {
     var screenName by rememberSaveable { mutableStateOf(initial.screen.name) }
     var tabName by rememberSaveable { mutableStateOf(initial.tab.name) }
     var privacyFrom by rememberSaveable { mutableStateOf(Screen.Onboarding.name) }
-    val screen = screenName.toScreen()
+    // If the app died while a game was open, do not open that game again. Go to the main screen.
+    val screen = (if (screenName == App.suspectScreen) Screen.Main.name else screenName).toScreen()
     val tab = tabName.toTab()
+    LaunchedEffect(Unit) {
+        if (screenName == App.suspectScreen) screenName = Screen.Main.name
+        App.suspectScreen = null
+    }
+    LaunchedEffect(screenName) {
+        val risky = screenName in setOf(Screen.Game.name, Screen.DotsBoxes.name, Screen.ConnectFour.name, Screen.Hangman.name)
+        App.guardScreen(context, if (risky) screenName else null)
+    }
 
     fun openFeature(target: Screen) {
         screenName = target.name
