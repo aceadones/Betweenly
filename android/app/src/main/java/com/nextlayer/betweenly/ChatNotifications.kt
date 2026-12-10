@@ -193,6 +193,23 @@ object ChatNotifications {
         )
     }
 
+    /** Silent notice that my partner asked for a speed alert. Nothing is reported until I allow it. */
+    fun onSpeedRequest(context: Context) {
+        val copy = notificationText(context, event = NotifEvent.SpeedAsk, sender = Store.partnerName(context), detail = "")
+        post(
+            context = context,
+            channelId = "speed",
+            channelName = R.string.channel_speed,
+            channelDesc = R.string.notif_channel_speed_desc,
+            notificationId = 1010 + NotifEvent.SpeedAsk.ordinal,
+            copy = copy,
+            open = "track",
+            requestCode = 40 + NotifEvent.SpeedAsk.ordinal,
+            alertEveryTime = false,
+            importance = NotificationManager.IMPORTANCE_LOW,
+        )
+    }
+
     fun onActivity(context: Context, event: NotifEvent, detail: String = "", open: String = "activity") {
         if (AppState.foreground) return
         val copy = notificationText(context, event = event, sender = Store.partnerName(context), detail = detail)

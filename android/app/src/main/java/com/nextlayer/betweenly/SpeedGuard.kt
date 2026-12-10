@@ -2,6 +2,8 @@ package com.nextlayer.betweenly
 
 import android.content.Context
 import android.location.Location
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -28,15 +30,60 @@ object SpeedGuard {
     /** The limit I set for my partner (km/h, 0 = off). Shown in the Track screen. */
     fun partnerLimit(context: Context): Int = prefs(context).getInt("for_partner", 0)
 
-    /** The limit my partner set for me. Checked on this phone. */
+    private val revFlow = MutableStateFlow(0)
+
+    /** Changes whenever a request, an answer or a limit changes, so screens redraw. */
+    val changes: StateFlow<Int> = revFlow
+
+    private fun bump() { revFlow.value = revFlow.value + 1 }
+
+    /** The limit my partner set for me AND I allowed. Only this is ever checked or reported. */
     fun myLimit(context: Context): Int = prefs(context).getInt("for_me", 0)
+
+    /** A limit my partner asked for that I have not answered yet (0 = none). */
+    fun pendingLimit(context: Context): Int = prefs(context).getInt("pending", 0)
+
+    /** What my partner answered to my request: 1 allowed, 0 declined, -1 no answer yet. */
+    fun partnerAnswer(context: Context): Int = prefs(context).getInt("answer", -1)
+
+    /** I allow the request. Speed is reported only after this. */
+    fun allow(context: Context) {
+        val app = context.applicationContext
+        val v = pendingLimit(app)
+        if (v <= 0) return
+        prefs(app).edit().putInt("for_me", v).putInt("pending", 0).apply()
+        bump()
+        answer(app, true)
+    }
+
+    /** I decline, or I turn an allowed alert off. Nothing is reported afterwards. */
+    fun turnOff(context: Context) {
+        val app = context.applicationContext
+        prefs(app).edit().putInt("for_me", 0).putInt("pending", 0).apply()
+        overSince = 0L
+        bump()
+        answer(app, false)
+    }
+
+    private fun answer(app: Context, ok: Boolean) {
+        AppScope.scope.launch {
+            // DATA-FLOW: my yes or no to the speed request, encrypted, to my partner. No wake ping.
+            Outbox.send(app, JSONObject().put("t", "spdans").put("ok", if (ok) 1 else 0), wake = false)
+        }
+    }
+
+    fun onAnswer(context: Context, json: JSONObject) {
+        prefs(context).edit().putInt("answer", json.optInt("ok", 0)).apply()
+        bump()
+    }
 
     /** True when the limit I chose has reached the relay. False means the chip should say "not sent". */
     fun synced(context: Context): Boolean = prefs(context).getBoolean("synced", true)
 
     suspend fun setPartnerLimit(context: Context, kmh: Int): Boolean {
         val v = kmh.coerceIn(0, 300)
-        prefs(context).edit().putInt("for_partner", v).putBoolean("synced", false).apply()
+        prefs(context).edit().putInt("for_partner", v).putBoolean("synced", false).putInt("answer", -1).apply()
+        bump()
         return sendLimit(context, v)
     }
 
@@ -70,8 +117,18 @@ object SpeedGuard {
         prefs(context).edit().putInt("partner_kmh", kmh).apply()
     }
 
+    /** A limit from my partner is only a request. Nothing is measured or sent until I allow it. */
     fun onLimit(context: Context, json: JSONObject) {
-        prefs(context).edit().putInt("for_me", json.optInt("kmh", 0).coerceIn(0, 300)).apply()
+        val v = json.optInt("kmh", 0).coerceIn(0, 300)
+        val p = prefs(context)
+        if (v == 0) {
+            p.edit().putInt("for_me", 0).putInt("pending", 0).apply()
+            overSince = 0L
+        } else if (v != p.getInt("for_me", 0)) {
+            p.edit().putInt("pending", v).apply()
+            ChatNotifications.onSpeedRequest(context)
+        }
+        bump()
     }
 
     /** Called with each live fix on the phone that is moving. */
