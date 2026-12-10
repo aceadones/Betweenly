@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -204,6 +205,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     var rootWidth by remember { mutableIntStateOf(1) }
     var rootHeight by remember { mutableIntStateOf(1) }
     var dockTopRoot by remember { mutableFloatStateOf(Float.NaN) }
+    var paperRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var moreBottomRoot by remember { mutableFloatStateOf(0f) }
     var moreRightRoot by remember { mutableFloatStateOf(0f) }
     var wheelAt by remember { mutableStateOf<Offset?>(null) }
@@ -601,6 +603,14 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 if (rootHeight != h) rootHeight = h
             },
     ) {
+        // The page fills the whole screen behind the bars, so zooming is never cut off by a frame.
+        StudioPaper(
+            model = model,
+            partner = if (shared) partnerBmp else null,
+            enabled = drawingOn,
+            paper = paperRect,
+            modifier = Modifier.fillMaxSize(),
+        )
         Column(
             Modifier
                 .fillMaxSize()
@@ -648,7 +658,21 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             Box(
                 Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        val at = coords.positionInRoot()
+                        val w = coords.size.width.toFloat()
+                        val h = coords.size.height.toFloat()
+                        val side = minOf(w, h).coerceAtLeast(48f)
+                        val next = androidx.compose.ui.geometry.Rect(
+                            at.x - rootOrigin.x + (w - side) / 2f,
+                            at.y - rootOrigin.y + (h - side) / 2f,
+                            at.x - rootOrigin.x + (w + side) / 2f,
+                            at.y - rootOrigin.y + (h + side) / 2f,
+                        )
+                        val old = paperRect
+                        if (old == null || kotlin.math.abs(old.left - next.left) > 0.5f || kotlin.math.abs(old.top - next.top) > 0.5f || kotlin.math.abs(old.width - next.width) > 0.5f) paperRect = next
+                    },
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val side = minOf(maxWidth, maxHeight).coerceAtLeast(48.dp)
@@ -658,12 +682,6 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                             .size(side)
                             .align(Alignment.Center),
                     ) {
-                        StudioPaper(
-                            model = model,
-                            partner = if (shared) partnerBmp else null,
-                            enabled = drawingOn,
-                            modifier = Modifier.fillMaxSize(),
-                        )
                         DrewChipFade(
                             visible = shared && drewNow,
                             name = who,
@@ -726,6 +744,18 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             }
         }
 
+        if (model.floatImage == null) {
+            ColorButton(
+                color = Color(model.colorArgb),
+                highlighted = sheet == DrawSheet.Color,
+                description = stringResource(R.string.draw_color),
+                onPlace = { at, size -> placeTool(DrawSheet.Color, at, size) },
+                onClick = { toggleSheet(DrawSheet.Color) },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = scrimBottom + 14.dp),
+            )
+        }
         if (sheet != null) {
             Scrim(bottom = scrimBottom) {
                 focus.clearFocus()
@@ -1290,13 +1320,6 @@ private fun DockRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        ColorButton(
-            color = Color(model.colorArgb),
-            highlighted = sheet == DrawSheet.Color,
-            description = stringResource(R.string.draw_color),
-            onPlace = { at, size -> onPlace(DrawSheet.Color, at, size) },
-            onClick = { onTool(DrawSheet.Color) },
-        )
         ToolButton(
             icon = Lu.Brush,
             description = stringResource(R.string.draw_brush),
@@ -1361,12 +1384,13 @@ private fun ColorButton(
     description: String,
     onPlace: (Offset, IntSize) -> Unit,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .pressScale(interaction)
-            .size(48.dp)
+            .size(60.dp)
             .onGloballyPositioned { coords ->
                 onPlace(coords.positionInRoot(), IntSize(coords.size.width, coords.size.height))
             }
@@ -1378,12 +1402,15 @@ private fun ColorButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
+        // A dark outer ring and a white inner ring, so the button shows on any colour and any background.
         Box(
             Modifier
-                .size(if (highlighted) 40.dp else 36.dp)
+                .size(if (highlighted) 56.dp else 52.dp)
+                .shadow(8.dp, CircleShape)
                 .clip(CircleShape)
                 .background(color)
-                .border(if (highlighted) 3.dp else 2.dp, Color.White.copy(alpha = if (highlighted) 0.95f else 0.55f), CircleShape)
+                .border(3.dp, Color.White, CircleShape)
+                .border(1.dp, Color.Black.copy(alpha = 0.45f), CircleShape)
                 .semantics { contentDescription = description },
         )
     }

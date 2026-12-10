@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -48,30 +49,28 @@ internal fun StudioPaper(
     model: DrawingViewModel,
     partner: Bitmap?,
     enabled: Boolean,
+    paper: Rect?,
     modifier: Modifier = Modifier,
 ) {
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(LdRadius.card)
     val description = stringResource(R.string.draw_canvas_cd)
     val border = when (model.paper) {
         PaperKind.Dark -> Color.White.copy(alpha = 0.22f)
         else -> Color.Black.copy(alpha = 0.10f)
     }
-    val shadow = LdColors.colors.shadow
+    // The canvas is the whole screen, with no clip, so a zoomed page slides under the bars and buttons.
+    // [paper] is where the page sits when not zoomed.
     Canvas(
         modifier
-            .shadow(12.dp, shape, clip = false, ambientColor = shadow, spotColor = shadow)
-            .clip(shape)
-            .border(1.dp, border, shape)
             .semantics { contentDescription = description }
-            .pointerInput(enabled, model) {
-                if (!enabled || !model.canDraw()) return@pointerInput
+            .pointerInput(enabled, model, paper) {
+                if (!enabled || !model.canDraw() || paper == null) return@pointerInput
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val w = size.width.toFloat().coerceAtLeast(1f)
-                    val h = size.height.toFloat().coerceAtLeast(1f)
-                    val cx = w / 2f
-                    val cy = h / 2f
+                    val w = paper.width.coerceAtLeast(1f)
+                    val h = paper.height.coerceAtLeast(1f)
+                    val cx = paper.center.x
+                    val cy = paper.center.y
 
                     // Screen point to 0..1 of the paper, undoing the view.
                     fun toPaper(p: Offset): Offset {
@@ -81,8 +80,8 @@ internal fun StudioPaper(
                         val qy = p.y - cy - model.viewTy
                         val c = cos(-r)
                         val sn = sin(-r)
-                        val ux = (qx * c - qy * sn) / s + cx
-                        val uy = (qx * sn + qy * c) / s + cy
+                        val ux = (qx * c - qy * sn) / s + w / 2f
+                        val uy = (qx * sn + qy * c) / s + h / 2f
                         return Offset(ux / w, uy / h)
                     }
 
@@ -146,8 +145,8 @@ internal fun StudioPaper(
                                     val anchor = toPaper(oldC)
                                     val ns = (model.viewScale * zoom).coerceIn(0.4f, 8f)
                                     val nr = model.viewRot + turn
-                                    val ux = anchor.x * w - cx
-                                    val uy = anchor.y * h - cy
+                                    val ux = anchor.x * w - w / 2f
+                                    val uy = anchor.y * h - h / 2f
                                     val c = cos(nr)
                                     val sn = sin(nr)
                                     model.viewScale = ns
@@ -190,17 +189,19 @@ internal fun StudioPaper(
             .fillMaxSize(),
     ) {
         val frame = model.frame
-        if (frame < 0 || !model.canDraw()) return@Canvas
-        drawRect(Color.Gray.copy(alpha = 0.16f))
-        val cxp = size.width / 2f
-        val cyp = size.height / 2f
+        if (frame < 0 || !model.canDraw() || paper == null) return@Canvas
         val turned = model.viewRot * 180f / Math.PI.toFloat()
-        withTransform({
-            translate(model.viewTx, model.viewTy)
-            rotate(turned, Offset(cxp, cyp))
-            scale(model.viewScale, model.viewScale, Offset(cxp, cyp))
-        }) {
-            drawPaper(model, partner)
+        inset(paper.left, paper.top, size.width - paper.right, size.height - paper.bottom) {
+            val cxp = size.width / 2f
+            val cyp = size.height / 2f
+            withTransform({
+                translate(model.viewTx, model.viewTy)
+                rotate(turned, Offset(cxp, cyp))
+                scale(model.viewScale, model.viewScale, Offset(cxp, cyp))
+            }) {
+                drawPaper(model, partner)
+                drawRect(border, topLeft = Offset.Zero, size = size, style = Stroke(width = 1.dp.toPx() / model.viewScale))
+            }
         }
     }
 }
