@@ -660,17 +660,14 @@ fun PetOverlay(onOpen: () -> Unit) {
     val scope = rememberCoroutineScope()
     val petRevO by PetStore.changes.collectAsState()
     val skinO = remember(petRevO) { PetStore.skin(context) }
-    val partnerSkinO = remember(petRevO) { PetStore.partnerLook(context).skin }
     val sadO = petIsSad(PetStore.state(context))
     val image = ImageBitmap.imageResource(petRes(skinO, sadO))
-    val imageP = ImageBitmap.imageResource(petRes(partnerSkinO, sadO))
     val wornO = wornItems(PetStore.look(context))
-    val wornP = wornItems(PetStore.partnerLook(context))
     val density = androidx.compose.ui.platform.LocalDensity.current
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Both pets sit side by side: mine on the left, my partner's on the right.
-        val petW = 112.dp
-        val petH = 54.dp * maxOf(image.height.toFloat() / image.width.toFloat(), imageP.height.toFloat() / imageP.width.toFloat())
+        // Only my pet floats here. My partner's pet shows on the pet screen when this one is tapped.
+        val petW = 56.dp
+        val petH = 54.dp * (image.height.toFloat() / image.width.toFloat())
         val wPx = with(density) { maxWidth.toPx() }
         val hPx = with(density) { maxHeight.toPx() }
         val pw = with(density) { petW.toPx() }
@@ -736,35 +733,12 @@ fun PetOverlay(onOpen: () -> Unit) {
                 ),
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                val each = size.width * 0.47f
-                val hMine = each * image.height / image.width
-                val hTheirs = each * imageP.height / imageP.width
-                translate(0f, size.height - hMine) {
-                    drawOutfit(wornO, skinO, 0f, each, hMine, behind = true)
-                    drawImage(image, dstSize = IntSize(each.toInt(), hMine.toInt()))
-                    if (!sadO) drawOutfit(wornO, skinO, 0f, each, hMine)
+                val h = size.width * image.height / image.width
+                translate(0f, size.height - h) {
+                    drawOutfit(wornO, skinO, 0f, size.width, h, behind = true)
+                    drawImage(image, dstSize = IntSize(size.width.toInt(), h.toInt()))
+                    if (!sadO) drawOutfit(wornO, skinO, 0f, size.width, h)
                 }
-                translate(size.width - each, size.height - hTheirs) {
-                    drawOutfit(wornP, partnerSkinO, 0f, each, hTheirs, behind = true)
-                    drawImage(imageP, dstSize = IntSize(each.toInt(), hTheirs.toInt()))
-                    if (!sadO) drawOutfit(wornP, partnerSkinO, 0f, each, hTheirs)
-                }
-            }
-            if (!sadO) {
-                // Idle love: a small heart that pulses between the two.
-                Text(
-                    "❤",
-                    color = LdColors.primary,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .graphicsLayer {
-                            val k = 0.75f + 0.35f * breathe
-                            scaleX = k
-                            scaleY = k
-                            alpha = 0.55f + 0.45f * breathe
-                        },
-                    style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                )
             }
             val streakNow = PetStore.state(context).streak
             StreakBadge(
