@@ -31,11 +31,43 @@ object SpeedGuard {
     /** The limit my partner set for me. Checked on this phone. */
     fun myLimit(context: Context): Int = prefs(context).getInt("for_me", 0)
 
+    /** True when the limit I chose has reached the relay. False means the chip should say "not sent". */
+    fun synced(context: Context): Boolean = prefs(context).getBoolean("synced", true)
+
     suspend fun setPartnerLimit(context: Context, kmh: Int): Boolean {
         val v = kmh.coerceIn(0, 300)
-        prefs(context).edit().putInt("for_partner", v).apply()
+        prefs(context).edit().putInt("for_partner", v).putBoolean("synced", false).apply()
+        return sendLimit(context, v)
+    }
+
+    private suspend fun sendLimit(context: Context, v: Int): Boolean {
         // DATA-FLOW: the speed limit number, encrypted, to my partner. No wake ping.
-        return Outbox.send(context.applicationContext, JSONObject().put("t", "spdlim").put("kmh", v), wake = false)
+        val ok = Outbox.send(context.applicationContext, JSONObject().put("t", "spdlim").put("kmh", v), wake = false)
+        if (ok) prefs(context).edit().putBoolean("synced", true).apply()
+        return ok
+    }
+
+    /** Sends the limit again (app start, Track screen). Skipped when no limit is on. */
+    fun resync(context: Context, force: Boolean = false) {
+        val app = context.applicationContext
+        if (!Store.isPaired(app)) return
+        val v = partnerLimit(app)
+        if (v <= 0 || (!force && synced(app))) return
+        AppScope.scope.launch { sendLimit(app, v) }
+    }
+
+    /** Forget both limits and the last speed (unpair). */
+    fun reset(context: Context) {
+        prefs(context).edit().clear().apply()
+        overSince = 0L
+        lastAlertAt = 0L
+    }
+
+    /** The partner's live speed in km/h while a limit is on, else -1. */
+    fun partnerSpeed(context: Context): Int = prefs(context).getInt("partner_kmh", -1)
+
+    fun onPartnerSpeed(context: Context, kmh: Int) {
+        prefs(context).edit().putInt("partner_kmh", kmh).apply()
     }
 
     fun onLimit(context: Context, json: JSONObject) {
@@ -45,7 +77,7 @@ object SpeedGuard {
     /** Called with each live fix on the phone that is moving. */
     fun check(context: Context, loc: Location) {
         val limit = myLimit(context)
-        if (limit <= 0 || !loc.hasSpeed()) {
+        if (limit <= 0 || !loc.hasSpeed() || (loc.hasAccuracy() && loc.accuracy > 50f)) {
             overSince = 0L
             return
         }
@@ -69,6 +101,6 @@ object SpeedGuard {
     fun onAlert(context: Context, json: JSONObject) {
         val kmh = json.optInt("kmh", 0)
         if (kmh <= 0) return
-        ChatNotifications.onActivity(context, NotifEvent.Speed, detail = kmh.toString(), open = "track")
+        ChatNotifications.onSpeed(context, kmh)
     }
 }

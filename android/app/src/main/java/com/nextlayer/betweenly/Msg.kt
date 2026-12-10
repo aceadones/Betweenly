@@ -41,6 +41,7 @@ object Msg {
         chg: Boolean,
         ts: Long,
         live: Boolean,
+        sp: Int = -1,
     ): JSONObject = JSONObject()
         .put("t", "loc")
         .put("lat", lat)
@@ -50,6 +51,7 @@ object Msg {
         .put("chg", chg)
         .put("ts", ts)
         .put("live", live)
+        .apply { if (sp >= 0) put("sp", sp) }
 
     fun bat(bat: Int, chg: Boolean, ts: Long): JSONObject = JSONObject()
         .put("t", "bat")
@@ -356,6 +358,7 @@ object Inbox {
                 batSeen = if (json.has("bat") && bat in 0..100) now else (prev?.batSeen ?: 0L),
             ),
         )
+        SpeedGuard.onPartnerSpeed(context, json.optInt("sp", -1))
         Store.setPartnerSharing(context, true)
     }
 

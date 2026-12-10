@@ -173,6 +173,26 @@ object ChatNotifications {
      * Opens the Activity tab. Skipped while the app is on screen.
      * DATA-FLOW: nothing leaves the phone. [detail] is a decrypted frame comment already stored here.
      */
+    /**
+     * Silent speed alert: shown even while the app is open, no sound and no vibration.
+     * DATA-FLOW: nothing leaves the phone.
+     */
+    fun onSpeed(context: Context, kmh: Int) {
+        val copy = notificationText(context, event = NotifEvent.Speed, sender = Store.partnerName(context), detail = kmh.toString())
+        post(
+            context = context,
+            channelId = "speed",
+            channelName = R.string.channel_speed,
+            channelDesc = R.string.notif_channel_speed_desc,
+            notificationId = 1010 + NotifEvent.Speed.ordinal,
+            copy = copy,
+            open = "track",
+            requestCode = 40 + NotifEvent.Speed.ordinal,
+            alertEveryTime = false,
+            importance = NotificationManager.IMPORTANCE_LOW,
+        )
+    }
+
     fun onActivity(context: Context, event: NotifEvent, detail: String = "", open: String = "activity") {
         if (AppState.foreground) return
         val copy = notificationText(context, event = event, sender = Store.partnerName(context), detail = detail)

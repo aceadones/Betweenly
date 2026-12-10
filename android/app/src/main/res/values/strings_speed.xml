@@ -3,4 +3,8 @@
     <string name="notif_speed">Going %1$s km/h, over the limit you set</string>
     <string name="speed_limit_title">Alert me when they go faster than (km/h)</string>
     <string name="speed_limit_off">Off</string>
+    <string name="speed_live">Going %1$d km/h now</string>
+    <string name="speed_not_sent">Not sent yet. It will retry when you open the app.</string>
+    <string name="channel_speed">Speed alerts</string>
+    <string name="notif_channel_speed_desc">A silent notice when your partner goes over the speed limit you set.</string>
 </resources>

@@ -853,6 +853,7 @@ object Store {
      * registered with Google; wiping the local copy would not revoke it.
      */
     fun unpair(context: Context, keepHistory: Boolean = false) {
+        SpeedGuard.reset(context)
         val app = context.applicationContext
         ConversationShortcut.remove(app)
         if (!keepHistory) PetStore.reset(app)

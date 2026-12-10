@@ -305,12 +305,29 @@ private fun SpeedLimitRow() {
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var limit by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(SpeedGuard.partnerLimit(context)) }
+    var synced by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(SpeedGuard.synced(context)) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { SpeedGuard.resync(context, force = true) }
+    val live = SpeedGuard.partnerSpeed(context)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             stringResource(R.string.speed_limit_title),
             style = MaterialTheme.typography.labelLarge,
             color = LdColors.onGlassMuted,
         )
+        if (limit > 0 && live >= 0) {
+            Text(
+                stringResource(R.string.speed_live, live),
+                style = MaterialTheme.typography.titleMedium,
+                color = LdColors.onGlass,
+            )
+        }
+        if (limit > 0 && !synced) {
+            Text(
+                stringResource(R.string.speed_not_sent),
+                style = MaterialTheme.typography.labelLarge,
+                color = LdColors.onGlassMuted,
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SpeedGuard.choices.forEach { v ->
                 val on = v == limit
@@ -321,7 +338,8 @@ private fun SpeedLimitRow() {
                         .border(1.dp, LdColors.onGlassMuted, RoundedCornerShape(50))
                         .clickable {
                             limit = v
-                            scope.launch { SpeedGuard.setPartnerLimit(context, v) }
+                            synced = false
+                            scope.launch { synced = SpeedGuard.setPartnerLimit(context, v) }
                         }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {

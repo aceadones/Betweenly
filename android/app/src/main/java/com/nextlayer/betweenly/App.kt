@@ -35,6 +35,7 @@ class App : Application() {
             }
         }
         BatteryUpdates.start(this)
+        SpeedGuard.resync(this)
         BackupSchedule.schedule(this)
         if (Store.isPaired(this)) ConversationShortcut.publish(this)
         if (Store.isPaired(this)) {
