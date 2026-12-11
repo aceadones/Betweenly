@@ -686,23 +686,24 @@ fun PetOverlay(onOpen: () -> Unit) {
             val limit = (hPx - bottom - ph).coerceAtLeast(top)
             if (y.value > limit) y.animateTo(limit, tween(200))
         }
-        val breathe = if (Motion.enabled) {
+        // Read inside the graphics layer only, so the floating pet does not recompose on every frame.
+        val breatheState: androidx.compose.runtime.State<Float> = if (Motion.enabled) {
             val t = rememberInfiniteTransition(label = "overlayBreathe")
-            val v by t.animateFloat(
+            t.animateFloat(
                 initialValue = 0f,
                 targetValue = 1f,
                 animationSpec = infiniteRepeatable(tween(3000, easing = Motion.easeInOut), RepeatMode.Reverse),
                 label = "overlayBreatheValue",
             )
-            v
         } else {
-            0f
+            remember { mutableStateOf(0f) }
         }
         Box(
             Modifier
                 .offset { IntOffset(x.value.toInt(), y.value.toInt()) }
                 .size(petW, petH)
                 .graphicsLayer {
+                    val breathe = breatheState.value
                     scaleY = 1f + 0.03f * breathe
                     scaleX = 1f - 0.015f * breathe
                     transformOrigin = TransformOrigin(0.5f, 1f)

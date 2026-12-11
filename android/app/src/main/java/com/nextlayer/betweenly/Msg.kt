@@ -251,23 +251,33 @@ object Inbox {
 
     internal suspend fun confirmPartner(context: Context): InboxOutcome = drain(context, strict = true)
 
+    /** Only one pull at a time, so blobs are opened in the order the relay gave them. */
+    private val pullGate = Mutex()
+
+    /**
+     * The network read happens under [pullGate] only. [SessionGate] is held just while opening, so a
+     * slow or stuck pull never makes sending a message wait.
+     */
     private suspend fun drain(context: Context, strict: Boolean): InboxOutcome =
-        SessionGate.mutex.withLock {
-            withContext(Dispatchers.IO) { drainBody(context, strict) }
+        pullGate.withLock {
+            withContext(Dispatchers.IO) {
+                val gen = Store.generation()
+                val first = Store.session(context) ?: return@withContext InboxOutcome.Empty
+                val inbox = try {
+                    Core.sessionInfo(first, 1)
+                } catch (_: Exception) {
+                    return@withContext InboxOutcome.Empty
+                }
+                if (inbox.length != 32) return@withContext InboxOutcome.Empty
+                // DATA-FLOW: ciphertext blobs, from my relay inbox, encrypted. The relay deletes them on read.
+                val blobs = Relay.boxGet(inbox)
+                if (blobs.isEmpty()) return@withContext InboxOutcome.Empty
+                SessionGate.mutex.withLock { openBlobs(context, strict, gen, blobs) }
+            }
         }
 
-    private suspend fun drainBody(context: Context, strict: Boolean): InboxOutcome {
-        val gen = Store.generation()
+    private fun openBlobs(context: Context, strict: Boolean, gen: Int, blobs: List<ByteArray>): InboxOutcome {
         var session = Store.session(context) ?: return InboxOutcome.Empty
-        val inbox = try {
-            Core.sessionInfo(session, 1)
-        } catch (_: Exception) {
-            return InboxOutcome.Empty
-        }
-        if (inbox.length != 32) return InboxOutcome.Empty
-        // DATA-FLOW: ciphertext blobs, from my relay inbox, encrypted. The relay deletes them on read.
-        val blobs = Relay.boxGet(inbox)
-        if (blobs.isEmpty()) return InboxOutcome.Empty
         var accepted = 0
         var failed = 0
         for (blob in blobs) {

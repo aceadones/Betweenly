@@ -1,7 +1,9 @@
 package com.nextlayer.betweenly
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,15 +52,41 @@ object GameChat {
     }
 
     /** The lines of one game ("xo" or "dab"). Collect it. */
-    fun lines(context: Context, key: String): StateFlow<List<Line>> = synchronized(flows) {
-        flows.getOrPut(key) { MutableStateFlow(load(context.applicationContext, key)) }
+    fun lines(context: Context, key: String): StateFlow<List<Line>> {
+        val app = context.applicationContext
+        val created: MutableStateFlow<List<Line>>
+        synchronized(flows) {
+            flows[key]?.let { return it }
+            created = MutableStateFlow(emptyList())
+            flows[key] = created
+        }
+        // The saved lines are read in the background, so opening a game never waits on the Keystore.
+        AppScope.scope.launch(Dispatchers.IO) {
+            val saved = load(app, key)
+            synchronized(created) {
+                if (saved.isNotEmpty()) created.value = (saved + created.value).takeLast(MAX_LINES)
+                loadedKeys.add(key)
+            }
+        }
+        return created
     }
+
+    private val loadedKeys = HashSet<String>()
 
     private fun add(context: Context, key: String, line: Line) {
         val app = context.applicationContext
         val flow = lines(app, key) as MutableStateFlow<List<Line>>
-        val next = (flow.value + line).takeLast(MAX_LINES)
-        flow.value = next
+        // Make sure the saved history is in before saving again, or it would be overwritten.
+        if (synchronized(flow) { key in loadedKeys }.not()) {
+            val saved = load(app, key)
+            synchronized(flow) {
+                if (key !in loadedKeys) {
+                    if (saved.isNotEmpty()) flow.value = (saved + flow.value).takeLast(MAX_LINES)
+                    loadedKeys.add(key)
+                }
+            }
+        }
+        val next = synchronized(flow) { (flow.value + line).takeLast(MAX_LINES).also { flow.value = it } }
         save(app, key, next)
     }
 

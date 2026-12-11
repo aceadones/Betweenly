@@ -94,7 +94,6 @@ object Relay {
         val conn = open(path, "POST") ?: return@io false
         try {
             conn.doOutput = true
-            conn.setFixedLengthStreamingMode(bytes.size)
             conn.setRequestProperty("Content-Type", "application/octet-stream")
             conn.outputStream.use { it.write(bytes) }
             val ok = conn.responseCode in 200..299
