@@ -5,13 +5,13 @@ import com.nextlayer.betweenly.R
 import kotlin.math.hypot
 
 /**
- * The pets grow up with the streak: a baby at first, a teen after 7 days, an adult after 30 and a
- * wise old pet after 100. A broken streak starts again from a baby (restoring it brings them back).
+ * The pets grow up with the streak: a baby (the smallest) until day 24, a teen from day 25, an adult from day 50 and a
+ * wise old pet, fully grown, from day 100. A broken streak starts again from a baby (restoring it brings them back).
  */
 enum class PetStage(val minDays: Int, val heightScale: Float, val label: Int) {
     BABY(0, 0.70f, R.string.pet_stage_baby),
-    TEEN(7, 0.88f, R.string.pet_stage_teen),
-    ADULT(30, 1f, R.string.pet_stage_adult),
+    TEEN(25, 0.88f, R.string.pet_stage_teen),
+    ADULT(50, 1f, R.string.pet_stage_adult),
     OLD(100, 1.05f, R.string.pet_stage_old);
 
     /** The next stage, or null when this is the last one. */

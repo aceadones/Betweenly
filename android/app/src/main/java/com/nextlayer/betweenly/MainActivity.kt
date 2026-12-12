@@ -410,6 +410,7 @@ private fun Root(startOpen: String?) {
         com.nextlayer.betweenly.ui.PetOverlay(onOpen = { screenName = Screen.Pet.name })
     }
     val recapWeek by LoveRecap.show.collectAsState()
+    if (recapWeek < 0 && screen == Screen.Main) com.nextlayer.betweenly.ui.PetGrowthCelebration()
     if (recapWeek >= 0 && screen != Screen.Pair) {
         com.nextlayer.betweenly.ui.LoveRecapCard(
             week = recapWeek,

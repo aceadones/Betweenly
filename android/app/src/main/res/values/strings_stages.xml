@@ -9,4 +9,11 @@
         <item quantity="one">%1$s pets · %2$s in %3$d day 🔥</item>
         <item quantity="other">%1$s pets · %2$s in %3$d days 🔥</item>
     </plurals>
+    <string name="pet_grew_title">Your pets grew up! 🎉</string>
+    <string name="pet_grew_baby">Back to baby pets</string>
+    <string name="pet_grew_teen">They\'re teenagers now!</string>
+    <string name="pet_grew_adult">They\'re all grown up!</string>
+    <string name="pet_grew_old">They\'re wise old souls now!</string>
+    <string name="pet_grew_body">%1$d days of streak together. Keep going 💞</string>
+    <string name="pet_grew_close">Yay 💖</string>
 </resources>

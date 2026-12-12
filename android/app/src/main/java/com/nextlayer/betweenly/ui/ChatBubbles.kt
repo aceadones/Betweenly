@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.animation.core.animateFloat
@@ -213,6 +214,7 @@ fun ChatBubble(
     onRetryDownload: () -> Unit,
     onToggleReaction: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onDoubleTap: () -> Unit = {},
     quoted: ChatMessage? = null,
     quoteMissing: Boolean = false,
     onOpenQuote: () -> Unit = {},
@@ -250,6 +252,7 @@ fun ChatBubble(
             .fillMaxWidth()
             .onGloballyPositioned { rowHolder[0] = it.boundsInWindow() }
             .graphicsLayer { translationX = shift.value }
+            .then(if (lit || type == "gone" || type == "note") Modifier else Modifier.doubleTapObserver(onDoubleTap))
             .then(
                 if (lit || type == "gone" || type == "note") {
                     Modifier
@@ -302,6 +305,14 @@ fun ChatBubble(
                     onOpen = { onOpenVisual(bubbleHolder[0]) },
                     onOpenQuote = onOpenQuote,
                     onRetry = onRetryDownload,
+                    onPosition = { bubbleHolder[0] = it },
+                )
+            } else if (type == "chat" && !hasQuote && inviteKind(message.json) == "meet") {
+                MeetSticker(
+                    message = message,
+                    lit = lit,
+                    onOpen = { onOpenLink(message.json.optString("meet")) },
+                    onLongPress = { onLongPress(rowHolder[0], bubbleHolder[0]) },
                     onPosition = { bubbleHolder[0] = it },
                 )
             } else if (emojiOnly) {
@@ -576,6 +587,42 @@ private fun EmojiBody(
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
     ) {
         EmojiText(text, style = base.copy(fontSize = size, lineHeight = size * 1.25f))
+        Box(
+            Modifier
+                .padding(top = 2.dp)
+                .background(Color.Black.copy(alpha = 0.36f), ChatTheme.chip)
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+        ) {
+            Meta(message, Modifier, onImage = true)
+        }
+    }
+}
+
+/**
+ * "Can we Google Meet?" as a sticker, with no bubble. Tapping it opens the Meet link the sender saved.
+ * The picture ships inside the app, so sending it costs only the tiny text message.
+ */
+@Composable
+private fun MeetSticker(
+    message: ChatMessage,
+    lit: Boolean,
+    onOpen: () -> Unit,
+    onLongPress: () -> Unit,
+    onPosition: (Rect) -> Unit,
+) {
+    Column(
+        Modifier
+            .onGloballyPositioned { onPosition(it.boundsInWindow()) }
+            .then(if (lit) Modifier.border(2.dp, LdColors.white, RoundedCornerShape(16.dp)) else Modifier)
+            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalAlignment = if (message.outgoing) Alignment.End else Alignment.Start,
+    ) {
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(R.drawable.meet_sticker),
+            contentDescription = stringResource(R.string.meet_text),
+            modifier = Modifier.width(190.dp),
+        )
         Box(
             Modifier
                 .padding(top = 2.dp)
@@ -1540,5 +1587,33 @@ private fun DoubleTick(tint: Color, description: String, count: Int = 2) {
         }
         check(0f)
         if (count == 2) check(unit * 0.38f)
+    }
+}
+
+/**
+ * Calls [onDouble] on two quick taps close together. It watches the touches first and consumes
+ * nothing, so a bubble's own tap, long press and swipe-to-reply keep working.
+ */
+private fun Modifier.doubleTapObserver(onDouble: () -> Unit): Modifier = pointerInput(Unit) {
+    var lastUp = 0L
+    var lastPos = androidx.compose.ui.geometry.Offset.Zero
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+        var tap = false
+        while (true) {
+            val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+            if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+            if (!c.pressed) { tap = true; break }
+        }
+        if (!tap) { lastUp = 0L; return@awaitEachGesture }
+        val now = System.currentTimeMillis()
+        if (now - lastUp < 300L && (down.position - lastPos).getDistance() < 120f) {
+            lastUp = 0L
+            onDouble()
+        } else {
+            lastUp = now
+            lastPos = down.position
+        }
     }
 }

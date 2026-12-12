@@ -57,6 +57,34 @@ class DebugScreenActivity : ComponentActivity() {
                             .putLong("theirs_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L))).apply()
                         com.nextlayer.betweenly.ui.PetScreen(onBack = { finish() })
                     }
+                    "growth" -> {
+                        getSharedPreferences("pet_growth", MODE_PRIVATE).edit().putInt("celebrated", 0).apply()
+                        getSharedPreferences("pet_v1", MODE_PRIVATE).edit().putInt("day_ver", 2).putInt("streak", intent.getIntExtra("streak", 15))
+                            .putLong("streak_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L))).apply()
+                        com.nextlayer.betweenly.ui.PetGrowthCelebration()
+                    }
+                    "overlay" -> {
+                        getSharedPreferences("pet_v1", MODE_PRIVATE).edit().putInt("day_ver", 2).putInt("streak", intent.getIntExtra("streak", 15))
+                            .putLong("streak_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L)))
+                            .putLong("mine_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L)))
+                            .putLong("theirs_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L))).apply()
+                        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.statusBarsPadding()) {
+                            com.nextlayer.betweenly.ui.PetOverlay(onOpen = {})
+                        }
+                    }
+                    "meetchat" -> androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.statusBarsPadding().padding(16.dp)) {
+                        for (out in listOf(true, false)) {
+                            com.nextlayer.betweenly.ui.ChatBubble(
+                                message = ChatMessage("m$out", System.currentTimeMillis(), out, "read",
+                                    org.json.JSONObject().put("t", "chat").put("text", "Can we Google Meet? 💕\nhttps://meet.google.com/abc-defg-hij").put("meet", "https://meet.google.com/abc-defg-hij")),
+                                ready = true, downloadFailed = false, progress = null,
+                                onLongPress = { _, _ -> }, onOpenVisual = {}, onOpenExternal = {}, onOpenLink = {},
+                                onRetryDownload = {}, onToggleReaction = {},
+                                onDoubleTap = { android.widget.Toast.makeText(this@DebugScreenActivity, "DOUBLE TAP", android.widget.Toast.LENGTH_SHORT).show() },
+                            )
+                        }
+                        com.nextlayer.betweenly.ui.MeetLinkSettings()
+                    }
                     "pets", "pets2" -> com.nextlayer.betweenly.ui.DebugPetStages(intent.getIntExtra("outfit", 0))
                     else -> DrawingStudioScreen(onClose = { finish() })
                 }

@@ -388,6 +388,7 @@ private fun SettingsContent(
 
     EmojiStyleSettings(snackbar, Modifier.appear(2))
     ReelSettings(Modifier.appear(2))
+    MeetLinkSettings(Modifier.appear(2))
     NotificationSettings(snackbar, Modifier.appear(2))
     AppLockSettings(snackbar, Modifier.appear(2))
     BackupSettings(snackbar, onRelinked = onRelinked, modifier = Modifier.appear(2))

@@ -1006,6 +1006,10 @@ private fun ChatBody(
                                                     onToggleReaction = { emoji ->
                                                         ChatController.react(context, message.id, emoji)
                                                     },
+                                                    onDoubleTap = {
+                                                        // Double tap sends the first quick reaction.
+                                                        slots.firstOrNull()?.let { ChatController.react(context, message.id, it) }
+                                                    },
                                                     quoted = quotedMessage(message, messages),
                                                     quoteMissing = ChatStore.normalizeId(message.json.optString("re")) != null &&
                                                         quotedMessage(message, messages) == null,
@@ -1237,6 +1241,11 @@ private fun ChatBody(
                             ChatController.react(context, id, emoji)
                         }
                     },
+                    onRandom = {
+                        val id = menuId ?: return@MessageMenu
+                        closeMenu()
+                        ChatController.react(context, id, ChatReactions.randomEmoji(slots))
+                    },
                     onReply = {
                         val id = selected?.id ?: return@MessageMenu
                         replyId = id
@@ -1464,6 +1473,7 @@ private fun MessageMenu(
     onEdit: () -> Unit,
     onDone: () -> Unit,
     onEmoji: (Int) -> Unit,
+    onRandom: () -> Unit = {},
     onReply: () -> Unit,
     onCopy: () -> Unit,
     onRetry: () -> Unit,
@@ -1537,6 +1547,7 @@ private fun MessageMenu(
                 onEdit = onEdit,
                 onDone = onDone,
                 onEmoji = onEmoji,
+                onRandom = onRandom,
                 onReply = onReply,
                 onCopy = onCopy,
                 onRetry = onRetry,
@@ -1581,6 +1592,7 @@ private fun LiftedMessage(
     onEdit: () -> Unit,
     onDone: () -> Unit,
     onEmoji: (Int) -> Unit,
+    onRandom: () -> Unit = {},
     onReply: () -> Unit,
     onCopy: () -> Unit,
     onRetry: () -> Unit,
@@ -1654,6 +1666,7 @@ private fun LiftedMessage(
                     emojis = slots,
                     editing = editing,
                     onEmoji = onEmoji,
+                    onRandom = onRandom,
                     onEdit = onEdit,
                     onDone = onDone,
                 )

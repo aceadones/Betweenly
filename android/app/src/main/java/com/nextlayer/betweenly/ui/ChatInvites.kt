@@ -244,3 +244,38 @@ fun InviteBody(message: ChatMessage, onLongPress: () -> Unit, onOpenLink: (Strin
         }
     }
 }
+
+/**
+ * Settings: the Google Meet link the "Meet" sticker opens. Saved only on this phone. The sticker you
+ * send carries this link, so your partner's tap opens your meeting.
+ */
+@Composable
+fun MeetLinkSettings(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var link by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        link = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ChatInvites.meetLink(context) }
+    }
+    SettingsSection(stringResource(R.string.meet_settings_section), modifier) {
+        SettingsRow(
+            title = stringResource(R.string.meet_settings_title),
+            icon = com.nextlayer.betweenly.ui.icons.Lu.Video,
+            subtitle = link?.ifBlank { null } ?: stringResource(R.string.meet_settings_none),
+            help = stringResource(R.string.meet_settings_help),
+            onClick = { editing = true },
+            trailing = { SettingsChevron() },
+        )
+    }
+    if (editing) {
+        MeetLinkDialog(
+            initial = link.orEmpty(),
+            onSave = {
+                ChatInvites.saveMeetLink(context, it)
+                link = it
+                editing = false
+            },
+            onClose = { editing = false },
+        )
+    }
+}

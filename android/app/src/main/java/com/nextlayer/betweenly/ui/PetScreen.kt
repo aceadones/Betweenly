@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -753,7 +754,7 @@ fun PetOverlay(onOpen: () -> Unit) {
             val streakNow = PetStore.state(context).streak
             StreakBadge(
                 streakNow,
-                Modifier.align(Alignment.TopEnd).offset(x = (-2).dp, y = (-8).dp),
+                Modifier.align(Alignment.TopCenter).offset(y = (-14).dp),
                 small = true,
             )
         }
@@ -765,7 +766,9 @@ fun PetOverlay(onOpen: () -> Unit) {
 fun StreakBadge(streak: Int, modifier: Modifier = Modifier, small: Boolean = false) {
     if (streak <= 0) return
     Row(
+        // The floating pet is narrower than the badge: let the badge size itself and never wrap.
         modifier
+            .wrapContentSize(unbounded = true)
             .ldGlass(RoundedCornerShape(50))
             .padding(horizontal = if (small) 5.dp else 8.dp, vertical = if (small) 2.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -780,6 +783,8 @@ fun StreakBadge(streak: Int, modifier: Modifier = Modifier, small: Boolean = fal
                 androidx.compose.material3.MaterialTheme.typography.titleMedium
             },
             color = LdColors.onGlass,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
