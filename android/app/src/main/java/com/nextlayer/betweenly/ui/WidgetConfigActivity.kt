@@ -13,6 +13,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import com.nextlayer.betweenly.PetStore
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -78,11 +82,13 @@ class WidgetConfigActivity : ComponentActivity() {
         val cls = AppWidgetManager.getInstance(this).getAppWidgetInfo(id)?.provider?.className.orEmpty()
         val isCountdown = cls.endsWith("CountdownWidgetProvider")
         val isTime = cls.endsWith("TimeWidgetProvider")
+        val isPet = cls.endsWith("PetWidgetProvider")
         setContent {
             BetweenlyTheme {
                 var bg by remember { mutableStateOf(WidgetPrefs.bg(this, id)) }
                 var unit by remember { mutableStateOf(WidgetPrefs.unit(this, id)) }
                 var cd by remember { mutableStateOf(WidgetPrefs.cd(this, id)) }
+                var accent by remember { mutableStateOf(WidgetPrefs.accent(this, id)) }
                 var style by remember {
                     // Older style names map to the closest new one.
                     val s = WidgetPrefs.style(this, id)
@@ -94,94 +100,224 @@ class WidgetConfigActivity : ComponentActivity() {
                 }
                 val entries = remember { if (isCountdown) Countdowns.entries(this@WidgetConfigActivity) else emptyList() }
                 val ctx = LocalContext.current
-                val pal = WPal.of(bg)
+                val pal = WPal.of(bg, accent)
+                val countdownData = remember(cd, unit) { if (isCountdown) WidgetsRefresh.countdownData(ctx, cd, unit) else null }
+                val timeData = remember { if (isTime) WidgetsRefresh.timeData(ctx) else null }
+                val tz = remember { Store.partnerTzMinutes(ctx) }
+                val save = {
+                    WidgetPrefs.save(this@WidgetConfigActivity, id, bg, unit, cd, style, accent)
+                    WidgetsRefresh.all(this@WidgetConfigActivity)
+                    setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+                    finish()
+                }
                 Box(Modifier.fillMaxSize()) {
                     AppBackground(Modifier.fillMaxSize())
-                    Column(
-                        Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        if (isCountdown) {
-                            Text(stringResource(R.string.widget_which_cd), style = MaterialTheme.typography.titleLarge, color = LdColors.colors.ink)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                entries.forEach { e ->
-                                    val on = e.key == cd
-                                    Text(
-                                        e.name,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(if (on) LdColors.primary else Color(0x22808080))
-                                            .clickable { cd = e.key }
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (on) Color.White else LdColors.colors.ink,
+                    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+                        Text(
+                            stringResource(R.string.we_title),
+                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = LdColors.colors.ink,
+                        )
+                        // The live preview stays on screen while you change things below.
+                        Box(
+                            Modifier
+                                .padding(horizontal = 24.dp, vertical = 12.dp)
+                                .fillMaxWidth()
+                                .height(210.dp)
+                                .clip(RoundedCornerShape(28.dp))
+                                .background(Brush.linearGradient(listOf(Color(0xFF8C6BB3), Color(0xFF2E2140)))),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .height(160.dp)
+                                    .aspectRatio(1.3f)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(bgBrush(bg)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                when {
+                                    countdownData != null -> CountdownMock(style, countdownData, pal)
+                                    timeData != null -> ClockMock(ctx, style, timeData, tz, pal)
+                                    isPet -> androidx.compose.foundation.Image(
+                                        androidx.compose.ui.res.painterResource(petRes(PetStore.skin(ctx), false, PetStage.of(PetStore.state(ctx).streak))),
+                                        contentDescription = null,
+                                        modifier = Modifier.height(120.dp),
                                     )
+                                    else -> Text("😊 💞 😍", fontSize = 28.sp)
                                 }
                             }
-                            Text(stringResource(R.string.widget_style), style = MaterialTheme.typography.titleLarge, color = LdColors.colors.ink)
-                            val d = remember(cd, unit) { WidgetsRefresh.countdownData(ctx, cd, unit) }
-                            val styles = listOf(
-                                "classic" to R.string.we_cd_big, "ring" to R.string.we_cd_ring,
-                                "tiles" to R.string.we_cd_tiles, "minimal" to R.string.we_cd_minimal,
-                                "poster" to R.string.we_cd_poster, "heart" to R.string.we_cd_heart,
-                            )
-                            StyleGrid(styles, style, pal, bg, { style = it }) { key, p ->
-                                CountdownMock(key, d, p)
+                        }
+                        Column(
+                            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (isCountdown) {
+                                Section(R.string.widget_which_cd) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        entries.forEach { e ->
+                                            val on = e.key == cd
+                                            Text(
+                                                e.name,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(if (on) LdColors.primary else Color(0x22808080))
+                                                    .clickable { cd = e.key }
+                                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (on) Color.White else LdColors.colors.ink,
+                                            )
+                                        }
+                                    }
+                                }
+                                Section(R.string.widget_style) {
+                                    ChipRow(
+                                        listOf(
+                                            "classic" to R.string.we_cd_big, "ring" to R.string.we_cd_ring,
+                                            "tiles" to R.string.we_cd_tiles, "minimal" to R.string.we_cd_minimal,
+                                            "poster" to R.string.we_cd_poster, "heart" to R.string.we_cd_heart,
+                                        ),
+                                        style,
+                                    ) { style = it }
+                                }
+                                Section(R.string.widget_unit) {
+                                    ChipRow(
+                                        listOf(
+                                            "days" to R.string.widget_unit_days,
+                                            "weeks" to R.string.widget_unit_weeks,
+                                            "months" to R.string.widget_unit_months,
+                                        ),
+                                        unit,
+                                    ) { unit = it }
+                                }
                             }
-                        }
-                        if (isTime) {
-                            Text(stringResource(R.string.widget_style), style = MaterialTheme.typography.titleLarge, color = LdColors.colors.ink)
-                            val t = remember { WidgetsRefresh.timeData(ctx) }
-                            val tz = remember { Store.partnerTzMinutes(ctx) }
-                            val styles = listOf(
-                                "classic" to R.string.we_t_big, "stack" to R.string.we_t_stack,
-                                "dual" to R.string.we_t_dual, "serif" to R.string.we_t_serif,
-                                "pill" to R.string.we_t_pill, "heavy" to R.string.we_t_bold,
-                            )
-                            StyleGrid(styles, style, pal, bg, { style = it }) { key, p ->
-                                ClockMock(ctx, key, t, tz, p)
+                            if (isTime) {
+                                Section(R.string.widget_style) {
+                                    ChipRow(
+                                        listOf(
+                                            "classic" to R.string.we_t_big, "stack" to R.string.we_t_stack,
+                                            "dual" to R.string.we_t_dual, "serif" to R.string.we_t_serif,
+                                            "pill" to R.string.we_t_pill, "heavy" to R.string.we_t_bold,
+                                        ),
+                                        style,
+                                    ) { style = it }
+                                }
                             }
+                            Section(R.string.widget_bg) {
+                                Row(
+                                    Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    listOf(
+                                        "rose" to R.string.we_bg_rose, "blush" to R.string.we_bg_blush,
+                                        "lavender" to R.string.we_bg_lavender, "mint" to R.string.we_bg_mint,
+                                        "sunset" to R.string.we_bg_sunset, "night" to R.string.we_bg_night,
+                                        "cream" to R.string.we_bg_cream, "half" to R.string.widget_bg_half,
+                                        "solid" to R.string.widget_bg_solid, "transparent" to R.string.widget_bg_transparent,
+                                    ).forEach { (key, label) ->
+                                        Swatch(stringResource(label), key == bg, { bg = key }) {
+                                            Box(Modifier.fillMaxSize().background(bgBrush(key)))
+                                        }
+                                    }
+                                }
+                            }
+                            Section(R.string.we_accent) {
+                                Row(
+                                    Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Swatch(stringResource(R.string.we_accent_auto), accent == null, { accent = null }) {
+                                        Box(Modifier.fillMaxSize().background(Color(0x33808080)), contentAlignment = Alignment.Center) {
+                                            Text("A", color = LdColors.colors.ink, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    ACCENTS.forEach { c ->
+                                        Swatch(null, accent == c, { accent = c }) {
+                                            Box(Modifier.fillMaxSize().background(Color(c)))
+                                        }
+                                    }
+                                }
+                            }
+                            Box(Modifier.height(8.dp))
                         }
-                        Text(stringResource(R.string.widget_bg), style = MaterialTheme.typography.titleLarge, color = LdColors.colors.ink)
-                        Choices(
-                            listOf(
-                                "rose" to R.string.we_bg_rose,
-                                "blush" to R.string.we_bg_blush,
-                                "transparent" to R.string.widget_bg_transparent,
-                            ),
-                            bg,
-                        ) { bg = it }
-                        Choices(
-                            listOf(
-                                "half" to R.string.widget_bg_half,
-                                "solid" to R.string.widget_bg_solid,
-                            ),
-                            bg,
-                        ) { bg = it }
-                        if (isCountdown) {
-                            Text(stringResource(R.string.widget_unit), style = MaterialTheme.typography.titleLarge, color = LdColors.colors.ink)
-                            Choices(
-                                listOf(
-                                    "days" to R.string.widget_unit_days,
-                                    "weeks" to R.string.widget_unit_weeks,
-                                    "months" to R.string.widget_unit_months,
-                                ),
-                                unit,
-                            ) { unit = it }
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.meet_dialog_cancel),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { finish() }
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = LdColors.colors.ink,
+                            )
+                            AccentPill(stringResource(R.string.we_save), save, Modifier.weight(1f))
                         }
-                        AccentPill(
-                            stringResource(R.string.widget_save),
-                            {
-                                WidgetPrefs.save(this@WidgetConfigActivity, id, bg, unit, cd, style)
-                                WidgetsRefresh.all(this@WidgetConfigActivity)
-                                setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
-                                finish()
-                            },
-                        )
                     }
                 }
             }
+        }
+    }
+}
+
+private val ACCENTS = listOf(
+    0xFFFF4D6D.toInt(), 0xFFFF9A3C.toInt(), 0xFFFFD23F.toInt(), 0xFF3DD6A0.toInt(),
+    0xFF4DB8FF.toInt(), 0xFFB388FF.toInt(), 0xFFFFFFFF.toInt(), 0xFF2B2B33.toInt(),
+)
+
+@Composable
+private fun Section(title: Int, content: @Composable () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0x1A808080))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(stringResource(title), style = MaterialTheme.typography.titleSmall, color = LdColors.colors.ink)
+        content()
+    }
+}
+
+@Composable
+private fun ChipRow(options: List<Pair<String, Int>>, selected: String, onPick: (String) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (key, label) ->
+            val on = key == selected
+            Text(
+                stringResource(label),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (on) LdColors.primary else Color(0x22808080))
+                    .clickable { onPick(key) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (on) Color.White else LdColors.colors.ink,
+            )
+        }
+    }
+}
+
+/** A round colour sample with an optional label. A ring marks the chosen one. */
+@Composable
+private fun Swatch(label: String?, on: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(
+            Modifier
+                .size(48.dp)
+                .border(if (on) 3.dp else 1.dp, if (on) LdColors.primary else Color(0x44808080), CircleShape)
+                .padding(4.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick),
+        ) { content() }
+        if (label != null) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = if (on) LdColors.primary else LdColors.colors.ink, maxLines = 1)
         }
     }
 }
@@ -251,6 +387,11 @@ private fun StyleGrid(
 /** What each background looks like. Transparent and half show a dark wallpaper-like backdrop. */
 private fun bgBrush(bg: String): Brush = when (bg) {
     "rose" -> Brush.linearGradient(listOf(Color(0xFFB82A57), Color(0xFF4A1A3D)))
+    "lavender" -> Brush.linearGradient(listOf(Color(0xFFB79CED), Color(0xFF6F55A5)))
+    "mint" -> Brush.linearGradient(listOf(Color(0xFFD8F5E6), Color(0xFFA6E3C4)))
+    "sunset" -> Brush.linearGradient(listOf(Color(0xFFFF9A6B), Color(0xFFD6456E)))
+    "night" -> Brush.linearGradient(listOf(Color(0xFF1B1F3B), Color(0xFF0B0D1E)))
+    "cream" -> Brush.linearGradient(listOf(Color(0xFFFFF7E8), Color(0xFFFBE7C6)))
     "blush" -> Brush.linearGradient(listOf(Color(0xFFFFEEF1), Color(0xFFFFDCCB)))
     "solid" -> Brush.linearGradient(listOf(Color(0xFF2A0F1C), Color(0xFF2A0F1C)))
     "half" -> Brush.linearGradient(listOf(Color(0xFF3B5272), Color(0xFF22304A)))

@@ -766,7 +766,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp + 6.dp, bottom = scrimBottom + 14.dp + 60.dp + 12.dp)
+                    .padding(end = 20.dp + 60.dp + 12.dp + 6.dp, bottom = scrimBottom + 14.dp + 60.dp + 12.dp)
                     .size(48.dp)
                     .shadow(6.dp, CircleShape)
                     .ldGlass(CircleShape, solid = true),
@@ -787,7 +787,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp + 60.dp + 12.dp, bottom = scrimBottom + 14.dp + 6.dp),
+                    .padding(end = 20.dp + 6.dp, bottom = scrimBottom + 14.dp + 6.dp),
             )
             ColorButton(
                 color = Color(model.colorArgb),
@@ -818,7 +818,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = scrimBottom + 14.dp),
+                    .padding(end = 20.dp + 60.dp + 12.dp, bottom = scrimBottom + 14.dp),
             )
         }
         if (sheet != null) {
@@ -1356,6 +1356,15 @@ private fun DockRow(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (model.brush == BrushKind.Solid && model.tool == DrawTool.Brush) {
+            PillSlider(
+                label = stringResource(R.string.draw_soft),
+                value = "${(model.softness * 100f).roundToInt()}%",
+                fraction = model.softness,
+                onFraction = { f -> model.setSoftness(f) },
+                onDone = onSettle,
+            )
+        }
         val percent = (model.opacity * 100f).roundToInt().coerceIn(5, 100)
         PillSlider(
             label = stringResource(R.string.draw_opacity),

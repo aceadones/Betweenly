@@ -118,8 +118,11 @@ class DrawingWidget : AppWidgetProvider() {
                 if (wide) {
                     // Pinned board large on the left (60%), the other smaller (40%); each its own tap target.
                     val other = if (pin == 0) 1 else 0
-                    tiles.add(loadTile(context, size.tileW, size.height, size.radius, pin, paper))
-                    tiles.add(loadTile(context, size.otherW, size.height, size.radius, other, paper))
+                    // Both boards are squares: the pinned one fills the height, the other is a little smaller.
+                    val mainSide = min(size.tileW, size.height)
+                    val otherSide = min(size.otherW, (size.height * 0.78f).toInt()).coerceAtLeast(48)
+                    tiles.add(loadTile(context, mainSide, mainSide, size.radius, pin, paper))
+                    tiles.add(loadTile(context, otherSide, otherSide, size.radius, other, paper))
                     views.setImageViewBitmap(R.id.widget_drawing, tiles[0])
                     views.setImageViewBitmap(R.id.widget_drawing_b, tiles[1])
                     views.setViewVisibility(R.id.widget_drawing, View.VISIBLE)
@@ -129,7 +132,8 @@ class DrawingWidget : AppWidgetProvider() {
                     views.setOnClickPendingIntent(R.id.widget_drawing_b, openActivity(context, other))
                 } else {
                     // Only the pinned board; an empty board is a blank sheet of its paper.
-                    val bmp = loadTile(context, size.width, size.height, size.radius, pin, paper)
+                    val side = min(size.width, size.height)
+                    val bmp = loadTile(context, side, side, size.radius, pin, paper)
                     tiles.add(bmp)
                     views.setViewVisibility(R.id.widget_drawing_b, View.GONE)
                     views.setImageViewBitmap(R.id.widget_drawing, bmp)

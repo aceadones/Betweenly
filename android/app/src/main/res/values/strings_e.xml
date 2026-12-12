@@ -17,4 +17,14 @@
     <string name="we_hours">hours</string>
     <string name="we_same_time">Same time</string>
     <string name="we_preview">Preview</string>
+    <string name="we_title">Customize widget</string>
+    <string name="we_save">Save widget</string>
+    <string name="we_bg_lavender">Lavender</string>
+    <string name="we_bg_mint">Mint</string>
+    <string name="we_bg_sunset">Sunset</string>
+    <string name="we_bg_night">Night</string>
+    <string name="we_bg_cream">Cream</string>
+    <string name="we_accent">Accent colour</string>
+    <string name="we_accent_auto">Auto</string>
+    <string name="draw_soft">Blur</string>
 </resources>

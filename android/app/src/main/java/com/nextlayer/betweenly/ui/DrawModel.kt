@@ -186,6 +186,7 @@ internal const val MAX_BRUSH = 1024f
 internal class DrawingViewModel : ViewModel() {
     private var brushState by mutableStateOf(BrushKind.Solid)
     private var opacityState by mutableFloatStateOf(1f)
+    private var softnessState by mutableFloatStateOf(0f)
     private var paperState by mutableStateOf(PaperKind.White)
     private var toolState by mutableStateOf(DrawTool.Brush)
 
@@ -383,6 +384,12 @@ internal class DrawingViewModel : ViewModel() {
 
     /** The biggest brush: half the page, so one stroke can cover a large area. */
     fun maxBrush(): Float = max(64f, side / 2f).coerceAtMost(MAX_BRUSH)
+
+    /** How soft the Solid brush edge is, 0 (sharp) to 1. */
+    val softness: Float get() = softnessState
+    fun setSoftness(value: Float) {
+        softnessState = value.coerceIn(0f, 1f)
+    }
 
     fun setOpacity(value: Float) {
         opacityState = value.coerceIn(0.05f, 1f)
@@ -636,6 +643,7 @@ internal class DrawingViewModel : ViewModel() {
                     sizePx = sizePx.coerceIn(MIN_BRUSH, maxBrush()),
                     opacity = 1f,
                     erase = false,
+                    softness = if (kind == BrushKind.Solid) softnessState else 0f,
                 )
                 strokeStyle = style
                 strokeSeed = nextSeed++

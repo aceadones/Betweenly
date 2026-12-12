@@ -31,6 +31,8 @@ internal class StrokeStyle(
     val sizePx: Float,
     val opacity: Float,
     val erase: Boolean,
+    /** Edge softness of the Solid brush, 0 sharp to 1 very soft. */
+    val softness: Float = 0f,
 )
 
 internal class StrokePainter(
@@ -95,6 +97,8 @@ internal class StrokePainter(
             // Graphite on paper: the colour comes through a fixed grain, so the paper's tooth shows
             // and strokes laid over each other fill the gaps, like a real pencil.
             paint.shader = PencilGrain.shader(style.colorArgb)
+        } else if (style.kind == BrushKind.Solid && style.softness > 0.01f) {
+            paint.maskFilter = blur(style.sizePx * style.softness * 0.6f, 24f)
         } else if (style.kind == BrushKind.Watercolor) {
             paint.maskFilter = blur(style.sizePx * 0.42f, 22f)
         } else if (style.kind == BrushKind.Neon) {
@@ -128,7 +132,7 @@ internal class StrokePainter(
     }
 
     private fun grow(x: Float, y: Float) {
-        val r = width + 4f
+        val r = width + 4f + (if (style.kind == BrushKind.Solid) 24f * style.softness else 0f)
         if (!hasDirty) {
             dirty.set(x - r, y - r, x + r, y + r)
             hasDirty = true

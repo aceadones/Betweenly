@@ -278,6 +278,8 @@ internal fun StudioPaper(
 }
 
 private fun DrawScope.drawPaper(model: DrawingViewModel, partner: Bitmap?) {
+    // Zoomed in, sample the page with the sharper filter so edges stay as clean as the pixels allow.
+    val fq = if (model.viewScale > 1.05f) FilterQuality.High else FilterQuality.Medium
     val full = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
     if (model.paper == PaperKind.Clear) {
         clipRect(0f, 0f, size.width, size.height) { drawChecker(16.dp.toPx()) }
@@ -289,7 +291,7 @@ private fun DrawScope.drawPaper(model: DrawingViewModel, partner: Bitmap?) {
     if (theirs != null && !theirs.isRecycled && theirs.width > 0 && theirs.height > 0) {
         val image = theirs.asImageBitmap()
         image.prepareToDraw()
-        drawImage(image = image, dstSize = full, filterQuality = FilterQuality.Medium)
+        drawImage(image = image, dstSize = full, filterQuality = fq)
     }
     val liveStroke = model.liveStroke
     for (layer in model.layerDraws()) {
@@ -300,28 +302,28 @@ private fun DrawScope.drawPaper(model: DrawingViewModel, partner: Bitmap?) {
                     val p = Paint()
                     p.alpha = layer.alpha
                     canvas.saveLayer(Rect(0f, 0f, size.width, size.height), p)
-                    drawImage(image = layer.image, dstSize = full, filterQuality = FilterQuality.Medium)
+                    drawImage(image = layer.image, dstSize = full, filterQuality = fq)
                     drawImage(
                         image = model.strokeImage,
                         dstSize = full,
                         alpha = model.liveAlpha,
                         blendMode = BlendMode.DstOut,
-                        filterQuality = FilterQuality.Medium,
+                        filterQuality = fq,
                     )
                     canvas.restore()
                 }
             } else {
-                drawImage(image = layer.image, dstSize = full, alpha = layer.alpha, filterQuality = FilterQuality.Medium)
+                drawImage(image = layer.image, dstSize = full, alpha = layer.alpha, filterQuality = fq)
                 model.strokeImage.prepareToDraw()
                 drawImage(
                     image = model.strokeImage,
                     dstSize = full,
                     alpha = model.liveAlpha * layer.alpha,
-                    filterQuality = FilterQuality.Medium,
+                    filterQuality = fq,
                 )
             }
         } else {
-            drawImage(image = layer.image, dstSize = full, alpha = layer.alpha, filterQuality = FilterQuality.Medium)
+            drawImage(image = layer.image, dstSize = full, alpha = layer.alpha, filterQuality = fq)
         }
     }
     val floating = model.floatImage
@@ -338,7 +340,7 @@ private fun DrawScope.drawPaper(model: DrawingViewModel, partner: Bitmap?) {
                 image = floating,
                 dstOffset = IntOffset(-dw / 2, -dh / 2),
                 dstSize = IntSize(dw, dh),
-                filterQuality = FilterQuality.Medium,
+                filterQuality = fq,
             )
             drawRect(
                 Color.White.copy(alpha = 0.9f),

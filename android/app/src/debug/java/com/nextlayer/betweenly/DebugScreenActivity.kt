@@ -85,6 +85,12 @@ class DebugScreenActivity : ComponentActivity() {
                         }
                         com.nextlayer.betweenly.ui.MeetLinkSettings()
                     }
+                    "widgetcfg" -> androidx.compose.runtime.LaunchedEffect(Unit) {
+                        startActivity(
+                            android.content.Intent(this@DebugScreenActivity, com.nextlayer.betweenly.ui.WidgetConfigActivity::class.java)
+                                .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, 9999),
+                        )
+                    }
                     "serifclock" -> androidx.compose.ui.viewinterop.AndroidView(
                         factory = { ctx ->
                             val rv = android.widget.RemoteViews(ctx.packageName, if (intent.getStringExtra("l") == "min") R.layout.widget_countdown_minimal else R.layout.widget_time_serif)

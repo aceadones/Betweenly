@@ -45,21 +45,34 @@ object WidgetPrefs {
     /** Which countdown this widget shows: "met", "irl", or a countdown's id. Older widgets show "irl". */
     fun cd(c: Context, id: Int): String = p(c).getString("cd_$id", Countdowns.IRL) ?: Countdowns.IRL
     fun style(c: Context, id: Int): String = p(c).getString("style_$id", "classic") ?: "classic"
-    fun save(c: Context, id: Int, bg: String, unit: String, cd: String = cd(c, id), style: String = style(c, id)) {
-        p(c).edit().putString("bg_$id", bg).putString("unit_$id", unit).putString("cd_$id", cd).putString("style_$id", style).apply()
+    /** The accent colour picked for this widget, or null for the background's own. */
+    fun accent(c: Context, id: Int): Int? = p(c).getInt("accent_$id", 0).takeIf { it != 0 }
+    fun save(
+        c: Context, id: Int, bg: String, unit: String, cd: String = cd(c, id), style: String = style(c, id),
+        accent: Int? = accent(c, id),
+    ) {
+        p(c).edit().putString("bg_$id", bg).putString("unit_$id", unit).putString("cd_$id", cd).putString("style_$id", style)
+            .putInt("accent_$id", accent ?: 0).apply()
     }
     fun remove(c: Context, ids: IntArray) {
         val e = p(c).edit()
-        ids.forEach { e.remove("bg_$it").remove("unit_$it").remove("cd_$it").remove("style_$it") }
+        ids.forEach { e.remove("bg_$it").remove("unit_$it").remove("cd_$it").remove("style_$it").remove("accent_$it") }
         e.apply()
     }
 }
 
 /** Colours for one widget background. [kind] is the background key. */
 internal class WPal(val kind: String, val ink: Int, val sub: Int, val accent: Int, val bgRes: Int) {
-    val light get() = kind == "blush"
+    val light get() = kind == "blush" || kind == "cream" || kind == "mint"
+    fun withAccent(a: Int?): WPal = if (a == null) this else WPal(kind, ink, sub, a, bgRes)
     companion object {
+        fun of(bg: String, accent: Int?): WPal = of(bg).withAccent(accent)
         fun of(bg: String): WPal = when (bg) {
+            "lavender" -> WPal(bg, 0xFFFFFFFF.toInt(), 0xCCFFFFFF.toInt(), 0xFFFFE3F1.toInt(), R.drawable.widget_bg_lavender)
+            "mint" -> WPal(bg, 0xFF123A2A.toInt(), 0xFF4F7A68.toInt(), 0xFF1F9E6B.toInt(), R.drawable.widget_bg_mint)
+            "sunset" -> WPal(bg, 0xFFFFFFFF.toInt(), 0xDDFFFFFF.toInt(), 0xFFFFE9C2.toInt(), R.drawable.widget_bg_sunset)
+            "night" -> WPal(bg, 0xFFFFFFFF.toInt(), 0xBBFFFFFF.toInt(), 0xFFB4C4FF.toInt(), R.drawable.widget_bg_night)
+            "cream" -> WPal(bg, 0xFF3B2A14.toInt(), 0xFF8A6D45.toInt(), 0xFFC9722C.toInt(), R.drawable.widget_bg_cream)
             "blush" -> WPal(bg, 0xFF3A1226.toInt(), 0xFF8A5468.toInt(), 0xFFD62448.toInt(), R.drawable.widget_bg_blush)
             "rose" -> WPal(bg, 0xFFFFFFFF.toInt(), 0xCCFFFFFF.toInt(), 0xFFFFC9D4.toInt(), R.drawable.widget_bg_rose)
             "half" -> WPal(bg, 0xFFFFFFFF.toInt(), 0xCCFFFFFF.toInt(), 0xFFFF6B87.toInt(), R.drawable.widget_bg_half)
@@ -173,7 +186,7 @@ object WidgetsRefresh {
     fun update(context: Context, mgr: AppWidgetManager, className: String, ids: IntArray) {
         for (id in ids) {
             try {
-                val p = WPal.of(WidgetPrefs.bg(context, id))
+                val p = WPal.of(WidgetPrefs.bg(context, id), WidgetPrefs.accent(context, id))
                 // Data and bitmaps are made once; each size class only picks a layout and hides parts.
                 val build: (WEnv) -> RemoteViews = when (className) {
                     PetWidgetProvider::class.java.name -> petBuilder(context, p)
