@@ -93,6 +93,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.offset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -215,6 +218,8 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     var rootHeight by remember { mutableIntStateOf(1) }
     var dockTopRoot by remember { mutableFloatStateOf(Float.NaN) }
     var paperRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    // True while the size slider is held: a circle in the middle shows the brush at its real size.
+    var sizePreview by remember { mutableStateOf(false) }
     var moreBottomRoot by remember { mutableFloatStateOf(0f) }
     var moreRightRoot by remember { mutableFloatStateOf(0f) }
     var wheelAt by remember { mutableStateOf<Offset?>(null) }
@@ -685,6 +690,21 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                                 .padding(top = 12.dp),
                         )
                     }
+                    if (sizePreview) {
+                        val pr = paperRect
+                        val ink = Color(model.colorArgb)
+                        val alpha = model.opacity.coerceIn(0.05f, 1f)
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                            // Page pixels to screen pixels: the page fills paperRect at zoom 1, times the zoom.
+                            val perPx = if (pr != null && model.side > 0) pr.width / model.side else 1f
+                            val d = (model.sizePx * perPx * model.viewScale).coerceIn(2f, size.minDimension * 0.92f)
+                            val c = center
+                            drawCircle(Color.Black.copy(alpha = 0.18f), d / 2f + 3.dp.toPx(), c)
+                            drawCircle(Color.White, d / 2f + 1.5.dp.toPx(), c)
+                            drawCircle(ink.copy(alpha = alpha), d / 2f, c)
+                            drawCircle(ink, d / 2f, c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                        }
+                    }
                 }
             }
             Column(
@@ -731,6 +751,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                             export(send = true)
                         },
                         onSettle = { persist() },
+                        onSizeActive = { sizePreview = it },
                         modifier = Modifier.onGloballyPositioned { coords ->
                             val top = coords.positionInRoot().y
                             if (dockTopRoot.isNaN() || kotlin.math.abs(dockTopRoot - top) > 0.5f) dockTopRoot = top
@@ -740,7 +761,34 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
             }
         }
 
+        if (model.viewMoved) {
+            // After a zoom, pan or turn: one tap puts the page back. Floats just above the colour button.
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp + 6.dp, bottom = scrimBottom + 14.dp + 60.dp + 12.dp)
+                    .size(48.dp)
+                    .shadow(6.dp, CircleShape)
+                    .ldGlass(CircleShape, solid = true),
+                contentAlignment = Alignment.Center,
+            ) {
+                ToolButton(Lu.LocateFixed, stringResource(R.string.draw_reset_view), size = 48.dp, onClick = { model.resetView() })
+            }
+        }
         if (model.floatImage == null) {
+            CommentsButton(
+                count = remember(drawNotesRev) { DrawNotes.count(context, DrawNotes.sharedKey(context)) },
+                description = stringResource(R.string.draw_comments),
+                onClick = {
+                    focus.clearFocus()
+                    sheet = null
+                    menu = false
+                    commentsKey = DrawNotes.sharedKey(context)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp + 60.dp + 12.dp, bottom = scrimBottom + 14.dp + 6.dp),
+            )
             ColorButton(
                 color = Color(model.colorArgb),
                 highlighted = sheet == DrawSheet.Color,
@@ -1076,6 +1124,8 @@ private fun StudioBar(
     menuOpen: Boolean,
     onMenu: () -> Unit,
 ) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val compact = maxWidth < 370.dp
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1091,24 +1141,13 @@ private fun StudioBar(
         ) {
             for (i in 0 until DrawStore.BOARDS) {
                 ModeSegment(
-                    label = stringResource(R.string.draw_board_n, i + 1) + if (pinned == i) " •" else "",
+                    label = (if (compact) "${i + 1}" else stringResource(R.string.draw_board_n, i + 1)) + if (pinned == i) " •" else "",
                     selected = board == i,
                     onClick = { onBoard(i) },
                 )
             }
         }
-        if (page > 0) {
-            Text(
-                stringResource(R.string.draw_page, page),
-                style = LdType.Caption.copy(fontFeatureSettings = "tnum"),
-                color = LdColors.onGlass,
-                maxLines = 1,
-            )
-        }
         Spacer(Modifier.weight(1f))
-        if (model.viewMoved) {
-            GlassDisc { ToolButton(Lu.LocateFixed, stringResource(R.string.draw_reset_view), size = 42.dp, onClick = { model.resetView() }) }
-        }
         Row(
             modifier = Modifier.height(42.dp).ldGlass(CircleShape, solid = true),
             verticalAlignment = Alignment.CenterVertically,
@@ -1139,6 +1178,7 @@ private fun StudioBar(
                 onClick = onMenu,
             )
         }
+    }
     }
 }
 
@@ -1312,6 +1352,7 @@ private fun DockRow(
     onPickTool: (DrawTool) -> Unit,
     onSend: () -> Unit,
     onSettle: () -> Unit,
+    onSizeActive: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1333,6 +1374,7 @@ private fun DockRow(
             // Even steps on a curve: fine control over thin brushes, and still up to half the page.
             onFraction = { f -> model.setSize(MIN_BRUSH * kotlin.math.exp(span * f)) },
             onDone = onSettle,
+            onActive = onSizeActive,
             dot = Color(model.colorArgb),
         )
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -1384,15 +1426,11 @@ private fun BrushPill(label: String, showLabel: Boolean, selected: Boolean, onPl
             .background(if (selected) LdColors.primary.copy(alpha = 0.14f) else Color.Transparent)
             .onGloballyPositioned { c -> onPlace(c.positionInRoot(), IntSize(c.size.width, c.size.height)) }
             .clickable(interactionSource = interaction, indication = LocalIndication.current, role = Role.Button, onClick = onClick)
-            .padding(horizontal = if (showLabel) 12.dp else 10.dp),
+            .padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         LuIcon(Lu.Brush, contentDescription = label, tint = ink, size = 20.dp, selected = selected)
-        if (showLabel) {
-            Text(label, style = LdType.Caption, color = ink, maxLines = 1, modifier = Modifier.widthIn(max = 72.dp))
-        }
-        LuIcon(Lu.ChevronDown, contentDescription = null, tint = ink.copy(alpha = 0.7f), size = 14.dp)
     }
 }
 
@@ -1407,8 +1445,10 @@ private fun PillSlider(
     fraction: Float,
     onFraction: (Float) -> Unit,
     onDone: () -> Unit,
+    onActive: (Boolean) -> Unit = {},
     dot: Color? = null,
 ) {
+    val active = rememberUpdatedState(onActive)
     val current = rememberUpdatedState(fraction)
     val change = rememberUpdatedState(onFraction)
     val done = rememberUpdatedState(onDone)
@@ -1421,9 +1461,9 @@ private fun PillSlider(
             .pointerInput(Unit) {
                 var at = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { at = current.value },
-                    onDragEnd = { done.value() },
-                    onDragCancel = { done.value() },
+                    onDragStart = { at = current.value; active.value(true) },
+                    onDragEnd = { active.value(false); done.value() },
+                    onDragCancel = { active.value(false); done.value() },
                 ) { change0, dx ->
                     change0.consume()
                     at = (at + dx / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -1450,6 +1490,37 @@ private fun PillSlider(
             Text(label, style = LdType.Caption, color = LdColors.onGlass, maxLines = 1)
             Spacer(Modifier.weight(1f))
             Text(value, style = LdType.Caption.copy(fontFeatureSettings = "tnum"), color = LdColors.onGlass, maxLines = 1)
+        }
+    }
+}
+
+/** The floating comments button beside the colour button, with a count when there are comments. */
+@Composable
+private fun CommentsButton(count: Int, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(modifier.pressScale(interaction).size(48.dp)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .shadow(6.dp, CircleShape)
+                .ldGlass(CircleShape, solid = true)
+                .clickable(interactionSource = interaction, indication = LocalIndication.current, role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            LuIcon(Lu.MessageCircle, contentDescription = description, tint = LdColors.onGlass, size = 22.dp)
+        }
+        if (count > 0) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 2.dp, y = (-2).dp)
+                    .sizeIn(minWidth = 18.dp, minHeight = 18.dp)
+                    .background(LdColors.primary, CircleShape)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(if (count > 99) "99+" else "$count", style = LdType.Caption.copy(fontSize = 10.sp), color = Color.White, maxLines = 1)
+            }
         }
     }
 }
@@ -1804,12 +1875,6 @@ private fun ClearMenu(
             .padding(4.dp),
     ) {
         MenuRow(icon = Lu.Pin, label = stringResource(R.string.draw_pin_board), enabled = !pinnedHere, onClick = onPin)
-        MenuRow(
-            icon = Lu.MessageCircle,
-            label = stringResource(R.string.draw_comments) + if (comments > 0) " ($comments)" else "",
-            enabled = true,
-            onClick = onComments,
-        )
         MenuRow(icon = Lu.ImagePlus, label = stringResource(R.string.draw_add_picture), enabled = true, onClick = onPicture)
         MenuRow(icon = Lu.Wallpaper, label = stringResource(R.string.draw_paper_menu), enabled = true, onClick = onPaper)
         MenuRow(icon = Lu.Save, label = stringResource(R.string.draw_save), enabled = saveEnabled, onClick = onSave)

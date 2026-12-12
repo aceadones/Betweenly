@@ -28,6 +28,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
         when (intent?.action) {
             ACTION_RING -> ring(app)
             ACTION_LIVE -> live(app)
+            ACTION_THINK -> think(app)
         }
     }
 
@@ -81,7 +82,43 @@ class WidgetActionReceiver : BroadcastReceiver() {
         }
     }
 
+    /** The Thinking of you widget: one heartbeat to my partner. A second tap within 5 seconds is ignored. */
+    private fun think(app: Context) {
+        if (!Store.isPaired(app)) {
+            Toast.makeText(app, app.getString(R.string.widget_need_pair), Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (System.currentTimeMillis() - ThinkingWidget.lastSent(app) < 5_000L) {
+            Toast.makeText(app, app.getString(R.string.thinking_toast_wait), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pending = goAsync()
+        AppScope.scope.launch {
+            try {
+                val ok = try {
+                    // DATA-FLOW: a heartbeat rhythm (numbers only), encrypted, to my partner, plus an empty wake ping.
+                    com.nextlayer.betweenly.Touch.send(app, ThinkingWidget.HEARTBEAT)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+                if (ok) ThinkingWidget.markSent(app)
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        app,
+                        app.getString(if (ok) R.string.thinking_toast_sent else R.string.thinking_toast_failed),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
     companion object {
+        const val ACTION_THINK = "com.nextlayer.betweenly.action.WIDGET_THINK"
         const val ACTION_RING = "com.nextlayer.betweenly.action.WIDGET_RING"
         const val ACTION_LIVE = "com.nextlayer.betweenly.action.WIDGET_LIVE"
     }

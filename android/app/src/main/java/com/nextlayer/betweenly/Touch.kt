@@ -64,6 +64,7 @@ object Touch {
         }
         if (!quiet || AppState.foreground) vibrate(context, out)
         TouchFx.push(out)
+        com.nextlayer.betweenly.ui.ThinkingWidget.markReceived(context)
         if (!AppState.foreground) {
             pending = out
             pendingAt = now
