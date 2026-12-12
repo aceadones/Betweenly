@@ -212,6 +212,8 @@ private enum class Screen {
     DotsBoxes,
     ConnectFour,
     Hangman,
+    WordDuel,
+    DailyWord,
     Letters,
     Touch,
     Settings,
@@ -235,7 +237,7 @@ private fun Root(startOpen: String?) {
         App.suspectScreen = null
     }
     LaunchedEffect(screenName) {
-        val risky = screenName in setOf(Screen.Game.name, Screen.DotsBoxes.name, Screen.ConnectFour.name, Screen.Hangman.name)
+        val risky = screenName in setOf(Screen.Game.name, Screen.DotsBoxes.name, Screen.ConnectFour.name, Screen.Hangman.name, Screen.WordDuel.name, Screen.DailyWord.name)
         App.guardScreen(context, if (risky) screenName else null)
     }
 
@@ -269,6 +271,8 @@ private fun Root(startOpen: String?) {
             "dab" -> openFeature(Screen.DotsBoxes)
             "c4" -> openFeature(Screen.ConnectFour)
             "hang" -> openFeature(Screen.Hangman)
+            "duel" -> openFeature(Screen.WordDuel)
+            "wd" -> openFeature(Screen.DailyWord)
             "letters" -> openFeature(Screen.Letters)
             "countdown" -> openFeature(Screen.Countdown)
             "touch" -> openFeature(Screen.Touch)
@@ -353,6 +357,8 @@ private fun Root(startOpen: String?) {
             Screen.DotsBoxes -> com.nextlayer.betweenly.ui.DotsBoxesScreen(onBack = { screenName = Screen.Main.name })
             Screen.ConnectFour -> com.nextlayer.betweenly.ui.ConnectFourScreen(onBack = { screenName = Screen.Main.name })
             Screen.Hangman -> com.nextlayer.betweenly.ui.HangmanScreen(onBack = { screenName = Screen.Main.name })
+            Screen.WordDuel -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = { screenName = Screen.Main.name })
+            Screen.DailyWord -> com.nextlayer.betweenly.ui.DailyWordScreen(onBack = { screenName = Screen.Main.name })
             Screen.Touch -> com.nextlayer.betweenly.ui.TouchScreen(onBack = { screenName = Screen.Main.name })
             Screen.Letters -> com.nextlayer.betweenly.ui.LettersScreen(onBack = { screenName = Screen.Main.name })
             Screen.Settings -> ProfileScreen(
@@ -652,7 +658,7 @@ private fun startRoute(context: android.content.Context, open: String?): Start {
     val tab = when (open) {
         "chat" -> Tab.Chat
         "reels" -> if (Store.reelsTab(context)) Tab.Reels else Tab.Chat
-        "activity", "draw", "xo", "dab", "c4", "hang", "letters", "countdown", "touch" -> Tab.Activity
+        "activity", "draw", "xo", "dab", "c4", "hang", "duel", "wd", "letters", "countdown", "touch" -> Tab.Activity
         "settings" -> Tab.Profile
         else -> Tab.Location
     }
@@ -663,6 +669,8 @@ private fun startRoute(context: android.content.Context, open: String?): Start {
         "dab" -> Screen.DotsBoxes
         "c4" -> Screen.ConnectFour
         "hang" -> Screen.Hangman
+        "duel" -> Screen.WordDuel
+        "wd" -> Screen.DailyWord
         "letters" -> Screen.Letters
         "countdown" -> Screen.Countdown
         "touch" -> Screen.Touch
@@ -676,7 +684,7 @@ private fun screenForward(from: Screen, to: Screen): Boolean {
         Screen.Onboarding -> 0
         Screen.Pair -> 1
         Screen.Main -> 2
-        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.Letters, Screen.Touch, Screen.Settings -> 3
+        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DailyWord, Screen.Letters, Screen.Touch, Screen.Settings -> 3
     }
     return depth(to) >= depth(from)
 }

@@ -108,7 +108,7 @@ object GameChat {
     fun onIncoming(context: Context, json: JSONObject) {
         val text = json.optString("x").trim().take(200)
         if (text.isEmpty()) return
-        val key = json.optString("g").let { if (it in setOf("dab", "c4", "hang")) it else "xo" }
+        val key = json.optString("g").let { if (it in setOf("dab", "c4", "hang", "duel")) it else "xo" }
         add(context, key, Line(1, text, System.currentTimeMillis()))
     }
 
@@ -140,7 +140,7 @@ object GameChat {
         synchronized(flows) {
             for ((key, flow) in flows) flow.value = emptyList()
         }
-        for (key in listOf("xo", "dab", "c4", "hang")) Secure.remove(app, "gc_$key")
+        for (key in listOf("xo", "dab", "c4", "hang", "duel")) Secure.remove(app, "gc_$key")
         app.getSharedPreferences("game_chat", Context.MODE_PRIVATE).edit().clear().apply()
     }
 }

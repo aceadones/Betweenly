@@ -855,6 +855,12 @@ internal fun spotFor(item: PetItem, skin: Int): Spot {
         19 -> Spot(0.50f, if (bunny) 0.60f else 0.52f, if (bunny) 1.18f else 1.12f)
         20 -> Spot(0.90f, if (bunny) 0.52f else 0.49f, 0.20f, 8f)
         21 -> Spot(0.85f, if (bunny) 0.68f else 0.64f, 0.36f, -6f)
+        22 -> Spot(0.50f, if (bunny) 0.28f else 0.16f, 0.44f)
+        23 -> Spot(0.50f, if (bunny) 0.31f else 0.19f, 0.52f)
+        24 -> Spot(0.515f, if (bunny) 0.434f else 0.327f, 0.60f)
+        25 -> Spot(0.515f, if (bunny) 0.50f else 0.40f, 0.26f)
+        26 -> Spot(0.50f, if (bunny) 0.66f else 0.63f, 0.36f)
+        27 -> Spot(0.84f, if (bunny) 0.66f else 0.62f, 0.15f, -10f)
         else -> Spot(0.74f, if (bunny) 0.78f else 0.72f, 0.52f, -18f)
     }
 }

@@ -228,6 +228,90 @@ internal fun DrawScope.drawWand(w: Float, h: Float) {
     drawPath(star(c.x - w * 0.24f, c.y + h * 0.08f, w * 0.05f), Color.White)
 }
 
+internal fun DrawScope.drawSantaHat(w: Float, h: Float) {
+    val body = Path().apply {
+        moveTo(w * 0.08f, h * 0.80f)
+        cubicTo(w * 0.20f, h * 0.10f, w * 0.70f, -h * 0.05f, w * 0.92f, h * 0.30f)
+        cubicTo(w * 0.80f, h * 0.30f, w * 0.78f, h * 0.50f, w * 0.92f, h * 0.80f)
+        close()
+    }
+    drawPath(body, Color(0xFFE53935))
+    drawPath(body, Color(0xFFB71C1C), style = Stroke(w * 0.015f))
+    drawRoundRect(Color.White, Offset(0f, h * 0.72f), Size(w, h * 0.26f), CornerRadius(h * 0.13f))
+    drawCircle(Color.White, h * 0.15f, Offset(w * 0.92f, h * 0.30f))
+}
+
+internal fun DrawScope.drawCatEars(w: Float, h: Float) {
+    drawArc(Ink, 190f, 160f, false, Offset(w * 0.04f, h * 0.55f), Size(w * 0.92f, h * 0.9f), style = Stroke(h * 0.10f, cap = StrokeCap.Round))
+    for (left in listOf(true, false)) {
+        val x0 = if (left) w * 0.10f else w * 0.58f
+        val ear = Path().apply {
+            moveTo(x0, h * 0.78f)
+            lineTo(x0 + w * 0.10f, h * 0.02f)
+            lineTo(x0 + w * 0.32f, h * 0.70f)
+            close()
+        }
+        drawPath(ear, Ink)
+        val inner = Path().apply {
+            moveTo(x0 + w * 0.06f, h * 0.70f)
+            lineTo(x0 + w * 0.11f, h * 0.22f)
+            lineTo(x0 + w * 0.25f, h * 0.66f)
+            close()
+        }
+        drawPath(inner, Pink)
+    }
+}
+
+internal fun DrawScope.drawStarGlasses(w: Float, h: Float) {
+    val cy = h * 0.5f
+    val r = h * 0.55f
+    for (cx in listOf(w * 0.27f, w * 0.73f)) {
+        drawPath(star(cx, cy, r), Color(0xFFFF4FA0))
+        drawPath(star(cx, cy, r * 0.70f), Color(0xFF2A1A24).copy(alpha = 0.75f))
+        drawCircle(Color.White.copy(alpha = 0.6f), r * 0.10f, Offset(cx - r * 0.18f, cy - r * 0.15f))
+    }
+    drawLine(Color(0xFFFF4FA0), Offset(w * 0.40f, cy - h * 0.05f), Offset(w * 0.60f, cy - h * 0.05f), strokeWidth = h * 0.10f, cap = StrokeCap.Round)
+}
+
+internal fun DrawScope.drawMoustache(w: Float, h: Float) {
+    val tash = Path().apply {
+        moveTo(w * 0.5f, h * 0.35f)
+        cubicTo(w * 0.38f, h * 0.05f, w * 0.12f, h * 0.10f, w * 0.02f, h * 0.45f)
+        cubicTo(w * 0.10f, h * 0.30f, w * 0.18f, h * 0.95f, w * 0.5f, h * 0.62f)
+        cubicTo(w * 0.82f, h * 0.95f, w * 0.90f, h * 0.30f, w * 0.98f, h * 0.45f)
+        cubicTo(w * 0.88f, h * 0.10f, w * 0.62f, h * 0.05f, w * 0.5f, h * 0.35f)
+        close()
+    }
+    drawPath(tash, Color(0xFF4A2C1E))
+}
+
+internal fun DrawScope.drawPearls(w: Float, h: Float) {
+    val n = 11
+    for (i in 0 until n) {
+        val a = PI * i / (n - 1)
+        val x = w / 2 - (w * 0.46f) * cos(a).toFloat()
+        val y = h * 0.10f + (h * 0.70f) * sin(a).toFloat()
+        val r = w * 0.045f
+        drawCircle(Color(0xFFF7F1E8), r, Offset(x, y))
+        drawCircle(Color(0xFFD8CBB8), r, Offset(x, y), style = Stroke(w * 0.008f))
+        drawCircle(Color.White, r * 0.35f, Offset(x - r * 0.3f, y - r * 0.3f))
+    }
+}
+
+internal fun DrawScope.drawRose(w: Float, h: Float) {
+    drawLine(Color(0xFF2E8B57), Offset(w * 0.5f, h * 0.35f), Offset(w * 0.5f, h * 0.98f), strokeWidth = w * 0.08f, cap = StrokeCap.Round)
+    val leaf = Path().apply {
+        moveTo(w * 0.5f, h * 0.65f)
+        cubicTo(w * 0.85f, h * 0.50f, w * 0.95f, h * 0.70f, w * 0.5f, h * 0.72f)
+        close()
+    }
+    drawPath(leaf, Color(0xFF3FA55B))
+    val c = Offset(w * 0.5f, h * 0.22f)
+    drawCircle(Rose, w * 0.30f, c)
+    drawCircle(Color(0xFFE8455F), w * 0.21f, Offset(c.x - w * 0.03f, c.y + w * 0.02f))
+    drawArc(Color(0xFF9E1030), 30f, 260f, false, Offset(c.x - w * 0.12f, c.y - w * 0.12f), Size(w * 0.24f, w * 0.24f), style = Stroke(w * 0.035f, cap = StrokeCap.Round))
+}
+
 /** Accessories drawn in code. Slots: 0 head, 1 face, 2 neck, 3 hand or body. */
 val petDrawnItems = listOf(
     PetItem(9, 0, 0, R.string.acc_flowercrown, 0.50f) { w, h -> drawFlowerCrown(w, h) },
@@ -238,4 +322,10 @@ val petDrawnItems = listOf(
     PetItem(16, 1, 0, R.string.acc_cheeks, 0.25f) { w, h -> drawCheeks(w, h) },
     PetItem(17, 2, 0, R.string.acc_necklace, 0.70f) { w, h -> drawNecklace(w, h) },
     PetItem(18, 2, 0, R.string.acc_bellcollar, 0.50f) { w, h -> drawBellCollar(w, h) },
+    PetItem(22, 0, 0, R.string.acc_santa, 0.62f) { w, h -> drawSantaHat(w, h) },
+    PetItem(23, 0, 0, R.string.acc_catears, 0.45f) { w, h -> drawCatEars(w, h) },
+    PetItem(24, 1, 0, R.string.acc_starglasses, 0.42f) { w, h -> drawStarGlasses(w, h) },
+    PetItem(25, 1, 0, R.string.acc_moustache, 0.36f) { w, h -> drawMoustache(w, h) },
+    PetItem(26, 2, 0, R.string.acc_pearls, 0.55f) { w, h -> drawPearls(w, h) },
+    PetItem(27, 3, 0, R.string.acc_rose, 1.6f) { w, h -> drawRose(w, h) },
 )

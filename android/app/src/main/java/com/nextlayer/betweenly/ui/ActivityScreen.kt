@@ -200,8 +200,14 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
     val hang = ActItem("hang", stringResource(R.string.hang_title), stringResource(R.string.hang_card_sub), { onOpenFeature("Hangman") }) {
         EmojiMedia("\uD83D\uDD24")
     }
+    val duel = ActItem("duel", stringResource(R.string.duel_title), stringResource(R.string.duel_card_sub), { onOpenFeature("WordDuel") }) {
+        EmojiMedia("\uD83D\uDFE9\uD83D\uDFE8")
+    }
+    val daily = ActItem("wd", stringResource(R.string.daily_title), stringResource(R.string.daily_card_sub), { onOpenFeature("DailyWord") }) {
+        EmojiMedia("\uD83D\uDCC5")
+    }
     val lists = ActItem("todo", stringResource(R.string.todo_title), stringResource(R.string.todo_card_sub), { onOpenFeature("Todo") }) { ListsMedia() }
-    val all = listOf(draw, letters, touch, xo, dab, c4, hang, lists)
+    val all = listOf(draw, letters, touch, xo, dab, c4, hang, duel, daily, lists)
     val pinned = pins.mapNotNull { id -> all.firstOrNull { it.id == id } }
     val pinOf: (ActItem) -> () -> Unit = { item ->
         {
@@ -345,6 +351,30 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
                         pinned = "hang" in pins,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     ) { hang.media() }
+                }
+            }
+            item(key = "games3") {
+                Row(Modifier.fillMaxWidth().height(196.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BentoTile(
+                        title = duel.title,
+                        subtitle = duel.subtitle,
+                        large = true,
+                        index = 9,
+                        onClick = duel.onClick,
+                        onLong = pinOf(duel),
+                        pinned = "duel" in pins,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    ) { duel.media() }
+                    BentoTile(
+                        title = daily.title,
+                        subtitle = daily.subtitle,
+                        large = true,
+                        index = 10,
+                        onClick = daily.onClick,
+                        onLong = pinOf(daily),
+                        pinned = "wd" in pins,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    ) { daily.media() }
                 }
             }
             item(key = "h_plan") { SectionHeader(stringResource(R.string.act_sec_plan)) }

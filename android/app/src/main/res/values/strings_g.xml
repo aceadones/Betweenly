@@ -25,6 +25,12 @@
     <string name="acc_cape">Cape</string>
     <string name="acc_balloon">Balloon</string>
     <string name="acc_wand">Magic wand</string>
+    <string name="acc_santa">Santa hat</string>
+    <string name="acc_catears">Cat ears</string>
+    <string name="acc_starglasses">Star glasses</string>
+    <string name="acc_moustache">Moustache</string>
+    <string name="acc_pearls">Pearls</string>
+    <string name="acc_rose">Rose</string>
     <string name="draw_add_image">Add photo</string>
     <string name="draw_img_done">Done</string>
     <string name="draw_img_remove">Remove</string>

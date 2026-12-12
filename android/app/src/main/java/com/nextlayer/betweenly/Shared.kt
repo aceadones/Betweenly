@@ -78,7 +78,7 @@ object Shared {
             if (json.optInt("del") != 1) {
                 event = when (json.optString("f")) {
                     "cd" -> NotifEvent.CountdownNew
-                    "xo", "dab", "c4", "hang" -> NotifEvent.GameStart
+                    "xo", "dab", "c4", "hang", "duel", "wd" -> NotifEvent.GameStart
                     "letter" -> NotifEvent.Letter
                     else -> null
                 }
@@ -88,7 +88,7 @@ object Shared {
             if (json.optInt("del") != 1) {
                 event = when (json.optString("f")) {
                     "cd" -> NotifEvent.CountdownChanged
-                    "xo", "dab", "c4", "hang" -> NotifEvent.GameMove
+                    "xo", "dab", "c4", "hang", "duel", "wd" -> NotifEvent.GameMove
                     else -> null
                 }
             }
@@ -96,7 +96,7 @@ object Shared {
         com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
         if (event != null) {
             val open = when (json.optString("f")) {
-                "xo", "dab", "c4", "hang", "letters", "countdown" -> json.optString("f").let { if (it == "cd") "countdown" else it }
+                "xo", "dab", "c4", "hang", "duel", "wd", "letters", "countdown" -> json.optString("f").let { if (it == "cd") "countdown" else it }
                 "letter" -> "letters"
                 "cd" -> "countdown"
                 else -> "activity"
