@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pet_stage_baby">Baby</string>
+    <string name="pet_stage_teen">Teen</string>
+    <string name="pet_stage_adult">Grown-up</string>
+    <string name="pet_stage_old">Wise old</string>
+    <string name="pet_stage_last">%1$s pets. Keep the streak going 🔥</string>
+    <plurals name="pet_stage_next">
+        <item quantity="one">%1$s pets · %2$s in %3$d day 🔥</item>
+        <item quantity="other">%1$s pets · %2$s in %3$d days 🔥</item>
+    </plurals>
+</resources>

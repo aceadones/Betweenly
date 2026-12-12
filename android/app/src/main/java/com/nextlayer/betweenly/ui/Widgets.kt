@@ -518,23 +518,24 @@ object WidgetsRefresh {
         val state = PetStore.state(context)
         val look = PetStore.look(context)
         val sad = petIsSad(state)
-        val res = petRes(look.skin, sad)
+        val stage = PetStage.of(state.streak)
+        val res = petRes(look.skin, sad, stage)
         val pet = BitmapFactory.decodeResource(context.resources, res) ?: return out
-        val h = px * 0.92f
+        val h = px * 0.92f * petHeightFactor(look.skin, sad, stage).coerceIn(0.4f, 1.15f).coerceAtMost(1f / 0.92f * 0.98f)
         val w = h * pet.width / pet.height
         val left = (px - w) / 2f
-        val top = px * 0.06f
+        val top = px * 0.98f - h
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         fun outfit(behind: Boolean) {
             for (slot in 0..3) {
                 val item = petItems.firstOrNull { it.id == look.outfit.getOrNull(slot) } ?: continue
                 if (petBehind(item) != behind) continue
                 val bmp = BitmapFactory.decodeResource(context.resources, item.res) ?: continue
-                val spot = spotFor(item, look.skin)
+                val spot = mapSpot(spotFor(item, look.skin), look.skin, sad, stage)
                 val iw = spot.width * w
                 val ih = iw * bmp.height / bmp.width
                 val cx = left + spot.cx * w
-                val cy = top + spot.cy * h
+                val cy = top + spot.cyW * w
                 val y0 = if (item.slot == 0) cy - ih else cy - ih / 2f
                 c.save()
                 c.rotate(spot.rotate, cx, cy)

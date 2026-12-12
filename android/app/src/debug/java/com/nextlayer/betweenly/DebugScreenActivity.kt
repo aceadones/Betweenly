@@ -42,6 +42,22 @@ class DebugScreenActivity : ComponentActivity() {
                             )
                         }
                     }
+                    "recap" -> {
+                        val w = LoveRecap.week() - 1
+                        getSharedPreferences("love_recap", MODE_PRIVATE).edit()
+                            .putInt("w${w}_msg", 214).putInt("w${w}_touch", 23).putInt("w${w}_kiss", 9)
+                            .putInt("w${w}_draw", 3).putInt("w${w}_game", 41).apply()
+                        getSharedPreferences("pet_v1", MODE_PRIVATE).edit().putInt("day_ver", 2).putInt("streak", 12)
+                            .putLong("streak_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L))).apply()
+                        com.nextlayer.betweenly.ui.LoveRecapCard(w, onClose = { finish() })
+                    }
+                    "petscreen" -> {
+                        getSharedPreferences("pet_v1", MODE_PRIVATE).edit().putInt("day_ver", 2).putInt("streak", intent.getIntExtra("streak", 12))
+                            .putLong("streak_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L))).putLong("mine_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L)))
+                            .putLong("theirs_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L))).apply()
+                        com.nextlayer.betweenly.ui.PetScreen(onBack = { finish() })
+                    }
+                    "pets", "pets2" -> com.nextlayer.betweenly.ui.DebugPetStages(intent.getIntExtra("outfit", 0))
                     else -> DrawingStudioScreen(onClose = { finish() })
                 }
             }

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recap_channel">Weekly love recap</string>
+    <string name="recap_title">Your week together 💞</string>
+    <string name="recap_notice_tap">Tap to see your week.</string>
+    <string name="recap_notice_empty">A quiet week. Say hi to each other 💌</string>
+    <plurals name="recap_n_msg">
+        <item quantity="one">%d message</item>
+        <item quantity="other">%d messages</item>
+    </plurals>
+    <plurals name="recap_n_touch">
+        <item quantity="one">%d touch</item>
+        <item quantity="other">%d touches</item>
+    </plurals>
+    <plurals name="recap_n_streak">
+        <item quantity="one">%d-day streak 🔥</item>
+        <item quantity="other">%d-day streak 🔥</item>
+    </plurals>
+    <plurals name="recap_tile_msg">
+        <item quantity="one">message</item>
+        <item quantity="other">messages</item>
+    </plurals>
+    <plurals name="recap_tile_touch">
+        <item quantity="one">touch &amp; heartbeat</item>
+        <item quantity="other">touches &amp; heartbeats</item>
+    </plurals>
+    <plurals name="recap_tile_kiss">
+        <item quantity="one">kiss</item>
+        <item quantity="other">kisses</item>
+    </plurals>
+    <plurals name="recap_tile_draw">
+        <item quantity="one">drawing</item>
+        <item quantity="other">drawings</item>
+    </plurals>
+    <plurals name="recap_tile_game">
+        <item quantity="one">game move</item>
+        <item quantity="other">game moves</item>
+    </plurals>
+    <plurals name="recap_tile_letter">
+        <item quantity="one">letter</item>
+        <item quantity="other">letters</item>
+    </plurals>
+    <plurals name="recap_streak">
+        <item quantity="one">🔥 %1$d-day streak · %2$s pets 🐾</item>
+        <item quantity="other">🔥 %1$d-day streak · %2$s pets 🐾</item>
+    </plurals>
+    <string name="recap_line_huge">You two could not stop talking. That\'s love 💕</string>
+    <string name="recap_line_big">So many little moments this week. Keep them coming.</string>
+    <string name="recap_line_small">Every little hello counts. Here\'s to next week.</string>
+    <string name="recap_line_none">A quiet week. Send a heartbeat now 💓</string>
+    <string name="recap_close">Love it 💖</string>
+</resources>

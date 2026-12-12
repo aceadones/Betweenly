@@ -163,7 +163,7 @@ object Outbox {
     suspend fun send(context: Context, json: JSONObject, wake: Boolean = false): Boolean =
         SessionGate.mutex.withLock {
             withContext(Dispatchers.IO) { sendBody(context, json, wake) }
-        }
+        }.also { if (it) LoveRecap.count(context, json, outgoing = true) }
 
     /** Saves a brand-new session and sends [json] in the same lock, so nothing can seal in between. */
     internal suspend fun installAndSend(
@@ -310,6 +310,7 @@ object Inbox {
             if (json.optString("t") in setOf("chat", "att", "link", "react", "typing", "seen", "draw", "fcom", "dcom", "pet", "wall", "sd", "touch")) {
                 Store.touchPartnerActive(context)
             }
+            LoveRecap.count(context, json, outgoing = false)
             when (json.optString("t")) {
                 "loc" -> applyLoc(context, json)
                 "bat" -> applyBat(context, json)

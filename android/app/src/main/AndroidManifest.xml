@@ -200,6 +200,7 @@
                 android:resource="@xml/file_paths" />
         </provider>
     <receiver android:name=".PetReminderReceiver" android:exported="false" />
+    <receiver android:name=".LoveRecapReceiver" android:exported="false" />
     <receiver android:name=".NoticeReplyReceiver" android:exported="false" />
     <receiver android:name=".BackupAlarmReceiver" android:exported="false" />
     <service android:name=".BackupJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />

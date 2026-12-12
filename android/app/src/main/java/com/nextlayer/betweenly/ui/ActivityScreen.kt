@@ -612,21 +612,23 @@ private fun PetMedia(streak: Int, skinRev: Int = 0) {
         val petCtx = androidx.compose.ui.platform.LocalContext.current
         val skin = com.nextlayer.betweenly.PetStore.skin(petCtx)
         val partnerSkin = com.nextlayer.betweenly.PetStore.partnerLook(petCtx).skin
-        val sadNow = petIsSad(com.nextlayer.betweenly.PetStore.state(petCtx))
+        val stNow = com.nextlayer.betweenly.PetStore.state(petCtx)
+        val sadNow = petIsSad(stNow)
+        val stageNow = PetStage.of(stNow.streak)
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxHeight(0.8f),
             horizontalArrangement = Arrangement.spacedBy((-6).dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(petRes(skin, sadNow)),
+                painter = androidx.compose.ui.res.painterResource(petRes(skin, sadNow, stageNow)),
                 contentDescription = null,
-                modifier = Modifier.fillMaxHeight(),
+                modifier = Modifier.fillMaxHeight(petHeightFactor(skin, sadNow, stageNow).coerceIn(0.4f, 1f)),
             )
             androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(petRes(partnerSkin, sadNow)),
+                painter = androidx.compose.ui.res.painterResource(petRes(partnerSkin, sadNow, stageNow)),
                 contentDescription = null,
-                modifier = Modifier.fillMaxHeight(),
+                modifier = Modifier.fillMaxHeight(petHeightFactor(partnerSkin, sadNow, stageNow).coerceIn(0.4f, 1f)),
             )
         }
         Row(

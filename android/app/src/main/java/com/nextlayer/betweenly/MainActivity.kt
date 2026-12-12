@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
         }
         overLock(intent?.getBooleanExtra(EXTRA_RING, false) == true)
         PetReminder.schedule(this)
+        LoveRecap.schedule(this)
         applySystemBars()
         if (Store.isPaired(this)) UiFlags.setOnboardingDone(this)
         ChatStore.loadUnread(this)
@@ -172,6 +173,7 @@ class MainActivity : ComponentActivity() {
         AppState.foreground = true
         ProblemReport.startWatch(applicationContext)
         Touch.replayPending(this)
+        if (Store.isPaired(this)) LoveRecap.checkDue(this)
     }
 
     override fun onPause() {
@@ -274,6 +276,7 @@ private fun Root(startOpen: String?) {
             }
             "draw" -> screenName = Screen.Drawing.name
             "pet" -> screenName = Screen.Pet.name
+            "recap" -> LoveRecap.openFromNotice(activity)
             "xo" -> openFeature(Screen.Game)
             "dab" -> openFeature(Screen.DotsBoxes)
             "c4" -> openFeature(Screen.ConnectFour)
@@ -405,6 +408,13 @@ private fun Root(startOpen: String?) {
     val showPet = remember(petRev) { com.nextlayer.betweenly.PetStore.overlayShown(context) }
     if (screen == Screen.Main && showPet) {
         com.nextlayer.betweenly.ui.PetOverlay(onOpen = { screenName = Screen.Pet.name })
+    }
+    val recapWeek by LoveRecap.show.collectAsState()
+    if (recapWeek >= 0 && screen != Screen.Pair) {
+        com.nextlayer.betweenly.ui.LoveRecapCard(
+            week = recapWeek,
+            onClose = { LoveRecap.dismiss(context) },
+        )
     }
     val pending = offer
     if (showUpdate && pending != null) {
