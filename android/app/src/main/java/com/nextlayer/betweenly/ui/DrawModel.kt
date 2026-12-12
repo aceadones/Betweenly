@@ -113,7 +113,7 @@ internal object DrawPrefs {
     fun read(context: Context): Saved {
         val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         val sizeRaw = prefs.getFloat(SIZE, 8f)
-        val size = (if (sizeRaw.isFinite()) sizeRaw else 8f).roundToInt().coerceIn(1, 64).toFloat()
+        val size = (if (sizeRaw.isFinite()) sizeRaw else 8f).coerceIn(MIN_BRUSH, MAX_BRUSH)
         val opacityRaw = prefs.getFloat(OPACITY, 1f)
         val opacity = if (opacityRaw.isFinite()) {
             (opacityRaw * 100f).roundToInt().coerceIn(5, 100) / 100f
@@ -177,6 +177,12 @@ internal object DrawPrefs {
  *
  * DATA-FLOW: none. Bytes leave the phone only when the screen calls [com.nextlayer.betweenly.DrawSend].
  */
+/** Thinnest brush, for fine detail when zoomed in. */
+internal const val MIN_BRUSH = 0.5f
+
+/** Hard cap on the brush, in page pixels. The real limit is half the page; see [DrawingViewModel.maxBrush]. */
+internal const val MAX_BRUSH = 1024f
+
 internal class DrawingViewModel : ViewModel() {
     private var brushState by mutableStateOf(BrushKind.Solid)
     private var opacityState by mutableFloatStateOf(1f)
@@ -372,8 +378,11 @@ internal class DrawingViewModel : ViewModel() {
     }
 
     fun setSize(px: Float) {
-        sizePx = px.coerceIn(1f, 64f)
+        sizePx = px.coerceIn(MIN_BRUSH, maxBrush())
     }
+
+    /** The biggest brush: half the page, so one stroke can cover a large area. */
+    fun maxBrush(): Float = max(64f, side / 2f).coerceAtMost(MAX_BRUSH)
 
     fun setOpacity(value: Float) {
         opacityState = value.coerceIn(0.05f, 1f)
@@ -624,7 +633,7 @@ internal class DrawingViewModel : ViewModel() {
                 val style = StrokeStyle(
                     kind = kind,
                     colorArgb = if (erase) 0xFF000000.toInt() else colorArgb,
-                    sizePx = sizePx.coerceIn(1f, 64f),
+                    sizePx = sizePx.coerceIn(MIN_BRUSH, maxBrush()),
                     opacity = 1f,
                     erase = false,
                 )

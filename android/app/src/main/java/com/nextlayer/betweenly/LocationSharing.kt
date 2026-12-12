@@ -325,6 +325,7 @@ class BootReceiver : BroadcastReceiver() {
         AppScope.scope.launch {
             try {
                 if (!Store.isPaired(app)) return@launch
+                PetReminder.schedule(app)
                 BatteryUpdates.schedule(app)
                 if (!Store.shareOn(app)) return@launch
                 if (Store.liveOn(app)) {

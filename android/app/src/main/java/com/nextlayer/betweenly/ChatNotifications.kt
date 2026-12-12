@@ -8,6 +8,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
@@ -78,6 +86,102 @@ object ChatNotifications {
             // Every new message should buzz or sound, not only the first one.
             alertEveryTime = true,
         )
+        // A picture only in On mode (real name and text). Off and Custom never show media.
+        val kind = json?.takeIf { it.optString("t") == "att" }?.optString("kind").orEmpty()
+        val id = json?.let { ChatStore.normalizeId(it.optString("id")) }
+        if (id != null && Store.notifMode(context) == NotifMode.On &&
+            (kind == "photo" || kind == "sticker" || kind == "gif")
+        ) {
+            val app = context.applicationContext
+            AppScope.scope.launch {
+                try {
+                    attachPicture(app, id, kind, copy)
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The text notice stays as it is.
+                } catch (_: OutOfMemoryError) {
+                    // Same.
+                }
+            }
+        }
+    }
+
+    private const val PIC_DIR = "notif-img"
+    private const val PIC_MAX = 512
+
+    /**
+     * Adds the picture to the message notice once the app's own receive-time download (started in
+     * [ChatInbound]) has stored it. Waits on [ChatStore.changes], so nothing polls and nothing extra is
+     * downloaded: if that download failed or never lands within 30 seconds, the notice stays text only.
+     * DATA-FLOW: nothing leaves the phone. The attachment is decrypted from app storage, shrunk to 512 px
+     * and written to the app's private cache, shared only through the non-exported FileProvider.
+     */
+    private suspend fun attachPicture(app: Context, id: String, kind: String, copy: NotifCopy) {
+        if (!ChatStore.hasAttachment(app, id)) {
+            val got = withTimeoutOrNull(30_000L) {
+                ChatStore.changes.first { ChatStore.hasAttachment(app, id) || id in ChatStore.failedDownloads.value }
+            }
+            if (got == null || !ChatStore.hasAttachment(app, id)) return
+        }
+        // Still wanted: same notice on screen, content still allowed, chat not open.
+        if (Store.notifMode(app) != NotifMode.On || NoticeMute.chatMuted(app)) return
+        if (AppState.foreground && AppState.chatOpen) return
+        val manager = app.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.activeNotifications.none { it.id == NOTIFICATION_ID }) return
+        val plain = ChatStore.readAttachment(app, id) ?: return
+        if (plain.size > 12_000_000) return
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(plain, 0, plain.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PIC_MAX) sample *= 2
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bmp = BitmapFactory.decodeByteArray(plain, 0, plain.size, opts) ?: return
+        val dir = File(app.cacheDir, PIC_DIR)
+        clearPictures(app)
+        if (!dir.exists() && !dir.mkdirs()) return
+        val png = kind == "sticker" || bmp.hasAlpha()
+        val file = File(dir, "m${id.take(12)}.${if (png) "png" else "jpg"}")
+        try {
+            file.outputStream().use {
+                bmp.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 82, it)
+            }
+        } finally {
+            bmp.recycle()
+        }
+        val uri = FileProvider.getUriForFile(app, app.packageName + ".fileprovider", file)
+        try {
+            app.grantUriPermission("com.android.systemui", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {
+            // The system also grants the URI of a notification message itself.
+        }
+        post(
+            context = app,
+            channelId = CHANNEL,
+            channelName = R.string.channel_messages,
+            channelDesc = R.string.notif_channel_messages_desc,
+            notificationId = NOTIFICATION_ID,
+            copy = copy,
+            open = "chat",
+            requestCode = 30,
+            alertEveryTime = false,
+            skipIncoming = true,
+            pictureUri = uri,
+            pictureMime = if (png) "image/png" else "image/jpeg",
+        )
+    }
+
+    /** Removes every picture written for a notice. Called before a new one and when the notice goes. */
+    private fun clearPictures(app: Context) {
+        try {
+            File(app.cacheDir, PIC_DIR).listFiles()?.forEach { it.delete() }
+        } catch (_: Exception) {
+            // Nothing to remove.
+        }
     }
 
     /**
@@ -363,6 +467,7 @@ object ChatNotifications {
 
     fun cancel(context: Context) {
         cancelId(context, NOTIFICATION_ID)
+        clearPictures(context.applicationContext)
         // With reels in the chat, a reel notice is part of the same conversation.
         if (!Store.reelsTab(context)) cancelId(context, REEL_NOTIFICATION_ID)
     }
@@ -398,6 +503,8 @@ object ChatNotifications {
         skipIncoming: Boolean = false,
         importance: Int = NotificationManager.IMPORTANCE_HIGH,
         timeoutMs: Long = 0L,
+        pictureUri: Uri? = null,
+        pictureMime: String = "image/jpeg",
     ) {
         val app = context.applicationContext
         if (!bypassMute && NoticeMute.allMuted(app)) return
@@ -434,11 +541,22 @@ object ChatNotifications {
                     // Conversation notice: the system can offer Priority on long-press.
                     val partner = ConversationShortcut.person(app)
                     val me = Person.Builder().setName(app.getString(R.string.you)).build()
-                    val style = manager.activeNotifications
+                    val existing = manager.activeNotifications
                         .firstOrNull { it.id == notificationId }
                         ?.notification
                         ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
-                        ?: NotificationCompat.MessagingStyle(me)
+                    var style = existing ?: NotificationCompat.MessagingStyle(me)
+                    if (pictureUri != null && existing != null && existing.messages.isNotEmpty()) {
+                        // Same message again, now with its picture: rebuild without the last line, then add it back with the image.
+                        val old = existing.messages
+                        val last = old.last()
+                        style = NotificationCompat.MessagingStyle(existing.user)
+                        old.dropLast(1).forEach { style.addMessage(it) }
+                        style.addMessage(
+                            NotificationCompat.MessagingStyle.Message(last.text ?: copy.text, last.timestamp, last.person ?: partner)
+                                .setData(pictureMime, pictureUri),
+                        )
+                    }
                     if (!skipIncoming) style.addMessage(copy.text, System.currentTimeMillis(), partner)
                     if (replyText != null) style.addMessage(replyText, System.currentTimeMillis(), null as Person?)
                     builder.setStyle(style)

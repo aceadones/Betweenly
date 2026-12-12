@@ -32,6 +32,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -629,20 +638,6 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 onRedo = { model.redo() },
                 onBoard = { switchBoard(it) },
                 comments = remember(drawNotesRev) { DrawNotes.count(context, DrawNotes.sharedKey(context)) },
-                onComments = {
-                    menu = false
-                    commentsKey = DrawNotes.sharedKey(context)
-                },
-                onPin = {
-                    pinned = board
-                    DrawStore.setPinned(app, board)
-                    showNotice(context.getString(R.string.draw_pinned_on, board + 1), true)
-                    try {
-                        DrawingWidget.updateAll(app)
-                    } catch (_: Exception) {
-                        // The 30-minute widget tick tries again.
-                    }
-                },
                 onMore = { topLeft, size ->
                     moreBottomRoot = topLeft.y + size.height
                     moreRightRoot = topLeft.x + size.width
@@ -735,6 +730,7 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                             leaveAfterSave = false
                             export(send = true)
                         },
+                        onSettle = { persist() },
                         modifier = Modifier.onGloballyPositioned { coords ->
                             val top = coords.positionInRoot().y
                             if (dockTopRoot.isNaN() || kotlin.math.abs(dockTopRoot - top) > 0.5f) dockTopRoot = top
@@ -751,6 +747,27 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 description = stringResource(R.string.draw_color),
                 onPlace = { at, size -> placeTool(DrawSheet.Color, at, size) },
                 onClick = { toggleSheet(DrawSheet.Color) },
+                onPickStart = {
+                    focus.clearFocus()
+                    sheet = null
+                    wheel = false
+                    menu = false
+                    model.setEyedrop(true)
+                },
+                onPickMove = { at ->
+                    val pr = paperRect
+                    if (pr != null) {
+                        val n = screenToPaper(model, pr, at - rootOrigin)
+                        model.eyeMove(n.x, n.y, if (shared) partnerBmp else null)
+                    }
+                },
+                onPickEnd = { cancelled ->
+                    if (cancelled) {
+                        model.setEyedrop(false)
+                    } else if (model.eyeCommit()) {
+                        persist()
+                    }
+                },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 20.dp, bottom = scrimBottom + 14.dp),
@@ -870,6 +887,19 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
                 .padding(top = menuTop, end = menuEnd),
         ) {
             ClearMenu(
+                pinnedHere = pinned == board,
+                comments = remember(drawNotesRev) { DrawNotes.count(context, DrawNotes.sharedKey(context)) },
+                onPin = {
+                    menu = false
+                    pinned = board
+                    DrawStore.setPinned(app, board)
+                    showNotice(context.getString(R.string.draw_pinned_on, board + 1), true)
+                    DrawingWidget.updateAll(app)
+                },
+                onComments = {
+                    menu = false
+                    commentsKey = DrawNotes.sharedKey(context)
+                },
                 clearEnabled = model.hasLayer(),
                 shared = shared,
                 saveEnabled = canSave,
@@ -1027,6 +1057,10 @@ private suspend fun writeDrawing(
     }
 }
 
+/**
+ * The top bar: one slim row of separate glass buttons, so the page shows between them.
+ * Back and the two boards on the left; undo, redo and the menu on the right. Pin and comments are in the menu.
+ */
 @Composable
 private fun StudioBar(
     model: DrawingViewModel,
@@ -1037,82 +1071,27 @@ private fun StudioBar(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onBoard: (Int) -> Unit,
-    onPin: () -> Unit,
     comments: Int,
-    onComments: () -> Unit,
     onMore: (Offset, IntSize) -> Unit,
     menuOpen: Boolean,
     onMenu: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .ldGlass(RoundedCornerShape(LdRadius.card), solid = true)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ToolButton(Lu.ChevronLeft, stringResource(R.string.back), onClick = onBack)
-            Text(
-                stringResource(R.string.draw_title),
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                style = LdType.Title,
-                color = LdColors.onGlass,
-                maxLines = 1,
-            )
-            ToolButton(
-                icon = Lu.Undo2,
-                description = stringResource(R.string.draw_undo),
-                enabled = model.canUndo || model.drawing,
-                onClick = onUndo,
-            )
-            ToolButton(
-                icon = Lu.Redo2,
-                description = stringResource(R.string.draw_redo),
-                enabled = model.canRedo && !model.drawing,
-                onClick = onRedo,
-            )
-            ToolButton(
-                icon = Lu.EllipsisVertical,
-                description = stringResource(R.string.draw_more),
-                highlighted = menuOpen,
-                onPlace = onMore,
-                onClick = onMenu,
-            )
-        }
-        BoardRow(model = model, board = board, pinned = pinned, page = page, onBoard = onBoard, onPin = onPin, comments = comments, onComments = onComments)
-    }
-}
-
-@Composable
-private fun BoardRow(
-    model: DrawingViewModel,
-    board: Int,
-    pinned: Int,
-    page: Int,
-    onBoard: (Int) -> Unit,
-    onPin: () -> Unit,
-    comments: Int,
-    onComments: () -> Unit,
-) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 8.dp, end = 4.dp, bottom = 4.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        GlassDisc { ToolButton(Lu.ChevronLeft, stringResource(R.string.back), size = 42.dp, onClick = onBack) }
         Row(
             modifier = Modifier
-                .height(40.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.14f))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                .padding(3.dp),
+                .height(42.dp)
+                .ldGlass(CircleShape, solid = true)
+                .padding(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (i in 0 until DrawStore.BOARDS) {
                 ModeSegment(
-                    label = stringResource(R.string.draw_board_n, i + 1),
+                    label = stringResource(R.string.draw_board_n, i + 1) + if (pinned == i) " •" else "",
                     selected = board == i,
                     onClick = { onBoard(i) },
                 )
@@ -1122,31 +1101,50 @@ private fun BoardRow(
             Text(
                 stringResource(R.string.draw_page, page),
                 style = LdType.Caption.copy(fontFeatureSettings = "tnum"),
-                color = LdColors.onGlassMuted,
+                color = LdColors.onGlass,
                 maxLines = 1,
             )
         }
         Spacer(Modifier.weight(1f))
         if (model.viewMoved) {
+            GlassDisc { ToolButton(Lu.LocateFixed, stringResource(R.string.draw_reset_view), size = 42.dp, onClick = { model.resetView() }) }
+        }
+        Row(
+            modifier = Modifier.height(42.dp).ldGlass(CircleShape, solid = true),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             ToolButton(
-                icon = Lu.LocateFixed,
-                description = stringResource(R.string.draw_reset_view),
-                onClick = { model.resetView() },
+                icon = Lu.Undo2,
+                description = stringResource(R.string.draw_undo),
+                size = 42.dp,
+                enabled = model.canUndo || model.drawing,
+                onClick = onUndo,
+            )
+            ToolButton(
+                icon = Lu.Redo2,
+                description = stringResource(R.string.draw_redo),
+                size = 42.dp,
+                enabled = model.canRedo && !model.drawing,
+                onClick = onRedo,
             )
         }
-        ToolButton(
-            icon = Lu.MessageCircle,
-            description = stringResource(R.string.draw_comments),
-            dot = if (comments > 0) LdColors.primary else null,
-            onClick = onComments,
-        )
-        ToolButton(
-            icon = Lu.Pin,
-            description = stringResource(R.string.draw_pin_board),
-            highlighted = pinned == board,
-            onClick = onPin,
-        )
+        GlassDisc {
+            ToolButton(
+                icon = Lu.EllipsisVertical,
+                description = stringResource(R.string.draw_more),
+                size = 42.dp,
+                highlighted = menuOpen,
+                dot = if (comments > 0) LdColors.primary else null,
+                onPlace = onMore,
+                onClick = onMenu,
+            )
+        }
     }
+}
+
+@Composable
+private fun GlassDisc(content: @Composable () -> Unit) {
+    Box(Modifier.size(42.dp).ldGlass(CircleShape, solid = true), contentAlignment = Alignment.Center) { content() }
 }
 
 @Composable
@@ -1158,7 +1156,7 @@ private fun ModeSegment(label: String, selected: Boolean, onClick: () -> Unit) {
             .pressScale(interaction)
             .height(34.dp)
             .clip(shape)
-            .background(if (selected) LdColors.white.copy(alpha = 0.92f) else Color.Transparent)
+            .background(if (selected) LdColors.primary else Color.Transparent)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -1171,7 +1169,7 @@ private fun ModeSegment(label: String, selected: Boolean, onClick: () -> Unit) {
         Text(
             label,
             style = LdType.Caption,
-            color = if (selected) LdColors.navy else LdColors.onGlass,
+            color = if (selected) Color.White else LdColors.onGlass,
             maxLines = 1,
         )
     }
@@ -1299,6 +1297,10 @@ private fun PartnerChip(onClick: () -> Unit) {
     }
 }
 
+/**
+ * The bottom of the studio, like a paint app: opacity and size sliders, then one row of tools.
+ * The first tool is the brush, showing which brush is on; tapping it again opens the brush list.
+ */
 @Composable
 private fun DockRow(
     model: DrawingViewModel,
@@ -1309,74 +1311,153 @@ private fun DockRow(
     onTool: (DrawSheet) -> Unit,
     onPickTool: (DrawTool) -> Unit,
     onSend: () -> Unit,
+    onSettle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .ldGlass(RoundedCornerShape(LdRadius.card), solid = true)
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        ToolButton(
-            icon = Lu.Brush,
-            description = stringResource(R.string.draw_brush),
-            highlighted = model.tool == DrawTool.Brush || sheet == DrawSheet.Brush,
-            onPlace = { at, size -> onPlace(DrawSheet.Brush, at, size) },
-            onClick = { onPickTool(DrawTool.Brush) },
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val percent = (model.opacity * 100f).roundToInt().coerceIn(5, 100)
+        PillSlider(
+            label = stringResource(R.string.draw_opacity),
+            value = "$percent%",
+            fraction = (model.opacity - 0.05f) / 0.95f,
+            onFraction = { f -> model.setOpacity(0.05f + 0.95f * f) },
+            onDone = onSettle,
         )
-        ToolButton(
-            icon = Lu.Eraser,
-            description = stringResource(R.string.draw_eraser),
-            highlighted = model.tool == DrawTool.Eraser,
-            onClick = { onPickTool(DrawTool.Eraser) },
+        val maxB = model.maxBrush()
+        val span = kotlin.math.ln(maxB / MIN_BRUSH)
+        val size = model.sizePx
+        PillSlider(
+            label = stringResource(R.string.draw_size),
+            value = if (size < 2f) String.format(java.util.Locale.US, "%.1f", size) else size.roundToInt().toString(),
+            fraction = (kotlin.math.ln(size.coerceAtLeast(MIN_BRUSH) / MIN_BRUSH) / span).coerceIn(0f, 1f),
+            // Even steps on a curve: fine control over thin brushes, and still up to half the page.
+            onFraction = { f -> model.setSize(MIN_BRUSH * kotlin.math.exp(span * f)) },
+            onDone = onSettle,
+            dot = Color(model.colorArgb),
         )
-        ToolButton(
-            icon = Lu.PaintBucket,
-            description = stringResource(R.string.draw_tool_fill),
-            highlighted = model.tool == DrawTool.Fill,
-            onClick = { onPickTool(DrawTool.Fill) },
-        )
-        ToolButton(
-            icon = Lu.Edit3,
-            description = stringResource(R.string.draw_tool_smudge),
-            highlighted = model.tool == DrawTool.Smudge,
-            onClick = { onPickTool(DrawTool.Smudge) },
-        )
-        ToolButton(
-            icon = Lu.Droplet,
-            description = stringResource(R.string.draw_tool_blur),
-            highlighted = model.tool == DrawTool.Blur,
-            onClick = { onPickTool(DrawTool.Blur) },
-        )
-        ToolButton(
-            icon = Lu.CircleDot,
-            description = stringResource(R.string.draw_size),
-            highlighted = sheet == DrawSheet.Size,
-            onPlace = { at, size -> onPlace(DrawSheet.Size, at, size) },
-            onClick = { onTool(DrawSheet.Size) },
-        )
-        ToolButton(
-            icon = Lu.Droplets,
-            description = stringResource(R.string.draw_opacity),
-            highlighted = sheet == DrawSheet.Opacity,
-            onPlace = { at, size -> onPlace(DrawSheet.Opacity, at, size) },
-            onClick = { onTool(DrawSheet.Opacity) },
-        )
-        ToolButton(
-            icon = Lu.Layers,
-            description = stringResource(R.string.draw_layers_s),
-            highlighted = sheet == DrawSheet.Layers,
-            onPlace = { at, size -> onPlace(DrawSheet.Layers, at, size) },
-            onClick = { onTool(DrawSheet.Layers) },
-        )
-        Spacer(Modifier.width(4.dp))
-        SendButton(enabled = canSend, spinning = busy == Busy.Send, onClick = onSend)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val roomy = maxWidth >= 340.dp
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .ldGlass(RoundedCornerShape(LdRadius.card), solid = true)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                BrushPill(
+                    label = stringResource(model.brush.label()),
+                    showLabel = roomy,
+                    selected = model.tool == DrawTool.Brush || sheet == DrawSheet.Brush,
+                    onPlace = { at, s -> onPlace(DrawSheet.Brush, at, s) },
+                    onClick = { onPickTool(DrawTool.Brush) },
+                )
+                ToolButton(Lu.Eraser, stringResource(R.string.draw_eraser), size = 42.dp, highlighted = model.tool == DrawTool.Eraser, onClick = { onPickTool(DrawTool.Eraser) })
+                ToolButton(Lu.Edit3, stringResource(R.string.draw_tool_smudge), size = 42.dp, highlighted = model.tool == DrawTool.Smudge, onClick = { onPickTool(DrawTool.Smudge) })
+                ToolButton(Lu.Droplet, stringResource(R.string.draw_tool_blur), size = 42.dp, highlighted = model.tool == DrawTool.Blur, onClick = { onPickTool(DrawTool.Blur) })
+                ToolButton(Lu.PaintBucket, stringResource(R.string.draw_tool_fill), size = 42.dp, highlighted = model.tool == DrawTool.Fill, onClick = { onPickTool(DrawTool.Fill) })
+                Spacer(Modifier.weight(1f))
+                ToolButton(
+                    icon = Lu.Layers,
+                    description = stringResource(R.string.draw_layers_s),
+                    size = 42.dp,
+                    highlighted = sheet == DrawSheet.Layers,
+                    onPlace = { at, s -> onPlace(DrawSheet.Layers, at, s) },
+                    onClick = { onTool(DrawSheet.Layers) },
+                )
+                SendButton(enabled = canSend, spinning = busy == Busy.Send, onClick = onSend)
+            }
+        }
     }
 }
 
+/** The brush button: the brush icon and the name of the brush that is on. */
+@Composable
+private fun BrushPill(label: String, showLabel: Boolean, selected: Boolean, onPlace: (Offset, IntSize) -> Unit, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val ink = if (selected) LdColors.primary else LdColors.onGlass
+    Row(
+        Modifier
+            .pressScale(interaction)
+            .height(42.dp)
+            .clip(CircleShape)
+            .background(if (selected) LdColors.primary.copy(alpha = 0.14f) else Color.Transparent)
+            .onGloballyPositioned { c -> onPlace(c.positionInRoot(), IntSize(c.size.width, c.size.height)) }
+            .clickable(interactionSource = interaction, indication = LocalIndication.current, role = Role.Button, onClick = onClick)
+            .padding(horizontal = if (showLabel) 12.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        LuIcon(Lu.Brush, contentDescription = label, tint = ink, size = 20.dp, selected = selected)
+        if (showLabel) {
+            Text(label, style = LdType.Caption, color = ink, maxLines = 1, modifier = Modifier.widthIn(max = 72.dp))
+        }
+        LuIcon(Lu.ChevronDown, contentDescription = null, tint = ink.copy(alpha = 0.7f), size = 14.dp)
+    }
+}
+
+/**
+ * A slim slider like a paint app's: the whole pill is the track and shows its value. Drag left or
+ * right anywhere on it; it moves by how far the finger moves, so it never jumps under a tap.
+ */
+@Composable
+private fun PillSlider(
+    label: String,
+    value: String,
+    fraction: Float,
+    onFraction: (Float) -> Unit,
+    onDone: () -> Unit,
+    dot: Color? = null,
+) {
+    val current = rememberUpdatedState(fraction)
+    val change = rememberUpdatedState(onFraction)
+    val done = rememberUpdatedState(onDone)
+    val f = fraction.coerceIn(0f, 1f)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .ldGlass(CircleShape, solid = true)
+            .pointerInput(Unit) {
+                var at = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { at = current.value },
+                    onDragEnd = { done.value() },
+                    onDragCancel = { done.value() },
+                ) { change0, dx ->
+                    change0.consume()
+                    at = (at + dx / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    change.value(at)
+                }
+            }
+            .semantics { contentDescription = "$label $value" },
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(f.coerceAtLeast(0.001f))
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(LdColors.primary.copy(alpha = 0.22f)),
+        )
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (dot != null) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(dot).border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape))
+            }
+            Text(label, style = LdType.Caption, color = LdColors.onGlass, maxLines = 1)
+            Spacer(Modifier.weight(1f))
+            Text(value, style = LdType.Caption.copy(fontFeatureSettings = "tnum"), color = LdColors.onGlass, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * The floating colour button. A tap opens the colours. Press and hold turns it into a colour picker:
+ * slide the finger onto the page and let go where the colour should come from.
+ */
 @Composable
 private fun ColorButton(
     color: Color,
@@ -1384,22 +1465,79 @@ private fun ColorButton(
     description: String,
     onPlace: (Offset, IntSize) -> Unit,
     onClick: () -> Unit,
+    onPickStart: () -> Unit,
+    onPickMove: (Offset) -> Unit,
+    onPickEnd: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interaction = remember { MutableInteractionSource() }
+    val view = LocalView.current
+    // Kept to turn finger points into screen points; it accounts for the press shrink.
+    val coordsRef = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    var down by remember { mutableStateOf(false) }
+    val click = rememberUpdatedState(onClick)
+    val start = rememberUpdatedState(onPickStart)
+    val move = rememberUpdatedState(onPickMove)
+    val end = rememberUpdatedState(onPickEnd)
+    val scale by animateFloatAsState(if (down) 0.9f else 1f, label = "colorPress")
     Box(
         modifier = modifier
-            .pressScale(interaction)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .size(60.dp)
             .onGloballyPositioned { coords ->
+                coordsRef[0] = coords
                 onPlace(coords.positionInRoot(), IntSize(coords.size.width, coords.size.height))
             }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-            ),
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val first = awaitFirstDown()
+                    first.consume()
+                    down = true
+                    var picking = false
+                    var done = false
+                    try {
+                        var up: androidx.compose.ui.input.pointer.PointerInputChange? = null
+                        val inTime = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            up = waitForUpOrCancellation()
+                        } != null
+                        if (inTime) {
+                            down = false
+                            if (up != null) click.value()
+                            done = true
+                            return@awaitEachGesture
+                        }
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        picking = true
+                        start.value()
+                        fun rootOf(p: Offset): Offset = coordsRef[0]?.takeIf { it.isAttached }?.localToRoot(p) ?: p
+                        move.value(rootOf(first.position))
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val c = ev.changes.firstOrNull { it.id == first.id } ?: break
+                            c.consume()
+                            if (!c.pressed) {
+                                done = true
+                                end.value(false)
+                                break
+                            }
+                            move.value(rootOf(c.position))
+                        }
+                    } finally {
+                        down = false
+                        if (picking && !done) end.value(true)
+                    }
+                }
+            }
+            .semantics {
+                contentDescription = description
+                role = Role.Button
+                onClick {
+                    click.value()
+                    true
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         // A dark outer ring and a white inner ring, so the button shows on any colour and any background.
@@ -1410,8 +1548,7 @@ private fun ColorButton(
                 .clip(CircleShape)
                 .background(color)
                 .border(3.dp, Color.White, CircleShape)
-                .border(1.dp, Color.Black.copy(alpha = 0.45f), CircleShape)
-                .semantics { contentDescription = description },
+                .border(1.dp, Color.Black.copy(alpha = 0.45f), CircleShape),
         )
     }
 }
@@ -1524,21 +1661,22 @@ private fun ToolButton(
     highlighted: Boolean = false,
     spinning: Boolean = false,
     dot: Color? = null,
+    size: Dp = 48.dp,
     onPlace: ((Offset, IntSize) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val interaction = remember(description) { MutableInteractionSource() }
     val tint = when {
         !enabled -> LdColors.onGlass.copy(alpha = 0.35f)
-        highlighted -> LdColors.navy
+        highlighted -> LdColors.primary
         else -> LdColors.onGlass
     }
     Box(
         modifier = Modifier
             .pressScale(interaction)
-            .size(48.dp)
+            .size(size)
             .clip(CircleShape)
-            .background(if (highlighted) LdColors.white.copy(alpha = 0.92f) else Color.Transparent)
+            .background(if (highlighted) LdColors.primary.copy(alpha = 0.14f) else Color.Transparent)
             .onGloballyPositioned { coords ->
                 onPlace?.invoke(coords.positionInRoot(), IntSize(coords.size.width, coords.size.height))
             }
@@ -1644,6 +1782,10 @@ private fun DimScrim(onClick: () -> Unit) {
 
 @Composable
 private fun ClearMenu(
+    pinnedHere: Boolean,
+    comments: Int,
+    onPin: () -> Unit,
+    onComments: () -> Unit,
     clearEnabled: Boolean,
     shared: Boolean,
     saveEnabled: Boolean,
@@ -1661,6 +1803,13 @@ private fun ClearMenu(
             .darkGlass(shape)
             .padding(4.dp),
     ) {
+        MenuRow(icon = Lu.Pin, label = stringResource(R.string.draw_pin_board), enabled = !pinnedHere, onClick = onPin)
+        MenuRow(
+            icon = Lu.MessageCircle,
+            label = stringResource(R.string.draw_comments) + if (comments > 0) " ($comments)" else "",
+            enabled = true,
+            onClick = onComments,
+        )
         MenuRow(icon = Lu.ImagePlus, label = stringResource(R.string.draw_add_picture), enabled = true, onClick = onPicture)
         MenuRow(icon = Lu.Wallpaper, label = stringResource(R.string.draw_paper_menu), enabled = true, onClick = onPaper)
         MenuRow(icon = Lu.Save, label = stringResource(R.string.draw_save), enabled = saveEnabled, onClick = onSave)

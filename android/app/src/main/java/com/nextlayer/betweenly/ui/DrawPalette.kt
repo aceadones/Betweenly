@@ -65,7 +65,8 @@ internal fun BrushSheet(model: DrawingViewModel, onPick: (BrushKind) -> Unit) {
                 row.forEach { kind ->
                     BrushCell(
                         kind = kind,
-                        colorArgb = model.colorArgb,
+                        // A very light ink would vanish on the light chip, so its preview is shown in dark grey.
+                        colorArgb = if (androidx.core.graphics.ColorUtils.calculateLuminance(model.colorArgb) > 0.8) 0xFF4A4458.toInt() else model.colorArgb,
                         selected = kind == model.brush,
                         onPick = { onPick(kind) },
                         modifier = Modifier.weight(1f),
@@ -349,7 +350,7 @@ internal fun sliderColors() = SliderDefaults.colors(
 
 private fun sameRgb(a: Int, b: Int): Boolean = (a and 0xFFFFFF) == (b and 0xFFFFFF)
 
-private fun BrushKind.label(): Int = when (this) {
+internal fun BrushKind.label(): Int = when (this) {
     BrushKind.Solid -> R.string.draw_brush_solid
     BrushKind.Pencil -> R.string.draw_brush_pencil
     BrushKind.Marker -> R.string.draw_brush_marker

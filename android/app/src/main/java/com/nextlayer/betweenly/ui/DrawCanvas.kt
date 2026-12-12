@@ -5,7 +5,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemGestures
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +43,21 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
+/** A screen point (relative to the paper's parent) to 0..1 of the paper, undoing zoom, turn and pan. */
+internal fun screenToPaper(model: DrawingViewModel, paper: Rect, p: Offset): Offset {
+    val w = paper.width.coerceAtLeast(1f)
+    val h = paper.height.coerceAtLeast(1f)
+    val s = model.viewScale
+    val r = model.viewRot
+    val qx = p.x - paper.center.x - model.viewTx
+    val qy = p.y - paper.center.y - model.viewTy
+    val c = cos(-r)
+    val sn = sin(-r)
+    val ux = (qx * c - qy * sn) / s + w / 2f
+    val uy = (qx * sn + qy * c) / s + h / 2f
+    return Offset(ux / w, uy / h)
+}
+
 /**
  * The paper. One finger draws. Two fingers move, zoom and turn the paper (or the picture being placed).
  * In shared mode [partner] is their layer, drawn under this phone's layers so both show on one page.
@@ -57,16 +76,29 @@ internal fun StudioPaper(
         PaperKind.Dark -> Color.White.copy(alpha = 0.22f)
         else -> Color.Black.copy(alpha = 0.10f)
     }
+    // The system's swipe zones (back from the sides, home from the bottom). A touch that starts there is
+    // a system gesture, not a stroke, now that the page reaches the screen edges.
+    val density = LocalDensity.current
+    val dir = LocalLayoutDirection.current
+    val gestures = WindowInsets.systemGestures
+    val edgeL = gestures.getLeft(density, dir).toFloat()
+    val edgeR = gestures.getRight(density, dir).toFloat()
+    val edgeT = gestures.getTop(density).toFloat()
+    val edgeB = gestures.getBottom(density).toFloat()
     // The canvas is the whole screen, with no clip, so a zoomed page slides under the bars and buttons.
     // [paper] is where the page sits when not zoomed.
     Canvas(
         modifier
             .semantics { contentDescription = description }
-            .pointerInput(enabled, model, paper) {
+            .pointerInput(enabled, model, paper, edgeL, edgeR, edgeT, edgeB) {
                 if (!enabled || !model.canDraw() || paper == null) return@pointerInput
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val dp0 = down.position
+                    if (dp0.x < edgeL || dp0.x > size.width - edgeR || dp0.y < edgeT || dp0.y > size.height - edgeB) {
+                        return@awaitEachGesture
+                    }
                     val w = paper.width.coerceAtLeast(1f)
                     val h = paper.height.coerceAtLeast(1f)
                     val cx = paper.center.x
@@ -85,6 +117,15 @@ internal fun StudioPaper(
                         return Offset(ux / w, uy / h)
                     }
 
+                    // Three fingers tapped together undo. The view is put back as it was before the tap.
+                    val startScale = model.viewScale
+                    val startRot = model.viewRot
+                    val startTx = model.viewTx
+                    val startTy = model.viewTy
+                    var threeAt = 0L
+                    var threeFrom: List<Offset> = emptyList()
+                    var threeTravel = 0f
+                    var cancelled = true
                     val floating = model.floatImage != null
                     val tool = model.tool
                     var mode = 0 // 0 waiting, 1 drawing, 2 two fingers, 3 dragging the picture
@@ -109,9 +150,37 @@ internal fun StudioPaper(
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.isEmpty()) {
+                                cancelled = false
+                                if (mode == 4) {
+                                    if (System.currentTimeMillis() - threeAt < 450L && threeTravel < slop * 3f && !floating) {
+                                        model.viewScale = startScale
+                                        model.viewRot = startRot
+                                        model.viewTx = startTx
+                                        model.viewTy = startTy
+                                        model.undo()
+                                    }
+                                    break
+                                }
                                 if (mode == 5) model.eyeCommit()
                                 if (mode == 0 && !moved && tool == DrawTool.Fill) model.tapFill(startAt.x, startAt.y)
                                 break
+                            }
+                            if (pressed.size >= 3 && mode != 4) {
+                                if (mode == 1) model.cancelStroke()
+                                if (mode == 5) model.setEyedrop(false)
+                                mode = 4
+                                threeAt = System.currentTimeMillis()
+                                threeFrom = pressed.map { it.position }
+                                event.changes.forEach { it.consume() }
+                                continue
+                            }
+                            if (mode == 4) {
+                                for ((i, c) in pressed.withIndex()) {
+                                    val from = threeFrom.getOrNull(i) ?: continue
+                                    threeTravel = max(threeTravel, hypot(c.position.x - from.x, c.position.y - from.y))
+                                }
+                                event.changes.forEach { it.consume() }
+                                continue
                             }
                             if (pressed.size >= 2) {
                                 if (mode == 1) model.cancelStroke()
@@ -182,7 +251,9 @@ internal fun StudioPaper(
                             one.consume()
                         }
                     } finally {
-                        model.endStroke()
+                        // Android cancels a touch it takes over (a back or home swipe): drop that stroke.
+                        if (cancelled) model.cancelStroke() else model.endStroke()
+                        if (cancelled && model.eyedrop) model.setEyedrop(false)
                     }
                 }
             }

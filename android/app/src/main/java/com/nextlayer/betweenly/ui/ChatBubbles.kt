@@ -350,7 +350,11 @@ fun ChatBubble(
                                 onRetryDownload = onRetryDownload,
                                 insetMedia = false,
                             )
-                            else -> TextBody(message)
+                            else -> if (inviteKind(message.json) != null) {
+                                InviteBody(message, { onLongPress(rowHolder[0], bubbleHolder[0]) }, onOpenLink)
+                            } else {
+                                TextBody(message)
+                            }
                         }
                         Meta(message, Modifier.align(Alignment.End))
                     }

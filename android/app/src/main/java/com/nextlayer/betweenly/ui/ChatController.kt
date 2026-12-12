@@ -439,6 +439,34 @@ object ChatController {
     }
 
     /**
+     * Sends a game invite or a Meet invite: a plain "chat" message whose [text] is readable on any
+     * version, plus one extra field ([extraKey] "inv" = game key, or "meet" = link) that newer
+     * versions draw as a card. No link preview is ever fetched. DATA-FLOW: sealed like any chat.
+     */
+    fun sendInvite(context: Context, text: String, extraKey: String, extraValue: String): Boolean {
+        install(context)
+        if (text.isBlank() || !Store.isPaired(context)) return false
+        val reply = resolveReply(null)
+        val id = ChatStore.newId()
+        val ts = System.currentTimeMillis()
+        val shown = JSONObject().put("t", "chat").put("id", id).put("ts", ts).put("text", text).put(extraKey, extraValue)
+        putReply(shown, reply)
+        lastSentAt = System.currentTimeMillis()
+        optimisticMut.value = optimisticMut.value + ChatMessage(id, ts, outgoing = true, status = ChatStore.SENDING, json = shown)
+        AppScope.scope.launch {
+            try {
+                if (!Store.isPaired(context)) { dropOptimistic(setOf(id)); return@launch }
+                sendChat(context, text, reply, id, ts, extraKey to extraValue)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                note(R.string.chat_send_failed)
+            }
+        }
+        return true
+    }
+
+    /**
      * Sends a typed reply from the notification's Reply button and waits until it is on its way, so a
      * background receiver can finish safely. True when it was sent. DATA-FLOW: same as [sendText].
      */
@@ -783,10 +811,11 @@ object ChatController {
         if (!ok) note(R.string.chat_send_failed)
     }
 
-    private suspend fun sendChat(context: Context, text: String, reply: String?, presetId: String? = null, presetTs: Long = 0L) {
+    private suspend fun sendChat(context: Context, text: String, reply: String?, presetId: String? = null, presetTs: Long = 0L, extra: Pair<String, String>? = null) {
         val id = presetId ?: ChatStore.newId()
         val ts = if (presetTs > 0L) presetTs else System.currentTimeMillis()
         val json = JSONObject().put("t", "chat").put("id", id).put("ts", ts).put("text", text)
+        if (extra != null) json.put(extra.first, extra.second)
         putReply(json, reply)
         if (!fit(json)) {
             dropOptimistic(setOf(id))

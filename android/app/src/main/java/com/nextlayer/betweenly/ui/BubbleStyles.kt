@@ -58,7 +58,11 @@ internal enum class BubbleStyle(
     KITTY("kitty", R.string.bstyle_kitty, true, Color(0xFFFFD9B8), padTop = 13.dp, padSide = 8.dp, symmetric = true, character = true),
     BUNNY("bunny", R.string.bstyle_bunny, true, Color(0xFFD9C8FF), padTop = 28.dp, tail = 6.dp, padSide = 6.dp, symmetric = true, character = true),
     BEAR("bear", R.string.bstyle_bear, true, Color(0xFFC98B5E), padTop = 10.dp, tail = 5.dp, padSide = 4.dp, symmetric = true, character = true),
-    MOO("moo", R.string.bstyle_moo, true, Color(0xFFF6F4EE), padTop = 11.dp, tail = 5.dp, padSide = 8.dp, symmetric = true, character = true);
+    MOO("moo", R.string.bstyle_moo, true, Color(0xFFF6F4EE), padTop = 12.dp, tail = 5.dp, padSide = 8.dp, symmetric = true, character = true),
+    PANDA("panda", R.string.bstyle_panda, true, Color(0xFFF1F2F4), padTop = 10.dp, tail = 6.dp, padSide = 4.dp, symmetric = true, character = true),
+    STRAWBERRY("strawberry", R.string.bstyle_strawberry, true, Color(0xFFE63B55), padTop = 14.dp, padSide = 2.dp, symmetric = true, character = true),
+    CHICK("chick", R.string.bstyle_chick, true, Color(0xFFFFE27A), padTop = 11.dp, tail = 7.dp, padSide = 8.dp, symmetric = true, character = true),
+    STARRY("starry", R.string.bstyle_starry, true, Color(0xFF3A3F8F), padTop = 12.dp, padSide = 4.dp, symmetric = true, character = true);
 
     companion object {
         fun of(id: String): BubbleStyle = entries.firstOrNull { it.id == id } ?: CLASSIC
@@ -214,7 +218,8 @@ internal object BubbleSpecs {
                 tail = 12.dp, padTop = 10.dp, padSide = 24.dp,
             )
             BubbleStyle.CRAB, BubbleStyle.BLOSSOM, BubbleStyle.FROGGY, BubbleStyle.KITTY,
-            BubbleStyle.BUNNY, BubbleStyle.BEAR, BubbleStyle.MOO -> solid(
+            BubbleStyle.BUNNY, BubbleStyle.BEAR, BubbleStyle.MOO, BubbleStyle.PANDA, BubbleStyle.STRAWBERRY,
+            BubbleStyle.CHICK, BubbleStyle.STARRY -> solid(
                 style, outgoing, listOf(base), ChatTheme.bubble,
                 tail = style.tail, padTop = style.padTop, padSide = style.padSide,
             )

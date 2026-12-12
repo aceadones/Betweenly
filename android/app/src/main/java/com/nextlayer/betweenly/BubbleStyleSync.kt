@@ -32,7 +32,7 @@ class BubbleChoices(val mine: BubbleChoice, val theirs: BubbleChoice)
  * app-private storage on this phone.
  */
 object BubbleStyleSync {
-    val IDS = listOf("classic", "glass", "bubbles", "croc", "custom", "crab", "blossom", "froggy", "kitty", "bunny", "bear", "moo", "gradient", "outline", "pill", "cloud", "heart", "neon", "paper")
+    val IDS = listOf("classic", "glass", "bubbles", "croc", "custom", "crab", "blossom", "froggy", "kitty", "bunny", "bear", "moo", "panda", "strawberry", "chick", "starry", "gradient", "outline", "pill", "cloud", "heart", "neon", "paper")
 
     private const val PREFS = "app"
     private const val MINE = "bs_mine"

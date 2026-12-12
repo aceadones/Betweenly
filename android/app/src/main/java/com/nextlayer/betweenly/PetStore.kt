@@ -48,11 +48,22 @@ object PetStore {
      */
     private fun today(): Long = Math.floorDiv(System.currentTimeMillis() + 19_800_000L + 9_000_000L, 86_400_000L)
 
+    /** The current streak day number, for [PetReminder]. */
+    internal fun dayNow(): Long = today()
+
+    /** Epoch millis when streak day [day] starts (9:30 pm IST the evening before). Inverse of [today]. */
+    internal fun dayStartMillis(day: Long): Long = day * 86_400_000L - 28_800_000L
+
+    /** The last streak day that was completed by both of you, or -1. A lost streak is announced on the day after the next one. */
+    internal fun lastStreakDay(context: Context): Long = prefs(context).getLong(STREAK_DAY, -1L)
+
     /** Call once per stored chat message. [mine] is true for messages this phone sent. */
     fun record(context: Context, mine: Boolean) {
+        var changed: Boolean
         synchronized(lock) {
             val p = prefs(context)
             val day = today()
+            changed = mine && p.getLong(MINE, -1L) != day
             val e = p.edit()
             e.putLong(if (mine) MINE else THEIRS, day)
             val mineDay = if (mine) day else p.getLong(MINE, -1L)
@@ -63,13 +74,15 @@ object PetStore {
                     val next = if (last == day - 1) p.getInt(STREAK, 0) + 1 else 1
                     e.putInt(STREAK, next)
                     e.putLong(STREAK_DAY, day)
+                    changed = true
                 }
             }
             e.apply()
         }
         rev.value = rev.value + 1
         com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
-        PetReminder.schedule(context)
+        // Only re-plan the reminders when today's state really changed, not on every message.
+        if (changed) PetReminder.schedule(context)
     }
 
     /** The streak as it stands now. A missed day resets it to 0. */
@@ -97,6 +110,7 @@ object PetStore {
         val day = today()
         prefs(context).edit().putLong(STREAK_DAY, day - 1).putLong(RESTORE_DAY, day).apply()
         rev.value = rev.value + 1
+        PetReminder.schedule(context)
         return true
     }
 

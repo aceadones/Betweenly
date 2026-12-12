@@ -117,6 +117,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Opens a screen by route key ("xo", "c4", "draw"...) from inside the app, e.g. a game invite card. */
+    fun openRoute(key: String) {
+        route = key
+        routeEvent.intValue = routeEvent.intValue + 1
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -267,6 +273,7 @@ private fun Root(startOpen: String?) {
                 tabName = Tab.Activity.name
             }
             "draw" -> screenName = Screen.Drawing.name
+            "pet" -> screenName = Screen.Pet.name
             "xo" -> openFeature(Screen.Game)
             "dab" -> openFeature(Screen.DotsBoxes)
             "c4" -> openFeature(Screen.ConnectFour)
@@ -658,13 +665,14 @@ private fun startRoute(context: android.content.Context, open: String?): Start {
     val tab = when (open) {
         "chat" -> Tab.Chat
         "reels" -> if (Store.reelsTab(context)) Tab.Reels else Tab.Chat
-        "activity", "draw", "xo", "dab", "c4", "hang", "duel", "wd", "letters", "countdown", "touch" -> Tab.Activity
+        "activity", "draw", "pet", "xo", "dab", "c4", "hang", "duel", "wd", "letters", "countdown", "touch" -> Tab.Activity
         "settings" -> Tab.Profile
         else -> Tab.Location
     }
     val screen = when (open) {
         "track" -> Screen.Track
         "draw" -> Screen.Drawing
+        "pet" -> Screen.Pet
         "xo" -> Screen.Game
         "dab" -> Screen.DotsBoxes
         "c4" -> Screen.ConnectFour

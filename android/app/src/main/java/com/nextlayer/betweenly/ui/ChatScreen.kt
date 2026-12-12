@@ -33,6 +33,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -250,6 +251,10 @@ private fun ChatBody(
     var attachOpen by remember { mutableStateOf(false) }
     var stickersOn by remember { mutableStateOf(false) }
     var activitiesOn by remember { mutableStateOf(false) }
+    var gamesOn by remember { mutableStateOf(false) }
+    // null = closed; otherwise the saved link to edit. meetSend: send right after saving.
+    var meetEdit by remember { mutableStateOf<String?>(null) }
+    var meetSend by remember { mutableStateOf(false) }
     var overflowOpen by remember { mutableStateOf(false) }
     var partnerOpen by remember { mutableStateOf(false) }
     var drafts by remember { mutableStateOf<List<ChatDraft>>(emptyList()) }
@@ -783,6 +788,8 @@ private fun ChatBody(
                 drafts = emptyList()
                 caption = ""
             }
+            meetEdit != null -> meetEdit = null
+            gamesOn -> gamesOn = false
             activitiesOn -> activitiesOn = false
             stickersOn -> stickersOn = false
             attachOpen -> attachOpen = false
@@ -1130,7 +1137,27 @@ private fun ChatBody(
                             },
                             onActivities = {
                                 attachOpen = false
-                                activitiesOn = true
+                                gamesOn = true
+                            },
+                            onMeet = {
+                                attachOpen = false
+                                scope.launch {
+                                    val link = withContext(Dispatchers.IO) { ChatInvites.meetLink(context) }
+                                    if (link.isEmpty()) {
+                                        meetSend = true
+                                        meetEdit = ""
+                                    } else {
+                                        ChatInvites.sendMeet(context, link)
+                                    }
+                                }
+                            },
+                            onMeetEdit = {
+                                attachOpen = false
+                                scope.launch {
+                                    val link = withContext(Dispatchers.IO) { ChatInvites.meetLink(context) }
+                                    meetSend = false
+                                    meetEdit = link
+                                }
                             },
                             onFile = {
                                 attachOpen = false
@@ -1278,6 +1305,31 @@ private fun ChatBody(
                         playingVideo = null
                         openExternal(context, scope, snackbar, video)
                     },
+                )
+            }
+            if (gamesOn) {
+                ChatGameSheet(
+                    onPick = { game ->
+                        gamesOn = false
+                        ChatInvites.sendGame(context, game)
+                    },
+                    onMore = {
+                        gamesOn = false
+                        activitiesOn = true
+                    },
+                    onClose = { gamesOn = false },
+                )
+            }
+            val meetInitial = meetEdit
+            if (meetInitial != null) {
+                MeetLinkDialog(
+                    initial = meetInitial,
+                    onSave = { link ->
+                        meetEdit = null
+                        ChatInvites.saveMeetLink(context, link)
+                        if (meetSend) ChatInvites.sendMeet(context, link)
+                    },
+                    onClose = { meetEdit = null },
                 )
             }
             if (activitiesOn) {
@@ -1750,6 +1802,8 @@ private fun Composer(
     onCamera: () -> Unit,
     onStickers: () -> Unit,
     onActivities: () -> Unit,
+    onMeet: () -> Unit,
+    onMeetEdit: () -> Unit,
     onFile: () -> Unit,
     onVoice: () -> Unit,
     onCancelReply: () -> Unit,
@@ -1844,6 +1898,8 @@ private fun Composer(
                                 onStickers = onStickers,
                                 onVoice = onVoice,
                                 onActivities = onActivities,
+                                onMeet = onMeet,
+                                onMeetEdit = onMeetEdit,
                                 onFile = onFile,
                             )
                         }
@@ -2007,6 +2063,8 @@ private fun PlusMenu(
     onStickers: () -> Unit,
     onVoice: () -> Unit,
     onActivities: () -> Unit,
+    onMeet: () -> Unit,
+    onMeetEdit: () -> Unit,
     onFile: () -> Unit,
 ) {
     Column(
@@ -2023,12 +2081,14 @@ private fun PlusMenu(
         AttachTile(1, Lu.Mic, stringResource(R.string.chat_voice_cd), onVoice)
         AttachTile(2, Lu.Image, stringResource(R.string.chat_gallery), onGallery)
         AttachTile(3, Lu.Pencil, stringResource(R.string.chat_activities), onActivities)
-        AttachTile(4, Lu.FileText, stringResource(R.string.chat_file), onFile)
+        AttachTile(4, Lu.Video, stringResource(R.string.meet_tile), onMeet, onMeetEdit)
+        AttachTile(5, Lu.FileText, stringResource(R.string.chat_file), onFile)
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun AttachTile(index: Int, icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun AttachTile(index: Int, icon: ImageVector, label: String, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     Stagger(index) {
         val press = remember(label) { MutableInteractionSource() }
         Row(
@@ -2037,10 +2097,11 @@ private fun AttachTile(index: Int, icon: ImageVector, label: String, onClick: ()
                 .pressScale(press)
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(LdRadius.inner(LdRadius.card, 8.dp)))
-                .clickable(
+                .combinedClickable(
                     interactionSource = press,
                     indication = LocalIndication.current,
                     onClick = onClick,
+                    onLongClick = onLongClick,
                 )
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notif_k_photo">Photo 📷</string>
+    <string name="notif_k_video">Video 🎬</string>
+    <string name="notif_k_sticker">Sticker 🩷</string>
+    <string name="notif_k_gif">GIF ✨</string>
+    <string name="notif_k_voice">Voice message 🎤</string>
+    <string name="notif_k_file">File 📎</string>
+    <string name="notif_k_drawing">New drawing 🎨</string>
+    <string name="notif_k_touch">Is thinking of you 💞</string>
+    <string name="notif_k_letter">Sent you a letter 💌</string>
+    <string name="notif_k_game_start">Started a game of X and O 🎮</string>
+    <string name="notif_k_game_move">Played their turn in X and O 🎮</string>
+</resources>

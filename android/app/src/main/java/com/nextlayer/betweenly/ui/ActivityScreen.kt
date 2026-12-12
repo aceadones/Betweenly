@@ -40,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -187,24 +189,27 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
         DrawMedia(thumb = thumb, waiting = showPreview && thumb == null)
     }
     val letters = ActItem("letters", stringResource(R.string.letters_title), stringResource(R.string.letters_card_sub), { onOpenFeature("Letters") }) {
-        ArtMedia(R.drawable.act_letters, Color(0xFFFFE3E7), Color(0xFFFF9FB0), 6.dp)
+        Box(Modifier.fillMaxSize()) {
+            ArtMedia(R.drawable.act_letters, Color(0xFFFFE3E7), Color(0xFFFF9FB0), 6.dp)
+            LettersHearts()
+        }
     }
-    val touch = ActItem("touch", stringResource(R.string.touch_title), stringResource(R.string.touch_card_sub), { onOpenFeature("Touch") }) { TouchMedia() }
+    val touch = ActItem("touch", stringResource(R.string.touch_title), stringResource(R.string.touch_card_sub), { onOpenFeature("Touch") }) { TouchArt() }
     val xo = ActItem("xo", stringResource(R.string.xo_title), stringResource(R.string.xo_card_sub), { onOpenFeature("Game") }) {
-        ArtMedia(R.drawable.act_xo, Color(0xFFFFE3E7), Color(0xFFFF9FB0))
+        XoArt()
     }
-    val dab = ActItem("dab", stringResource(R.string.dab_title), stringResource(R.string.dab_card_sub), { onOpenFeature("DotsBoxes") }) { DotsMedia() }
+    val dab = ActItem("dab", stringResource(R.string.dab_title), stringResource(R.string.dab_card_sub), { onOpenFeature("DotsBoxes") }) { DotsArt() }
     val c4 = ActItem("c4", stringResource(R.string.c4_title), stringResource(R.string.c4_card_sub), { onOpenFeature("ConnectFour") }) {
-        EmojiMedia("\uD83D\uDD34\uD83D\uDFE1")
+        ConnectFourArt()
     }
     val hang = ActItem("hang", stringResource(R.string.hang_title), stringResource(R.string.hang_card_sub), { onOpenFeature("Hangman") }) {
-        EmojiMedia("\uD83D\uDD24")
+        HangmanArt()
     }
     val duel = ActItem("duel", stringResource(R.string.duel_title), stringResource(R.string.duel_card_sub), { onOpenFeature("WordDuel") }) {
-        EmojiMedia("\uD83D\uDFE9\uD83D\uDFE8")
+        WordDuelArt()
     }
     val daily = ActItem("wd", stringResource(R.string.daily_title), stringResource(R.string.daily_card_sub), { onOpenFeature("DailyWord") }) {
-        EmojiMedia("\uD83D\uDCC5")
+        DailyWordArt()
     }
     val lists = ActItem("todo", stringResource(R.string.todo_title), stringResource(R.string.todo_card_sub), { onOpenFeature("Todo") }) { ListsMedia() }
     val all = listOf(draw, letters, touch, xo, dab, c4, hang, duel, daily, lists)
@@ -426,45 +431,6 @@ private fun PinTile(item: ActItem, onClick: () -> Unit, onLong: () -> Unit) {
     }
 }
 
-/** A tiny grid of dots with a few lines and a closed box. */
-@Composable
-private fun EmojiMedia(text: String) {
-    Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFE3E7), Color(0xFFFF9FB0)))),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, fontSize = 44.sp)
-    }
-}
-
-@Composable
-private fun DotsMedia() {
-    Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFE3E7), Color(0xFFFF9FB0)))),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize().padding(18.dp)) {
-            val n = 3
-            val step = minOf(size.width, size.height) / n
-            val ox = (size.width - step * n) / 2f
-            val oy = (size.height - step * n) / 2f
-            fun p(r: Int, c: Int) = Offset(ox + c * step, oy + r * step)
-            drawRect(Color(0x55D62448), p(0, 0), Size(step, step))
-            val red = Color(0xFFD62448)
-            val blue = Color(0xFF3A7BD5)
-            val w = step * 0.09f
-            drawLine(red, p(0, 0), p(0, 1), w, StrokeCap.Round)
-            drawLine(red, p(1, 0), p(1, 1), w, StrokeCap.Round)
-            drawLine(red, p(0, 0), p(1, 0), w, StrokeCap.Round)
-            drawLine(red, p(0, 1), p(1, 1), w, StrokeCap.Round)
-            drawLine(blue, p(1, 1), p(1, 2), w, StrokeCap.Round)
-            drawLine(blue, p(1, 2), p(2, 2), w, StrokeCap.Round)
-            drawLine(blue, p(2, 0), p(2, 1), w, StrokeCap.Round)
-            for (r in 0..n) for (c in 0..n) drawCircle(Color.White, step * 0.075f, p(r, c))
-        }
-    }
-}
-
 @Composable
 private fun PinBadge(modifier: Modifier) {
     Box(
@@ -680,38 +646,6 @@ private fun PetMedia(streak: Int, skinRev: Int = 0) {
 }
 
 @Composable
-private fun TouchMedia() {
-    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "beat")
-    val k by pulse.animateFloat(
-        1f, 1.18f,
-        androidx.compose.animation.core.infiniteRepeatable(
-            androidx.compose.animation.core.keyframes {
-                durationMillis = 1100
-                1f at 0
-                1.18f at 120
-                1.02f at 260
-                1.12f at 380
-                1f at 560
-            },
-        ),
-        label = "k",
-    )
-    Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFE3E7), Color(0xFFFF9FB0)))),
-        contentAlignment = Alignment.Center,
-    ) {
-        com.nextlayer.betweenly.ui.icons.LuIcon(
-            com.nextlayer.betweenly.ui.icons.Lu.Heart,
-            contentDescription = null,
-            tint = Color(0xFFD62448),
-            size = 88.dp,
-            modifier = Modifier.graphicsLayer { scaleX = k; scaleY = k },
-        )
-    }
-}
-
-
-@Composable
 private fun duetChip(installed: Boolean, now: DuetState.Now?): String {
     if (!installed) return stringResource(R.string.duet_install)
     if (now == null || (now.title.isBlank() && !now.playing)) {
@@ -841,61 +775,30 @@ private fun WideTile(
 }
 
 
+/** The Draw together picture. The latest drawing from my partner, if any, sits in a small frame in the corner. */
 @Composable
 private fun DrawMedia(thumb: Bitmap?, waiting: Boolean) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(
-                Brush.linearGradient(listOf(Color(0xFFFFE4EA), Color(0xFFFFB7C5), Color(0xFFFF8AA0))),
-            ),
-    ) {
-        when {
-            thumb != null && !thumb.isRecycled -> Image(
+    Box(Modifier.fillMaxSize()) {
+        Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.act_draw),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (thumb != null && !thumb.isRecycled) {
+            Image(
                 bitmap = thumb.asImageBitmap(),
                 contentDescription = stringResource(R.string.draw_partner),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp)
+                    .fillMaxSize(0.36f)
+                    .shadow(6.dp, RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White)
+                    .border(2.dp, Color.White, RoundedCornerShape(12.dp)),
                 contentScale = ContentScale.Crop,
             )
-            waiting -> Unit
-            else -> EmptyDrawing()
         }
-    }
-}
-
-@Composable
-private fun EmptyDrawing() {
-    Box(Modifier.fillMaxSize()) {
-        EmptyDrawingArt()
-        LuIcon(
-            Lu.Pencil,
-            contentDescription = null,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
-            tint = LdColors.navy,
-            size = 22.dp,
-        )
-    }
-}
-
-@Composable
-private fun EmptyDrawingArt() {
-    Canvas(Modifier.fillMaxSize()) {
-        val left = 18.dp.toPx()
-        val right = size.width - 22.dp.toPx()
-        val mid = size.height * 0.46f
-        val path = Path().apply {
-            moveTo(left, mid + 18.dp.toPx())
-            quadraticBezierTo(left + (right - left) * 0.32f, mid - 42.dp.toPx(), (left + right) / 2f, mid - 4.dp.toPx())
-            quadraticBezierTo(left + (right - left) * 0.72f, mid + 34.dp.toPx(), right, mid - 16.dp.toPx())
-        }
-        drawPath(
-            path,
-            brush = Brush.linearGradient(
-                listOf(LdColors.inkBlue, LdColors.inkRed),
-                start = Offset(left, mid),
-                end = Offset(right, mid),
-            ),
-            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
     }
 }

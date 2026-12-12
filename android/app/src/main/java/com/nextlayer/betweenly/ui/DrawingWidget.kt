@@ -111,40 +111,30 @@ class DrawingWidget : AppWidgetProvider() {
             val size = pixelSize(context, options)
             val wide = size.wide
             val pin = DrawStore.pinned(context)
+            val paper = DrawStore.paperFill(context)
             val tiles = ArrayList<Bitmap>(2)
             var handed = false
             try {
                 if (wide) {
-                    // Two boards side by side, each its own tap target.
-                    for (b in 0 until DrawStore.BOARDS) {
-                        val bmp = loadTile(context, size.tileW, size.height, size.radius, b)
-                        tiles.add(bmp)
-                    }
+                    // Pinned board large on the left (60%), the other smaller (40%); each its own tap target.
+                    val other = if (pin == 0) 1 else 0
+                    tiles.add(loadTile(context, size.tileW, size.height, size.radius, pin, paper))
+                    tiles.add(loadTile(context, size.otherW, size.height, size.radius, other, paper))
                     views.setImageViewBitmap(R.id.widget_drawing, tiles[0])
                     views.setImageViewBitmap(R.id.widget_drawing_b, tiles[1])
                     views.setViewVisibility(R.id.widget_drawing, View.VISIBLE)
                     views.setViewVisibility(R.id.widget_drawing_b, View.VISIBLE)
                     views.setViewVisibility(R.id.widget_drawing_empty, View.GONE)
-                    views.setOnClickPendingIntent(R.id.widget_drawing, openActivity(context, 0))
-                    views.setOnClickPendingIntent(R.id.widget_drawing_b, openActivity(context, 1))
+                    views.setOnClickPendingIntent(R.id.widget_drawing, openActivity(context, pin))
+                    views.setOnClickPendingIntent(R.id.widget_drawing_b, openActivity(context, other))
                 } else {
-                    val bmp = try {
-                        loadRounded(context, size.width, size.height, size.radius, pin)
-                    } catch (_: Exception) {
-                        null
-                    } catch (_: OutOfMemoryError) {
-                        null
-                    }
+                    // Only the pinned board; an empty board is a blank sheet of its paper.
+                    val bmp = loadTile(context, size.width, size.height, size.radius, pin, paper)
+                    tiles.add(bmp)
                     views.setViewVisibility(R.id.widget_drawing_b, View.GONE)
-                    if (bmp != null) {
-                        tiles.add(bmp)
-                        views.setImageViewBitmap(R.id.widget_drawing, bmp)
-                        views.setViewVisibility(R.id.widget_drawing, View.VISIBLE)
-                        views.setViewVisibility(R.id.widget_drawing_empty, View.GONE)
-                    } else {
-                        views.setViewVisibility(R.id.widget_drawing, View.GONE)
-                        views.setViewVisibility(R.id.widget_drawing_empty, View.VISIBLE)
-                    }
+                    views.setImageViewBitmap(R.id.widget_drawing, bmp)
+                    views.setViewVisibility(R.id.widget_drawing, View.VISIBLE)
+                    views.setViewVisibility(R.id.widget_drawing_empty, View.GONE)
                 }
                 views.setOnClickPendingIntent(R.id.widget_drawing_root, openActivity(context, pin))
                 manager.updateAppWidget(id, views)
@@ -170,6 +160,7 @@ class DrawingWidget : AppWidgetProvider() {
             val radius: Float,
             val wide: Boolean,
             val tileW: Int,
+            val otherW: Int,
         )
 
         private fun pixelSize(context: Context, options: Bundle): WidgetSize {
@@ -190,24 +181,28 @@ class DrawingWidget : AppWidgetProvider() {
             ) - 20).coerceAtLeast(90)
             // 4x2 is about 250 x 110 dp. Wide enough for two squares side by side.
             val wide = wDp.toFloat() / hDp.toFloat() >= 1.75f
-            val tileDp = if (wide) ((wDp - 8) / 2).coerceAtLeast(60) else wDp
+            // 60/40 split of the width left after the 8dp gap.
+            val tileDp = if (wide) ((wDp - 8) * 3 / 5).coerceAtLeast(60) else wDp
+            val otherDp = if (wide) (wDp - 8 - tileDp).coerceAtLeast(40) else wDp
             var width = (wDp * density).toInt().coerceAtLeast(48)
             var height = (hDp * density).toInt().coerceAtLeast(48)
             var tileW = (tileDp * density).toInt().coerceAtLeast(48)
+            var otherW = (otherDp * density).toInt().coerceAtLeast(48)
             while (width.toLong() * height.toLong() * 4L > MAX_BITMAP_BYTES && (width > 48 || height > 48)) {
                 width = (width * 9 / 10).coerceAtLeast(48)
                 height = (height * 9 / 10).coerceAtLeast(48)
                 tileW = (tileW * 9 / 10).coerceAtLeast(48)
+                otherW = (otherW * 9 / 10).coerceAtLeast(48)
             }
             val fullW = (wDp * density).coerceAtLeast(1f)
             val radius = 22f * density * (width / fullW)
-            return WidgetSize(width, height, radius, wide, tileW)
+            return WidgetSize(width, height, radius, wide, tileW, otherW)
         }
 
         /** One board as a tile; a board with nothing on it is a faint blank so the pair still reads as two. */
-        private fun loadTile(context: Context, width: Int, height: Int, radius: Float, board: Int): Bitmap {
+        private fun loadTile(context: Context, width: Int, height: Int, radius: Float, board: Int, paper: Int?): Bitmap {
             val drawn = try {
-                loadRounded(context, width, height, radius, board)
+                loadRounded(context, width, height, radius, board, paper)
             } catch (_: Exception) {
                 null
             } catch (_: OutOfMemoryError) {
@@ -217,12 +212,12 @@ class DrawingWidget : AppWidgetProvider() {
             val blank = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(blank)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            paint.color = 0x22808080
+            paint.color = paper ?: 0x22808080
             canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), radius, radius, paint)
             return blank
         }
 
-        private fun loadRounded(context: Context, width: Int, height: Int, radius: Float, board: Int): Bitmap? {
+        private fun loadRounded(context: Context, width: Int, height: Int, radius: Float, board: Int, paper: Int?): Bitmap? {
             val edge = min(width, height).coerceAtLeast(1)
             val decoded = DrawStore.loadPreview(context, edge, board) ?: return null
             if (decoded.width <= 0 || decoded.height <= 0) {
@@ -234,6 +229,8 @@ class DrawingWidget : AppWidgetProvider() {
                 val created = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 out = created
                 val canvas = Canvas(created)
+                // The paper fills the whole tile, so no bands show beside the square preview.
+                if (paper != null) canvas.drawColor(paper)
                 val scale = min(width.toFloat() / decoded.width, height.toFloat() / decoded.height)
                 val dw = decoded.width * scale
                 val dh = decoded.height * scale
