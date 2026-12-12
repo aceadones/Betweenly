@@ -63,7 +63,13 @@ class DrawingWidget : AppWidgetProvider() {
         private val held = ArrayList<Bitmap>(4)
         private val gate = Any()
 
+        /** Redraws on the widget thread, never on the caller's. */
         fun updateAll(context: Context) {
+            val app = context.applicationContext
+            WidgetWork.post { updateNow(app) }
+        }
+
+        private fun updateNow(context: Context) {
             synchronized(gate) {
                 try {
                     val app = context.applicationContext

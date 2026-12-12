@@ -119,6 +119,12 @@ object GameChat {
     fun noteGame(context: Context, key: String, gameId: String?, startedByMe: Boolean, partnerName: String) {
         if (gameId == null) return
         val app = context.applicationContext
+        // Called from a screen. Reading and saving the game chat is Keystore work, so it runs in the background.
+        AppScope.scope.launch(Dispatchers.IO) { noteGameNow(app, key, gameId, startedByMe, partnerName) }
+    }
+
+    @Synchronized
+    private fun noteGameNow(app: Context, key: String, gameId: String, startedByMe: Boolean, partnerName: String) {
         val prefs = app.getSharedPreferences("game_chat", Context.MODE_PRIVATE)
         if (prefs.getString("last_$key", "") == gameId) return
         val first = prefs.getString("last_$key", null) == null && lines(app, key).value.isEmpty()

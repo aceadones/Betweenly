@@ -106,9 +106,37 @@ internal class WCd(
 
 internal class WTm(val name: String, val myName: String, val zone: String?, val diff: String)
 
+/**
+ * One low-priority background thread for every widget. Building a widget reads saved data (some of it
+ * a Keystore decrypt) and draws bitmaps; none of that may run on the main thread, or the app freezes
+ * each time a message changes a widget.
+ */
+object WidgetWork {
+    private val handler: Handler by lazy {
+        val thread = android.os.HandlerThread("widgets", android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        thread.start()
+        Handler(thread.looper)
+    }
+
+    fun post(block: () -> Unit) {
+        handler.post { try { block() } catch (_: Throwable) { } }
+    }
+
+    fun postDelayed(ms: Long, block: () -> Unit) {
+        handler.postDelayed({ try { block() } catch (_: Throwable) { } }, ms)
+    }
+
+    /** For a widget provider: keeps the broadcast alive until the background build is done. */
+    fun async(receiver: android.content.BroadcastReceiver, block: () -> Unit) {
+        val result = try { receiver.goAsync() } catch (_: Throwable) { null }
+        handler.post {
+            try { block() } catch (_: Throwable) { } finally { try { result?.finish() } catch (_: Throwable) { } }
+        }
+    }
+}
+
 /** Draws the widgets. The pet, ring and heart are small bitmaps; the others are plain text. */
 object WidgetsRefresh {
-    private val main = Handler(Looper.getMainLooper())
     private var pending = false
 
     /** Redraws every widget soon. Safe to call often: calls within half a second join into one. */
@@ -118,17 +146,23 @@ object WidgetsRefresh {
             if (pending) return
             pending = true
         }
-        main.postDelayed({
+        WidgetWork.postDelayed(500) {
             synchronized(this) { pending = false }
             try {
-                all(app)
+                allNow(app)
             } catch (_: Exception) {
                 // A launcher that is busy skips this pass; the 30-minute update catches up.
             }
-        }, 500)
+        }
     }
 
+    /** Redraws every widget now, on the widget thread. */
     fun all(context: Context) {
+        val app = context.applicationContext
+        WidgetWork.post { allNow(app) }
+    }
+
+    private fun allNow(context: Context) {
         val mgr = AppWidgetManager.getInstance(context)
         for (cls in listOf(PetWidgetProvider::class.java, CountdownWidgetProvider::class.java, MoodWidgetProvider::class.java, TimeWidgetProvider::class.java)) {
             val ids = mgr.getAppWidgetIds(ComponentName(context, cls))
@@ -568,33 +602,49 @@ object WidgetsRefresh {
 
 
 class PetWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) =
-        WidgetsRefresh.update(context, mgr, PetWidgetProvider::class.java.name, ids)
-    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: android.os.Bundle) =
-        WidgetsRefresh.update(context, mgr, PetWidgetProvider::class.java.name, intArrayOf(id))
+    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+        val app = context.applicationContext
+        WidgetWork.async(this) { WidgetsRefresh.update(app, mgr, PetWidgetProvider::class.java.name, ids) }
+    }
+    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: android.os.Bundle) {
+        val app = context.applicationContext
+        WidgetWork.async(this) { WidgetsRefresh.update(app, mgr, PetWidgetProvider::class.java.name, intArrayOf(id)) }
+    }
     override fun onDeleted(context: Context, ids: IntArray) = WidgetPrefs.remove(context, ids)
 }
 
 class TimeWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) =
-        WidgetsRefresh.update(context, mgr, TimeWidgetProvider::class.java.name, ids)
-    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: android.os.Bundle) =
-        WidgetsRefresh.update(context, mgr, TimeWidgetProvider::class.java.name, intArrayOf(id))
+    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+        val app = context.applicationContext
+        WidgetWork.async(this) { WidgetsRefresh.update(app, mgr, TimeWidgetProvider::class.java.name, ids) }
+    }
+    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: android.os.Bundle) {
+        val app = context.applicationContext
+        WidgetWork.async(this) { WidgetsRefresh.update(app, mgr, TimeWidgetProvider::class.java.name, intArrayOf(id)) }
+    }
     override fun onDeleted(context: Context, ids: IntArray) = WidgetPrefs.remove(context, ids)
 }
 
 class CountdownWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) =
-        WidgetsRefresh.update(context, mgr, CountdownWidgetProvider::class.java.name, ids)
-    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: android.os.Bundle) =
-        WidgetsRefresh.update(context, mgr, CountdownWidgetProvider::class.java.name, intArrayOf(id))
+    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+        val app = context.applicationContext
+        WidgetWork.async(this) { WidgetsRefresh.update(app, mgr, CountdownWidgetProvider::class.java.name, ids) }
+    }
+    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: android.os.Bundle) {
+        val app = context.applicationContext
+        WidgetWork.async(this) { WidgetsRefresh.update(app, mgr, CountdownWidgetProvider::class.java.name, intArrayOf(id)) }
+    }
     override fun onDeleted(context: Context, ids: IntArray) = WidgetPrefs.remove(context, ids)
 }
 
 class MoodWidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) =
-        WidgetsRefresh.update(context, mgr, MoodWidgetProvider::class.java.name, ids)
-    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: android.os.Bundle) =
-        WidgetsRefresh.update(context, mgr, MoodWidgetProvider::class.java.name, intArrayOf(id))
+    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+        val app = context.applicationContext
+        WidgetWork.async(this) { WidgetsRefresh.update(app, mgr, MoodWidgetProvider::class.java.name, ids) }
+    }
+    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: android.os.Bundle) {
+        val app = context.applicationContext
+        WidgetWork.async(this) { WidgetsRefresh.update(app, mgr, MoodWidgetProvider::class.java.name, intArrayOf(id)) }
+    }
     override fun onDeleted(context: Context, ids: IntArray) = WidgetPrefs.remove(context, ids)
 }

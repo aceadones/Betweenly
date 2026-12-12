@@ -287,24 +287,50 @@ object ChatStore {
     fun listShared(context: Context): List<ChatMessage> {
         val e = epoch.get()
         if (!Store.isPaired(context)) return emptyList()
+        val rev = written.value
+        sharedCache?.let { if (it.rev == rev && it.epoch == e) return ArrayList(it.rows) }
+        // Only the SQL read holds the lock. Each record is decrypted (Keystore) after it is released,
+        // and only once: a record is opened again only when its stored bytes change.
+        val rows = ArrayList<RawRow>()
         synchronized(lock) {
             if (epoch.get() != e) return emptyList()
             val database = db(context) ?: return emptyList()
-            return try {
-                val out = ArrayList<ChatMessage>()
-                database.query(TABLE, null, "kind = 'sd'", null, null, null, "ts DESC").use { cursor ->
+            try {
+                database.query(TABLE, arrayOf("id", "ts", "direction", "status", "body"), "kind = 'sd'", null, null, null, "ts DESC").use { cursor ->
                     while (cursor.moveToNext()) {
                         val blob = cursor.blob("body") ?: continue
-                        val json = openBody(blob) ?: continue
-                        val message = messageFrom(cursor, json) ?: continue
-                        out.add(message)
+                        rows.add(RawRow(cursor.string("id") ?: continue, cursor.long("ts"), cursor.string("direction"), cursor.string("status"), blob))
                     }
                 }
-                out
             } catch (_: Exception) {
-                emptyList()
+                return emptyList()
             }
         }
+        val out = ArrayList<ChatMessage>(rows.size)
+        for (row in rows) {
+            if (normalizeId(row.id) == null) continue
+            val json = sharedBodyOf(row.id, row.blob) ?: continue
+            out.add(ChatMessage(row.id, row.ts, row.direction == DIR_OUT, row.status ?: RECEIVED, json))
+        }
+        if (epoch.get() != e) return emptyList()
+        sharedCache = ListCache(rev, e, out)
+        return ArrayList(out)
+    }
+
+    @Volatile private var sharedCache: ListCache? = null
+
+    /** Decrypted shared records by id. Kept apart from [bodies] so chat scrolling never pushes them out. */
+    private val sharedBodies = HashMap<String, Body>()
+
+    private fun sharedBodyOf(id: String, blob: ByteArray): JSONObject? {
+        val hash = blob.contentHashCode()
+        synchronized(sharedBodies) {
+            val hit = sharedBodies[id]
+            if (hit != null && hit.size == blob.size && hit.hash == hash) return hit.json
+        }
+        val json = openBody(blob) ?: return null
+        synchronized(sharedBodies) { sharedBodies[id] = Body(blob.size, hash, json) }
+        return json
     }
 
     fun get(context: Context, id: String): ChatMessage? {
@@ -489,6 +515,8 @@ object ChatStore {
                 deleteQuiet(File(app.cacheDir, "chat-anim"))
                 failedMut.value = emptySet()
                 synchronized(bodies) { bodies.clear() }
+                synchronized(sharedBodies) { sharedBodies.clear() }
+                sharedCache = null
                 synchronized(unreadLock) {
                     try {
                         appPrefs(app).edit().putInt(UNREAD, 0).commit()
@@ -687,6 +715,8 @@ object ChatStore {
             deleteQuiet(File(app.cacheDir, "chat-anim"))
             failedMut.value = emptySet()
             synchronized(bodies) { bodies.clear() }
+                synchronized(sharedBodies) { sharedBodies.clear() }
+                sharedCache = null
             synchronized(unreadLock) {
                 try {
                     appPrefs(app).edit().putInt(UNREAD, 0).putInt(REEL_UNREAD, 0).commit()

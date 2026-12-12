@@ -32,7 +32,17 @@ object Secure {
     private const val IV_LEN = 12
     private const val TAG_BITS = 128
 
+    /** Guards making the key, and the order of writes to the file. Never held during a cipher operation. */
     private val lock = Any()
+
+    /**
+     * Every cipher operation uses its own Cipher, so they can run side by side. At most four run at
+     * once, so a big reload cannot use up the Keystore's operation slots.
+     */
+    private val slots = java.util.concurrent.Semaphore(4)
+
+    /** The key, looked up once. Loading the Keystore for every message was a large part of each decrypt. */
+    @Volatile private var cachedKey: SecretKey? = null
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -42,39 +52,47 @@ object Secure {
      * (12-byte IV, then AES-GCM ciphertext including the tag), or null if the
      * key is unavailable. Does not write to disk.
      */
-    fun encrypt(bytes: ByteArray): ByteArray? = synchronized(lock) { encryptRaw(bytes) }
+    fun encrypt(bytes: ByteArray): ByteArray? = withSlot { encryptRaw(bytes) }
 
     /** Opens a buffer produced by [encrypt], or null if it is missing, short, or tampered. */
-    fun decrypt(packed: ByteArray): ByteArray? = synchronized(lock) { decryptRaw(packed) }
+    fun decrypt(packed: ByteArray): ByteArray? = withSlot { decryptRaw(packed) }
+
+    private inline fun <T> withSlot(block: () -> T?): T? {
+        try {
+            slots.acquire()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return null
+        }
+        return try { block() } finally { slots.release() }
+    }
 
     /**
      * Encrypt [bytes] and store them under [name]. Failures are swallowed so a
      * Keystore problem cannot crash the process; [get] then returns null.
      */
     fun put(context: Context, name: String, bytes: ByteArray) {
-        synchronized(lock) {
-            try {
-                val packed = encryptRaw(bytes) ?: return
-                val encoded = Base64.encodeToString(packed, Base64.NO_WRAP)
+        try {
+            val packed = encrypt(bytes) ?: return
+            val encoded = Base64.encodeToString(packed, Base64.NO_WRAP)
+            synchronized(lock) {
                 prefs(context).edit().putString(name, encoded).commit()
-            } catch (_: Exception) {
-                // Leave any previous value in place. Callers verify with get.
             }
+        } catch (_: Exception) {
+            // Leave any previous value in place. Callers verify with get.
         }
     }
 
     /** Decrypt the value stored under [name], or null if it is missing or cannot be opened. */
     fun get(context: Context, name: String): ByteArray? {
-        synchronized(lock) {
-            return try {
-                val encoded = prefs(context).getString(name, null) ?: return null
-                val packed = Base64.decode(encoded, Base64.NO_WRAP)
-                decryptRaw(packed)
-            } catch (_: Exception) {
-                // Includes a locked Keystore or a tampered value. Do not delete:
-                // a transient failure must not wipe the session.
-                null
-            }
+        return try {
+            val encoded = prefs(context).getString(name, null) ?: return null
+            val packed = Base64.decode(encoded, Base64.NO_WRAP)
+            decrypt(packed)
+        } catch (_: Exception) {
+            // Includes a locked Keystore or a tampered value. Do not delete:
+            // a transient failure must not wipe the session.
+            null
         }
     }
 
@@ -123,6 +141,13 @@ object Secure {
     }
 
     private fun key(): SecretKey? {
+        cachedKey?.let { return it }
+        return synchronized(lock) {
+            cachedKey ?: loadOrMakeKey()?.also { cachedKey = it }
+        }
+    }
+
+    private fun loadOrMakeKey(): SecretKey? {
         return try {
             val store = KeyStore.getInstance(ANDROID_KEYSTORE)
             store.load(null)

@@ -34,7 +34,13 @@ class BetweenlyWidget : AppWidgetProvider() {
     }
 
     companion object {
+        /** Redraws on the widget thread, never on the caller's. */
         fun updateAll(context: Context) {
+            val app = context.applicationContext
+            WidgetWork.post { updateNow(app) }
+        }
+
+        private fun updateNow(context: Context) {
             try {
                 val app = context.applicationContext
                 val manager = AppWidgetManager.getInstance(app)

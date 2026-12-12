@@ -24,14 +24,14 @@ object Shared {
         ChatStore.listShared(context).mapNotNull { m ->
             val j = m.json
             if (j.optString("t") != "sd" || j.optString("f") != feature || j.optInt("del") == 1) return@mapNotNull null
-            SharedItem(m.id, j.optLong("ts", m.ts), m.outgoing, j.optJSONObject("d") ?: JSONObject())
+            SharedItem(m.id, j.optLong("ts", m.ts), m.outgoing, j.optJSONObject("d")?.let { JSONObject(it.toString()) } ?: JSONObject())
         }
 
     fun item(context: Context, id: String): SharedItem? {
         val m = ChatStore.get(context, id) ?: return null
         val j = m.json
         if (j.optString("t") != "sd" || j.optInt("del") == 1) return null
-        return SharedItem(m.id, j.optLong("ts", m.ts), m.outgoing, j.optJSONObject("d") ?: JSONObject())
+        return SharedItem(m.id, j.optLong("ts", m.ts), m.outgoing, j.optJSONObject("d")?.let { JSONObject(it.toString()) } ?: JSONObject())
     }
 
     /** Creates or changes a record and tells the partner. Returns its id. [wake] pings the partner's phone. */
