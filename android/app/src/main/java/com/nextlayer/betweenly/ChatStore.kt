@@ -331,7 +331,9 @@ object ChatStore {
         }
         copy.put("id", id)
         val status = if (statusOk(message.status)) message.status else SENDING
-        val ok = edit(context) { insertLocked(context, id, message.ts, message.outgoing, status, copy) } == true
+        // Sealing is a Keystore call. It is done before taking the store lock so other work never waits on it.
+        val sealed = seal(copy) ?: return false
+        val ok = edit(context) { insertLocked(context, id, message.ts, message.outgoing, status, copy, sealed) } == true
         if (ok && message.outgoing && message.json.optString("t") in setOf("chat", "att", "link") && message.json.optInt("fr") != 1) {
             PetStore.record(context, mine = true)
         }
@@ -461,8 +463,9 @@ object ChatStore {
         val id = newId()
         val ts = System.currentTimeMillis()
         val json = JSONObject().put("t", "note").put("id", id).put("ts", ts).put("text", clean)
+        val sealed = seal(json) ?: return false
         return edit(context) {
-            insertLocked(context, id, ts, outgoing = false, status = RECEIVED, json = json)
+            insertLocked(context, id, ts, outgoing = false, status = RECEIVED, json = json, sealed = sealed)
         } == true
     }
 
@@ -718,10 +721,11 @@ object ChatStore {
         outgoing: Boolean,
         status: String,
         json: JSONObject,
+        sealed: ByteArray,
     ): Boolean {
         val database = db(context) ?: return false
         if (exists(database, id)) return false
-        val blob = seal(json) ?: return false
+        val blob = sealed
         val direction = if (outgoing) DIR_OUT else DIR_IN
         val kind = if (json.optString("t") == "sd") "sd" else ""
         if (!insertRow(database, id, ts, direction, status, blob, kind)) return false

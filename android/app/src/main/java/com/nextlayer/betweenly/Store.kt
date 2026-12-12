@@ -109,6 +109,13 @@ object Store {
     const val MAX_AVATAR_BYTES = 48 * 1024
 
     private val lock = Any()
+
+    /**
+     * Held while the session is read or saved. Saving the session is a Keystore encrypt, a decrypt to
+     * check it, and a disk commit, and it happens after every sent or received message. It has its own
+     * lock so the main thread, which asks for [lock] all the time, never waits behind it.
+     */
+    private val sessionLock = Any()
     private val pairGeneration = AtomicInteger(0)
     private val written = MutableStateFlow(0)
     private val animationsState = MutableStateFlow(true)
@@ -127,7 +134,7 @@ object Store {
     }
 
     /** Captured by in-flight seal operations so they cannot save a session after [unpair]. */
-    internal fun generation(): Int = synchronized(lock) { pairGeneration.get() }
+    internal fun generation(): Int = pairGeneration.get()
 
     /**
      * The session, kept in memory once it has been read. Reading it from [Secure] is a Keystore
@@ -146,7 +153,8 @@ object Store {
     fun session(context: Context): ByteArray? {
         val cached = sessionMem
         if (cached != null) return cached.copyOf()
-        return synchronized(lock) {
+        return synchronized(sessionLock) {
+            sessionMem?.let { return@synchronized it.copyOf() }
             val read = readSession(context)
             if (read != null) sessionMem = read.copyOf()
             read
@@ -154,7 +162,7 @@ object Store {
     }
 
     fun setSession(context: Context, session: ByteArray) {
-        synchronized(lock) {
+        synchronized(sessionLock) {
             if (session.size != Core.SESSION_LEN) return
             writeSession(context, session)
         }
@@ -165,7 +173,7 @@ object Store {
      * was read. Returns false when the write did not stick.
      */
     internal fun setSessionIf(context: Context, session: ByteArray, expectedGeneration: Int): Boolean {
-        synchronized(lock) {
+        synchronized(sessionLock) {
             if (pairGeneration.get() != expectedGeneration) return false
             if (session.size != Core.SESSION_LEN) return false
             return writeSession(context, session)
@@ -857,7 +865,7 @@ object Store {
         val app = context.applicationContext
         ConversationShortcut.remove(app)
         if (!keepHistory) PetStore.reset(app)
-        synchronized(lock) {
+        synchronized(sessionLock) { synchronized(lock) {
             pairGeneration.incrementAndGet()
             SharingScheduler.cancel(app)
             BatteryUpdates.cancel(app)
@@ -932,7 +940,7 @@ object Store {
                 DrawStore.wipe(app)
             }
             bump()
-        }
+        } }
         LiveLocationService.stop(app, sendFinal = false)
         RingService.stop(app)
         RingController.onUnpaired()
