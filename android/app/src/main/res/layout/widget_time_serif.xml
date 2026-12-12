@@ -38,7 +38,7 @@
         android:format24Hour="HH:mm"
         android:shadowColor="#55000000" android:shadowDy="1" android:shadowRadius="4"
         android:letterSpacing="0.02" />
-    <View
+    <FrameLayout
         android:id="@+id/time_bar"
         android:layout_width="24dp"
         android:layout_height="2dp"

@@ -85,6 +85,14 @@ class DebugScreenActivity : ComponentActivity() {
                         }
                         com.nextlayer.betweenly.ui.MeetLinkSettings()
                     }
+                    "serifclock" -> androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { ctx ->
+                            val rv = android.widget.RemoteViews(ctx.packageName, if (intent.getStringExtra("l") == "min") R.layout.widget_countdown_minimal else R.layout.widget_time_serif)
+                            rv.setTextViewText(R.id.time_name, "Anu")
+                            rv.apply(ctx, android.widget.FrameLayout(ctx)).also { it.setBackgroundColor(0xFF442233.toInt()) }
+                        },
+                        modifier = androidx.compose.ui.Modifier.statusBarsPadding().padding(24.dp).size(170.dp, 170.dp),
+                    )
                     "pets", "pets2" -> com.nextlayer.betweenly.ui.DebugPetStages(intent.getIntExtra("outfit", 0))
                     else -> DrawingStudioScreen(onClose = { finish() })
                 }
