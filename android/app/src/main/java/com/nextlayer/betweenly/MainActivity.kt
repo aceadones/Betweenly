@@ -164,11 +164,13 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (!RingService.running) overLock(false)
         AppState.foreground = true
+        ProblemReport.startWatch(applicationContext)
         Touch.replayPending(this)
     }
 
     override fun onPause() {
         AppState.foreground = false
+        ProblemReport.stopWatch()
         super.onPause()
     }
 

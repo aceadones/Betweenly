@@ -4,6 +4,8 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.launch
 
 /**
@@ -48,6 +50,46 @@ object ProblemReport {
             save(app, "NOT RESPONDING v${BuildConfig.VERSION_NAME}\n${anr.description.orEmpty()}\n$trace")
         } catch (_: Exception) {
         }
+    }
+
+    @Volatile private var watching = false
+    @Volatile private var lastAck = 0L
+
+    /**
+     * While the app is on screen, notes where the main thread was stuck whenever it stops answering
+     * for more than 1.5 seconds, so a freeze that ends on its own still leaves a report. It wakes twice
+     * a second, only in the foreground.
+     */
+    fun startWatch(app: Context) {
+        if (watching) return
+        watching = true
+        val main = Handler(Looper.getMainLooper())
+        lastAck = System.nanoTime()
+        Thread({
+            var reported = false
+            while (watching) {
+                val ping = System.nanoTime()
+                main.post { lastAck = System.nanoTime() }
+                try { Thread.sleep(500) } catch (_: InterruptedException) { return@Thread }
+                val stuckMs = (System.nanoTime() - lastAck) / 1_000_000
+                if (stuckMs > 1_500 && ping > 0) {
+                    if (!reported) {
+                        reported = true
+                        try {
+                            val frames = Looper.getMainLooper().thread.stackTrace.take(40).joinToString("\n") { "  at $it" }
+                            save(app, "SLOW v${BuildConfig.VERSION_NAME}: main thread blocked ${stuckMs} ms\n$frames")
+                        } catch (_: Throwable) {
+                        }
+                    }
+                } else {
+                    reported = false
+                }
+            }
+        }, "slow-watch").apply { isDaemon = true; start() }
+    }
+
+    fun stopWatch() {
+        watching = false
     }
 
     private fun prefs(app: Context) = app.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
