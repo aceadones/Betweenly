@@ -98,6 +98,15 @@ object Motion {
      * Tab body: fade plus a 24dp slide, 220ms ease-out.
      * A positive [slidePx] starts the new page on the right, so it travels left.
      */
+    /** The chat rises from below and settles into place while the page behind fades back. */
+    fun chatOpen(slidePx: Int): ContentTransform = ContentTransform(
+        targetContentEnter = fadeIn(tween<Float>(260, easeOut)) +
+            androidx.compose.animation.slideInVertically(tween<IntOffset>(360, easeOut)) { slidePx * 3 } +
+            androidx.compose.animation.scaleIn(tween<Float>(360, easeOut), initialScale = 0.94f),
+        initialContentExit = fadeOut(tween<Float>(200, easeOut)),
+        sizeTransform = null,
+    )
+
     fun tabTransition(slidePx: Int): ContentTransform = ContentTransform(
         targetContentEnter = fadeIn(tween<Float>(220, easeOut)) +
             slideInHorizontally(tween<IntOffset>(220, easeOut)) { slidePx },

@@ -170,30 +170,30 @@ object Pairing {
             while (System.currentTimeMillis() < deadline) {
                 currentCoroutineContext().ensureActive()
                 if (cancelled.get()) {
-                    Store.unpair(context)
+                    Store.unpair(context, keepHistory = Backup.relinking(context))
                     return PairingResult.Cancelled
                 }
                 when (Inbox.confirmPartner(context)) {
                     InboxOutcome.OpenFailed -> {
-                        Store.unpair(context)
+                        Store.unpair(context, keepHistory = Backup.relinking(context))
                         return PairingResult.CodesDidNotMatch
                     }
                     InboxOutcome.Applied -> return succeed(context, safety)
                     InboxOutcome.Empty -> if (!pause(POLL_MS)) {
-                        Store.unpair(context)
+                        Store.unpair(context, keepHistory = Backup.relinking(context))
                         return PairingResult.Cancelled
                     }
                 }
             }
             return when (Inbox.confirmPartner(context)) {
                 InboxOutcome.OpenFailed -> {
-                    Store.unpair(context)
+                    Store.unpair(context, keepHistory = Backup.relinking(context))
                     PairingResult.CodesDidNotMatch
                 }
                 else -> succeed(context, safety)
             }
         } catch (e: CancellationException) {
-            if (committed) Store.unpair(context)
+            if (committed) Store.unpair(context, keepHistory = Backup.relinking(context))
             throw e
         } finally {
             Inbox.holdForPairing = false
@@ -202,6 +202,10 @@ object Pairing {
 
     private suspend fun succeed(context: Context, safety: String): PairingResult {
         registerToken(context)
+        Backup.setRelinking(context, false)
+        BackupSchedule.schedule(context)
+        ConversationShortcut.publish(context)
+        AppScope.scope.launch { Backup.shareWithPartner(context); NoticePrefs.publishIfChanged(context) }
         if (Store.isPaired(context) && Store.shareOn(context)) {
             if (Store.liveOn(context)) {
                 LocationSharing.setLive(context, true)

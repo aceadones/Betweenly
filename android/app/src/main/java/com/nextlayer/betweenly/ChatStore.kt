@@ -87,6 +87,7 @@ object ChatStore {
 
     private const val PREFS = "app"
     private const val UNREAD = "chat_unread"
+    private const val REEL_UNREAD = "reel_unread"
     /** Partner unsends that arrived before the message. Cleared on wipe. */
     private const val EARLY = "chat_unsend_early"
     /** Newest rows kept in memory. Older rows stay in the database. */
@@ -101,12 +102,35 @@ object ChatStore {
      */
     val unreadCount: StateFlow<Int> = unreadMut
 
+    private val reelUnreadMut = MutableStateFlow(0)
+
+    /** Reels received since the Reels tab was last open. Only used when reels have their own tab. */
+    val reelUnreadCount: StateFlow<Int> = reelUnreadMut
+
+    /** One new reel while the Reels tab is not open. */
+    fun noteIncomingReel(context: Context) {
+        synchronized(unreadLock) {
+            if (AppState.reelsOpen) return
+            val next = (appPrefs(context).getInt(REEL_UNREAD, 0) + 1).coerceIn(0, 999)
+            try { appPrefs(context).edit().putInt(REEL_UNREAD, next).commit() } catch (_: Exception) { }
+            reelUnreadMut.value = next
+        }
+    }
+
+    fun markReelsRead(context: Context) {
+        synchronized(unreadLock) {
+            try { appPrefs(context).edit().putInt(REEL_UNREAD, 0).commit() } catch (_: Exception) { }
+            reelUnreadMut.value = 0
+        }
+    }
+
     fun newId(): String = randomHex(8)
 
     /** Reads the saved unread count into [unreadCount]. Safe to call more than once. */
     fun loadUnread(context: Context) {
         synchronized(unreadLock) {
             unreadMut.value = readUnread(context)
+            reelUnreadMut.value = appPrefs(context).getInt(REEL_UNREAD, 0).coerceIn(0, 999)
         }
     }
 
@@ -155,53 +179,158 @@ object ChatStore {
         return clean
     }
 
-    fun list(context: Context): List<ChatMessage> {
+    /** The last [list] result and the revision it was read at, so repeat reads cost nothing. */
+    private class ListCache(val rev: Int, val epoch: Int, val rows: List<ChatMessage>)
+    @Volatile private var listCache: ListCache? = null
+
+    private class RawRow(val id: String, val ts: Long, val direction: String?, val status: String?, val blob: ByteArray)
+
+    /**
+     * Decrypted bodies by message id. A row is opened with a Keystore decrypt, which is the slow
+     * part of a reload. A body is only decrypted again when its stored bytes changed, so a reload
+     * after one new message opens one row instead of five hundred. Cleared on wipe and clear.
+     */
+    private class Body(val size: Int, val hash: Int, val json: JSONObject)
+    private val bodies = object : LinkedHashMap<String, Body>(1024, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Body>?): Boolean = size > 700
+    }
+
+    private fun bodyOf(id: String, blob: ByteArray): JSONObject? {
+        val hash = blob.contentHashCode()
+        synchronized(bodies) {
+            val hit = bodies[id]
+            if (hit != null && hit.size == blob.size && hit.hash == hash) return hit.json
+        }
+        val json = openBody(blob) ?: return null
+        synchronized(bodies) { bodies[id] = Body(blob.size, hash, json) }
+        return json
+    }
+
+    /** Every message, newest first like [list], with no 500 limit. Used by the backup. Not cached. */
+    fun listAll(context: Context): List<ChatMessage> = list(context, Int.MAX_VALUE)
+
+    fun list(context: Context, limit: Int = MAX_LIST): List<ChatMessage> {
         val e = epoch.get()
         if (!Store.isPaired(context)) return emptyList()
+        val rev = written.value
+        val cached = limit == MAX_LIST
+        if (cached) listCache?.let { if (it.rev == rev && it.epoch == e) return ArrayList(it.rows) }
+        // Only the SQL read holds the lock. Decrypting rows (Keystore) happens after it is released,
+        // so a write, a status update or an attachment check never waits behind a reload.
+        val reactions = ArrayList<RawRow>()
+        val rows = ArrayList<RawRow>()
         synchronized(lock) {
             if (epoch.get() != e) return emptyList()
             val database = db(context) ?: return emptyList()
-            return try {
-                val pending = HashMap<String, String>()
-                val out = ArrayList<ChatMessage>()
+            try {
                 database.query(TABLE, null, "id LIKE 'rx%'", null, null, null, "ts DESC", "80").use { cursor ->
                     while (cursor.moveToNext()) {
                         val blob = cursor.blob("body") ?: continue
-                        val json = openBody(blob) ?: continue
-                        val target = normalizeId(json.optString("id")) ?: continue
-                        val emoji = json.optString("emoji")
-                        if (emoji.isNotEmpty()) pending[target] = emoji
+                        reactions.add(RawRow(cursor.string("id") ?: continue, 0L, null, null, blob))
                     }
                 }
                 database.query(
                     TABLE,
                     null,
-                    "id NOT LIKE 'rx%'",
+                    "id NOT LIKE 'rx%' AND kind != 'sd'",
                     null,
                     null,
                     null,
                     "ts DESC, rowid DESC",
-                    MAX_LIST.toString(),
+                    if (limit == Int.MAX_VALUE) null else limit.toString(),
                 ).use { cursor ->
                     while (cursor.moveToNext()) {
                         val blob = cursor.blob("body") ?: continue
-                        val json = openBody(blob) ?: continue
-                        if (json.optString("t") == "react") continue
-                        val message = messageFrom(cursor, json) ?: continue
-                        out.add(message)
+                        rows.add(
+                            RawRow(
+                                cursor.string("id") ?: continue,
+                                cursor.long("ts"),
+                                cursor.string("direction"),
+                                cursor.string("status"),
+                                blob,
+                            ),
+                        )
                     }
                 }
-                if (pending.isNotEmpty()) {
-                    for (message in out) {
-                        val emoji = pending[message.id] ?: continue
-                        if (message.json.optString("rx").isEmpty()) message.json.put("rx", emoji)
-                    }
-                }
-                out
             } catch (_: Exception) {
-                emptyList()
+                return emptyList()
             }
         }
+        val pending = HashMap<String, String>()
+        for (row in reactions) {
+            val json = bodyOf(row.id, row.blob) ?: continue
+            val target = normalizeId(json.optString("id")) ?: continue
+            val emoji = json.optString("emoji")
+            if (emoji.isNotEmpty()) pending[target] = emoji
+        }
+        val out = ArrayList<ChatMessage>(rows.size)
+        for (row in rows) {
+            if (normalizeId(row.id) == null) continue
+            var json = bodyOf(row.id, row.blob) ?: continue
+            if (json.optString("t") == "react") continue
+            val emoji = pending[row.id]
+            if (emoji != null && json.optString("rx").isEmpty()) {
+                // A copy, so the cached body never keeps a reaction that has since been removed.
+                json = try { JSONObject(json.toString()).put("rx", emoji) } catch (_: Exception) { json }
+            }
+            out.add(ChatMessage(row.id, row.ts, row.direction == DIR_OUT, row.status ?: RECEIVED, json))
+        }
+        if (epoch.get() != e) return emptyList()
+        if (cached) listCache = ListCache(rev, e, out)
+        return ArrayList(out)
+    }
+
+    /**
+     * Every shared record (lists, countdown, moods, letters, games). These rows are never cut
+     * off by the chat window, so an old list or the countdown cannot fall out of view.
+     */
+    fun listShared(context: Context): List<ChatMessage> {
+        val e = epoch.get()
+        if (!Store.isPaired(context)) return emptyList()
+        val rev = written.value
+        sharedCache?.let { if (it.rev == rev && it.epoch == e) return ArrayList(it.rows) }
+        // Only the SQL read holds the lock. Each record is decrypted (Keystore) after it is released,
+        // and only once: a record is opened again only when its stored bytes change.
+        val rows = ArrayList<RawRow>()
+        synchronized(lock) {
+            if (epoch.get() != e) return emptyList()
+            val database = db(context) ?: return emptyList()
+            try {
+                database.query(TABLE, arrayOf("id", "ts", "direction", "status", "body"), "kind = 'sd'", null, null, null, "ts DESC").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val blob = cursor.blob("body") ?: continue
+                        rows.add(RawRow(cursor.string("id") ?: continue, cursor.long("ts"), cursor.string("direction"), cursor.string("status"), blob))
+                    }
+                }
+            } catch (_: Exception) {
+                return emptyList()
+            }
+        }
+        val out = ArrayList<ChatMessage>(rows.size)
+        for (row in rows) {
+            if (normalizeId(row.id) == null) continue
+            val json = sharedBodyOf(row.id, row.blob) ?: continue
+            out.add(ChatMessage(row.id, row.ts, row.direction == DIR_OUT, row.status ?: RECEIVED, json))
+        }
+        if (epoch.get() != e) return emptyList()
+        sharedCache = ListCache(rev, e, out)
+        return ArrayList(out)
+    }
+
+    @Volatile private var sharedCache: ListCache? = null
+
+    /** Decrypted shared records by id. Kept apart from [bodies] so chat scrolling never pushes them out. */
+    private val sharedBodies = HashMap<String, Body>()
+
+    private fun sharedBodyOf(id: String, blob: ByteArray): JSONObject? {
+        val hash = blob.contentHashCode()
+        synchronized(sharedBodies) {
+            val hit = sharedBodies[id]
+            if (hit != null && hit.size == blob.size && hit.hash == hash) return hit.json
+        }
+        val json = openBody(blob) ?: return null
+        synchronized(sharedBodies) { sharedBodies[id] = Body(blob.size, hash, json) }
+        return json
     }
 
     fun get(context: Context, id: String): ChatMessage? {
@@ -228,7 +357,9 @@ object ChatStore {
         }
         copy.put("id", id)
         val status = if (statusOk(message.status)) message.status else SENDING
-        val ok = edit(context) { insertLocked(context, id, message.ts, message.outgoing, status, copy) } == true
+        // Sealing is a Keystore call. It is done before taking the store lock so other work never waits on it.
+        val sealed = seal(copy) ?: return false
+        val ok = edit(context) { insertLocked(context, id, message.ts, message.outgoing, status, copy, sealed) } == true
         if (ok && message.outgoing && message.json.optString("t") in setOf("chat", "att", "link") && message.json.optInt("fr") != 1) {
             PetStore.record(context, mine = true)
         }
@@ -272,13 +403,15 @@ object ChatStore {
     }
 
     /** Partner delivery or read receipt. Ids that are not ours are ignored. */
-    fun applyReceipt(context: Context, json: JSONObject, read: Boolean) {
-        val ids = json.optJSONArray("ids") ?: return
+    fun applyReceipt(context: Context, json: JSONObject, read: Boolean): Int {
+        val ids = json.optJSONArray("ids") ?: return 0
         val next = if (read) READ else DELIVERED
         val cap = minOf(ids.length(), 80)
+        var changed = 0
         for (i in 0 until cap) {
-            advanceStatus(context, ids.optString(i), next)
+            if (advanceStatus(context, ids.optString(i), next)) changed++
         }
+        return changed
     }
 
     /**
@@ -290,6 +423,14 @@ object ChatStore {
         val clean = ids.mapNotNull { normalizeId(it) }.distinct()
         if (clean.isEmpty()) return false
         return edit(context) { markLocalLocked(context, clean, key) } == true
+    }
+
+    /** Sets (or, for 0, removes) one numeric flag on a stored message, such as `arch` for an archived Moments post. */
+    fun setFlag(context: Context, id: String, key: String, value: Int): Boolean {
+        val m = get(context, id) ?: return false
+        val j = JSONObject(m.json.toString())
+        if (value == 0) j.remove(key) else j.put(key, value)
+        return updateJson(context, id, j)
     }
 
     fun updateJson(context: Context, id: String, json: JSONObject): Boolean {
@@ -348,8 +489,9 @@ object ChatStore {
         val id = newId()
         val ts = System.currentTimeMillis()
         val json = JSONObject().put("t", "note").put("id", id).put("ts", ts).put("text", clean)
+        val sealed = seal(json) ?: return false
         return edit(context) {
-            insertLocked(context, id, ts, outgoing = false, status = RECEIVED, json = json)
+            insertLocked(context, id, ts, outgoing = false, status = RECEIVED, json = json, sealed = sealed)
         } == true
     }
 
@@ -365,12 +507,16 @@ object ChatStore {
             if (epoch.get() != e) return@synchronized false
             try {
                 val database = db(app) ?: return@synchronized false
-                database.delete(TABLE, null, null)
+                // Shared records (lists, countdown, moods, letters) are not chat and stay.
+                database.delete(TABLE, "kind != 'sd'", null)
                 val dir = File(app.filesDir, "attachments")
                 if (dir.isDirectory) dir.listFiles()?.forEach { file -> file.delete() }
                 deleteQuiet(File(app.cacheDir, "chat-open"))
                 deleteQuiet(File(app.cacheDir, "chat-anim"))
                 failedMut.value = emptySet()
+                synchronized(bodies) { bodies.clear() }
+                synchronized(sharedBodies) { sharedBodies.clear() }
+                sharedCache = null
                 synchronized(unreadLock) {
                     try {
                         appPrefs(app).edit().putInt(UNREAD, 0).commit()
@@ -398,13 +544,23 @@ object ChatStore {
 
     fun hasAttachment(context: Context, id: String): Boolean {
         val safe = normalizeId(id) ?: return false
-        synchronized(lock) {
-            return try {
-                val file = File(context.applicationContext.filesDir, "attachments/$safe.bin")
-                file.exists() && file.length() > 0L
-            } catch (_: Exception) {
-                false
-            }
+        // No store lock: this is one stat call, and it is asked once per message after every reload.
+        return try {
+            val file = File(context.applicationContext.filesDir, "attachments/$safe.bin")
+            file.exists() && file.length() > 0L
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Ids that have a stored attachment, from one directory listing instead of one stat per message. */
+    fun attachmentIds(context: Context): Set<String> {
+        return try {
+            val dir = File(context.applicationContext.filesDir, "attachments")
+            val names = dir.list() ?: return emptySet()
+            names.filter { it.endsWith(".bin") }.mapTo(HashSet()) { it.removeSuffix(".bin") }
+        } catch (_: Exception) {
+            emptySet()
         }
     }
 
@@ -468,6 +624,8 @@ object ChatStore {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                null
+            } catch (_: OutOfMemoryError) {
                 null
             }
             if (plain == null || plain.isEmpty()) {
@@ -556,13 +714,17 @@ object ChatStore {
             deleteQuiet(File(app.cacheDir, "chat-open"))
             deleteQuiet(File(app.cacheDir, "chat-anim"))
             failedMut.value = emptySet()
+            synchronized(bodies) { bodies.clear() }
+                synchronized(sharedBodies) { sharedBodies.clear() }
+                sharedCache = null
             synchronized(unreadLock) {
                 try {
-                    appPrefs(app).edit().putInt(UNREAD, 0).commit()
+                    appPrefs(app).edit().putInt(UNREAD, 0).putInt(REEL_UNREAD, 0).commit()
                 } catch (_: Exception) {
                     // The badge is cleared in memory either way.
                 }
                 unreadMut.value = 0
+                reelUnreadMut.value = 0
             }
             clearEarlyLocked(app)
             partnerHeardAt = 0L
@@ -589,12 +751,14 @@ object ChatStore {
         outgoing: Boolean,
         status: String,
         json: JSONObject,
+        sealed: ByteArray,
     ): Boolean {
         val database = db(context) ?: return false
         if (exists(database, id)) return false
-        val blob = seal(json) ?: return false
+        val blob = sealed
         val direction = if (outgoing) DIR_OUT else DIR_IN
-        if (!insertRow(database, id, ts, direction, status, blob)) return false
+        val kind = if (json.optString("t") == "sd") "sd" else ""
+        if (!insertRow(database, id, ts, direction, status, blob, kind)) return false
         bump()
         return true
     }
@@ -634,6 +798,19 @@ object ChatStore {
         if (current.status == FAILED) return false
         if (statusRank(status) <= statusRank(current.status)) return false
         val values = ContentValues().apply { put("status", status) }
+        // Local times for the message card: when it was delivered and when it was read. Never sent.
+        if (status == DELIVERED || status == READ) {
+            try {
+                val now = System.currentTimeMillis()
+                val copy = JSONObject(current.json.toString())
+                var touched = false
+                if (copy.optLong("dat", 0L) <= 0L) { copy.put("dat", now); touched = true }
+                if (status == READ && copy.optLong("rat", 0L) <= 0L) { copy.put("rat", now); touched = true }
+                if (touched) seal(copy)?.let { values.put("body", it) }
+            } catch (_: Exception) {
+                // The status still moves on without the time.
+            }
+        }
         if (database.update(TABLE, values, "id=?", arrayOf(id)) <= 0) return false
         bump()
         return true
@@ -883,8 +1060,10 @@ object ChatStore {
         direction: String,
         status: String,
         blob: ByteArray,
+        kind: String = "",
     ): Boolean {
         val values = ContentValues().apply {
+            put("kind", kind)
             put("id", id)
             put("ts", ts)
             put("direction", direction)
@@ -996,7 +1175,7 @@ object ChatStore {
         return String(out)
     }
 
-    private class Helper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 1) {
+    private class Helper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
                 """
@@ -1005,14 +1184,29 @@ object ChatStore {
                     ts INTEGER NOT NULL,
                     direction TEXT NOT NULL,
                     status TEXT NOT NULL,
-                    body BLOB NOT NULL
+                    body BLOB NOT NULL,
+                    kind TEXT NOT NULL DEFAULT ''
                 )
                 """.trimIndent(),
             )
             db.execSQL("CREATE INDEX messages_ts ON $TABLE(ts)")
         }
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 2) {
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+                // Mark the shared records that already exist so they stop depending on the chat window.
+                val ids = ArrayList<String>()
+                db.query(TABLE, arrayOf("id", "body"), null, null, null, null, null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val blob = cursor.blob("body") ?: continue
+                        val json = ChatStore.openBody(blob) ?: continue
+                        if (json.optString("t") == "sd") cursor.string("id")?.let { ids.add(it) }
+                    }
+                }
+                for (id in ids) db.execSQL("UPDATE $TABLE SET kind='sd' WHERE id=?", arrayOf(id))
+            }
+        }
     }
 }
 

@@ -23,8 +23,25 @@ object AppScope {
  * may register with Google; see [Fcm].
  */
 class App : Application() {
+    companion object {
+        /** A screen that was open when the app last died (crash or freeze). Never reopened on the next start. */
+        @Volatile var suspectScreen: String? = null
+        private const val GUARD = "screen_guard"
+
+        /** Remembers the screen while it is open; cleared when the user leaves it. */
+        fun guardScreen(context: android.content.Context, name: String?) {
+            context.applicationContext.getSharedPreferences(GUARD, MODE_PRIVATE).edit().apply {
+                if (name == null) remove("open") else putString("open", name)
+            }.apply()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        val guard = getSharedPreferences(GUARD, MODE_PRIVATE)
+        suspectScreen = guard.getString("open", null)
+        guard.edit().remove("open").apply()
+        ProblemReport.install(this)
         Fcm.init(this)
         if (Store.isPaired(this) && Store.shareOn(this)) {
             if (Store.liveOn(this)) {
@@ -34,8 +51,21 @@ class App : Application() {
             }
         }
         BatteryUpdates.start(this)
+        SpeedGuard.resync(this)
+        BackupSchedule.schedule(this)
+        if (Store.isPaired(this)) ConversationShortcut.publish(this)
         if (Store.isPaired(this)) {
-            AppScope.scope.launch { Inbox.process(this@App) }
+            AppScope.scope.launch {
+                Inbox.process(this@App)
+                Backup.shareWithPartner(this@App)
+                NoticePrefs.publishIfChanged(this@App)
+                // DATA-FLOW: my name, photo, app version and time-zone offset, encrypted, to my partner. Only when the version or time zone changed.
+                val key = BuildConfig.VERSION_NAME + "|" + java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+                val meta = getSharedPreferences("meta", MODE_PRIVATE)
+                if (meta.getString("profile_key", "") != key) {
+                    if (Outbox.sendProfile(this@App, wake = false)) meta.edit().putString("profile_key", key).apply()
+                }
+            }
         }
         // DATA-FLOW: none. Deletes leftover files from the old in-app player.
         AppScope.scope.launch { dropLegacyMusic() }

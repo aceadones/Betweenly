@@ -21,17 +21,17 @@ object Shared {
     const val COUNTDOWN_ID = "c0de000000000001"
 
     fun items(context: Context, feature: String): List<SharedItem> =
-        ChatStore.list(context).mapNotNull { m ->
+        ChatStore.listShared(context).mapNotNull { m ->
             val j = m.json
             if (j.optString("t") != "sd" || j.optString("f") != feature || j.optInt("del") == 1) return@mapNotNull null
-            SharedItem(m.id, j.optLong("ts", m.ts), m.outgoing, j.optJSONObject("d") ?: JSONObject())
+            SharedItem(m.id, j.optLong("ts", m.ts), m.outgoing, j.optJSONObject("d")?.let { JSONObject(it.toString()) } ?: JSONObject())
         }
 
     fun item(context: Context, id: String): SharedItem? {
         val m = ChatStore.get(context, id) ?: return null
         val j = m.json
         if (j.optString("t") != "sd" || j.optInt("del") == 1) return null
-        return SharedItem(m.id, j.optLong("ts", m.ts), m.outgoing, j.optJSONObject("d") ?: JSONObject())
+        return SharedItem(m.id, j.optLong("ts", m.ts), m.outgoing, j.optJSONObject("d")?.let { JSONObject(it.toString()) } ?: JSONObject())
     }
 
     /** Creates or changes a record and tells the partner. Returns its id. [wake] pings the partner's phone. */
@@ -57,6 +57,7 @@ object Shared {
         } else {
             ChatStore.updateJson(context, id, json)
         }
+        com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
         try {
             // DATA-FLOW: this record, padded and sealed, posted to my relay outbox. The relay stores ciphertext only.
             Outbox.send(context, json, wake)
@@ -71,10 +72,36 @@ object Shared {
         if (json.optString("f").isEmpty()) return
         val ts = json.optLong("ts", System.currentTimeMillis())
         val existing = ChatStore.get(context, id)
+        var event: NotifEvent? = null
         if (existing == null) {
             ChatStore.insert(context, ChatMessage(id, ts, outgoing = false, status = ChatStore.RECEIVED, json = json))
+            if (json.optInt("del") != 1) {
+                event = when (json.optString("f")) {
+                    "cd" -> NotifEvent.CountdownNew
+                    "xo", "dab", "c4", "hang", "duel", "wd" -> NotifEvent.GameStart
+                    "letter" -> NotifEvent.Letter
+                    else -> null
+                }
+            }
         } else if (ts > existing.json.optLong("ts", 0L)) {
             ChatStore.updateJson(context, id, json)
+            if (json.optInt("del") != 1) {
+                event = when (json.optString("f")) {
+                    "cd" -> NotifEvent.CountdownChanged
+                    "xo", "dab", "c4", "hang", "duel", "wd" -> NotifEvent.GameMove
+                    else -> null
+                }
+            }
+        }
+        com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
+        if (event != null) {
+            val open = when (json.optString("f")) {
+                "xo", "dab", "c4", "hang", "duel", "wd", "letters", "countdown" -> json.optString("f").let { if (it == "cd") "countdown" else it }
+                "letter" -> "letters"
+                "cd" -> "countdown"
+                else -> "activity"
+            }
+            ChatNotifications.onActivity(context, event, open = open)
         }
     }
 }

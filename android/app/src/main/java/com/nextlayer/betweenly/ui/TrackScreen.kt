@@ -3,6 +3,11 @@ package com.nextlayer.betweenly.ui
 import androidx.compose.runtime.collectAsState
 import android.app.Activity
 import android.content.Context
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.launch
+import com.nextlayer.betweenly.SpeedGuard
 import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -288,7 +293,111 @@ fun TrackScreen(onBack: () -> Unit) {
                         hintColor = LdColors.onGlassMuted,
                     )
                 }
+                SpeedLimitRow()
+                SpeedConsentCard()
                 RingButton(snackbar, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+/** My side: a request from my partner must be allowed here before any speed is measured or sent. */
+@Composable
+private fun SpeedConsentCard() {
+    val context = LocalContext.current
+    val rev by SpeedGuard.changes.collectAsState()
+    val pending = remember(rev) { SpeedGuard.pendingLimit(context) }
+    val active = remember(rev) { SpeedGuard.myLimit(context) }
+    if (pending <= 0 && active <= 0) return
+    Column(
+        Modifier.fillMaxWidth().ldGlass(RoundedCornerShape(LdRadius.chip), solid = true).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (pending > 0) {
+            Text(stringResource(R.string.speed_ask, Store.partnerName(context), pending), style = MaterialTheme.typography.bodyMedium, color = LdColors.onGlass)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.speed_allow),
+                    Modifier.clip(RoundedCornerShape(50)).background(LdColors.onGlass).clickable { SpeedGuard.allow(context) }.padding(horizontal = 14.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.Black,
+                )
+                Text(
+                    stringResource(R.string.speed_decline),
+                    Modifier.clip(RoundedCornerShape(50)).border(1.dp, LdColors.onGlassMuted, RoundedCornerShape(50)).clickable { SpeedGuard.turnOff(context) }.padding(horizontal = 14.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LdColors.onGlass,
+                )
+            }
+        } else {
+            Text(stringResource(R.string.speed_on_me, Store.partnerName(context), active), style = MaterialTheme.typography.bodyMedium, color = LdColors.onGlass)
+            Text(
+                stringResource(R.string.speed_turn_off),
+                Modifier.clip(RoundedCornerShape(50)).border(1.dp, LdColors.onGlassMuted, RoundedCornerShape(50)).clickable { SpeedGuard.turnOff(context) }.padding(horizontal = 14.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = LdColors.onGlass,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedLimitRow() {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var limit by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(SpeedGuard.partnerLimit(context)) }
+    var synced by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(SpeedGuard.synced(context)) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { SpeedGuard.resync(context, force = true) }
+    val live = SpeedGuard.partnerSpeed(context)
+    val answerRev by SpeedGuard.changes.collectAsState()
+    val answer = androidx.compose.runtime.remember(answerRev) { SpeedGuard.partnerAnswer(context) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            stringResource(R.string.speed_limit_title),
+            style = MaterialTheme.typography.labelLarge,
+            color = LdColors.onGlassMuted,
+        )
+        if (limit > 0 && live >= 0) {
+            Text(
+                stringResource(R.string.speed_live, live),
+                style = MaterialTheme.typography.titleMedium,
+                color = LdColors.onGlass,
+            )
+        }
+        if (limit > 0 && synced && answer == -1) {
+            Text(stringResource(R.string.speed_waiting), style = MaterialTheme.typography.labelLarge, color = LdColors.onGlassMuted)
+        }
+        if (limit > 0 && answer == 0) {
+            Text(stringResource(R.string.speed_declined), style = MaterialTheme.typography.labelLarge, color = LdColors.onGlassMuted)
+        }
+        if (limit > 0 && !synced) {
+            Text(
+                stringResource(R.string.speed_not_sent),
+                style = MaterialTheme.typography.labelLarge,
+                color = LdColors.onGlassMuted,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SpeedGuard.choices.forEach { v ->
+                val on = v == limit
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (on) LdColors.onGlass else Color.Transparent)
+                        .border(1.dp, LdColors.onGlassMuted, RoundedCornerShape(50))
+                        .clickable {
+                            limit = v
+                            synced = false
+                            scope.launch { synced = SpeedGuard.setPartnerLimit(context, v) }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        if (v == 0) stringResource(R.string.speed_limit_off) else v.toString(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (on) Color.Black else LdColors.onGlass,
+                    )
+                }
             }
         }
     }
@@ -297,6 +406,13 @@ fun TrackScreen(onBack: () -> Unit) {
 @Composable
 private fun PartnerBattery(loc: PartnerLoc, now: Long) {
     val context = LocalContext.current
+    partnerLocalTime(context, now)?.let {
+        Text(
+            stringResource(R.string.partner_sheet_time, it),
+            style = MaterialTheme.typography.bodyMedium,
+            color = LdColors.onGlass,
+        )
+    }
     val seenAt = batterySeenAt(loc.bat, loc.batSeen, loc.lastSeen)
     val fresh = loc.bat in 0..100 && !batteryIsStale(seenAt, now)
     Text(

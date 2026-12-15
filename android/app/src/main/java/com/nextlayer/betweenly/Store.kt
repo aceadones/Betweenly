@@ -90,6 +90,14 @@ object Store {
     private const val BUBBLE_THEIRS_GLASS = "chat_bubble_theirs_glass"
     private const val NOTIFY_MSG = "notify_msg"
     private const val NOTIFY_DRAW = "notify_draw"
+    private const val NOTIFY_REELS = "notify_reels"
+    private const val NOTIFY_SEEN = "notify_seen"
+    private const val NOTIFY_TYPING = "notify_typing"
+    private const val SEEN_SOUND = "notify_seen_sound"
+    private const val TYPING_SOUND = "notify_typing_sound"
+    private const val PARTNER_SN = "partner_wants_seen"
+    private const val PARTNER_TN = "partner_wants_typing"
+    private const val REELS_TAB = "reels_tab"
     private const val NOTIF_MODE = "notif_mode"
     private const val NOTIF_CUSTOM = "notif_custom"
     private const val NOTIF_ALARM = "notif_alarm"
@@ -101,6 +109,13 @@ object Store {
     const val MAX_AVATAR_BYTES = 48 * 1024
 
     private val lock = Any()
+
+    /**
+     * Held while the session is read or saved. Saving the session is a Keystore encrypt, a decrypt to
+     * check it, and a disk commit, and it happens after every sent or received message. It has its own
+     * lock so the main thread, which asks for [lock] all the time, never waits behind it.
+     */
+    private val sessionLock = Any()
     private val pairGeneration = AtomicInteger(0)
     private val written = MutableStateFlow(0)
     private val animationsState = MutableStateFlow(true)
@@ -119,14 +134,35 @@ object Store {
     }
 
     /** Captured by in-flight seal operations so they cannot save a session after [unpair]. */
-    internal fun generation(): Int = synchronized(lock) { pairGeneration.get() }
+    internal fun generation(): Int = pairGeneration.get()
 
-    fun isPaired(context: Context): Boolean = session(context) != null
+    /**
+     * The session, kept in memory once it has been read. Reading it from [Secure] is a Keystore
+     * decrypt behind two locks, and [isPaired] is asked from composition, click handlers and the
+     * poll loop on the main thread. A write that held the store lock for the Keystore round trip
+     * and the disk commit made those calls stall, which is what showed up as "isn't responding".
+     * Only a successfully read session is cached; "no session" is cheap to re-check.
+     */
+    @Volatile private var sessionMem: ByteArray? = null
 
-    fun session(context: Context): ByteArray? = synchronized(lock) { readSession(context) }
+    fun isPaired(context: Context): Boolean {
+        if (sessionMem != null) return true
+        return session(context) != null
+    }
+
+    fun session(context: Context): ByteArray? {
+        val cached = sessionMem
+        if (cached != null) return cached.copyOf()
+        return synchronized(sessionLock) {
+            sessionMem?.let { return@synchronized it.copyOf() }
+            val read = readSession(context)
+            if (read != null) sessionMem = read.copyOf()
+            read
+        }
+    }
 
     fun setSession(context: Context, session: ByteArray) {
-        synchronized(lock) {
+        synchronized(sessionLock) {
             if (session.size != Core.SESSION_LEN) return
             writeSession(context, session)
         }
@@ -137,7 +173,7 @@ object Store {
      * was read. Returns false when the write did not stick.
      */
     internal fun setSessionIf(context: Context, session: ByteArray, expectedGeneration: Int): Boolean {
-        synchronized(lock) {
+        synchronized(sessionLock) {
             if (pairGeneration.get() != expectedGeneration) return false
             if (session.size != Core.SESSION_LEN) return false
             return writeSession(context, session)
@@ -153,7 +189,15 @@ object Store {
         Secure.put(context, SESSION, session.copyOf())
         val stored = Secure.get(context, SESSION)
         val ok = stored != null && stored.contentEquals(session)
-        if (ok) bump()
+        if (ok) {
+            val wasPaired = sessionMem != null
+            sessionMem = session.copyOf()
+            // The session rotates with every message. Only the first one (pairing) changes what the
+            // screens show, so only that one wakes every collector of [changes].
+            if (!wasPaired) bump()
+        } else {
+            sessionMem = null
+        }
         return ok
     }
 
@@ -207,6 +251,19 @@ object Store {
     fun setPartnerName(context: Context, name: String) {
         val clean = name.replace("\n", " ").replace("\r", " ").take(80)
         editPair(context) { putString(PARTNER_NAME, clean); putBoolean(PARTNER_PROFILE, true) }
+    }
+
+    /** Partner's UTC offset in minutes, or null until their profile with it arrives. */
+    fun partnerTzMinutes(context: Context): Int? =
+        prefs(context).takeIf { it.contains("partner_tz") }?.getInt("partner_tz", 0)
+
+    fun partnerVersion(context: Context): String = prefs(context).getString("partner_ver", "") ?: ""
+
+    fun setPartnerMeta(context: Context, tzMinutes: Int?, version: String) {
+        editPair(context) {
+            if (tzMinutes != null) putInt("partner_tz", tzMinutes.coerceIn(-14 * 60, 14 * 60))
+            if (version.isNotBlank()) putString("partner_ver", version.take(20))
+        }
     }
 
     fun partnerAvatar(context: Context): ByteArray? = readAvatar(context, PARTNER_AVATAR)
@@ -380,6 +437,78 @@ object Store {
     }
 
     /** New-drawing notices. Default on. The words follow [notifMode]. The picture is not included. */
+    /** One notice (at most a minute apart) when my partner has seen my messages. Off by default. */
+    fun notifySeen(context: Context): Boolean = prefs(context).getBoolean(NOTIFY_SEEN, false)
+
+    fun setNotifySeen(context: Context, on: Boolean) {
+        synchronized(lock) {
+            prefs(context).edit().putBoolean(NOTIFY_SEEN, on).commit()
+            bump()
+        }
+    }
+
+    /** A "typing..." notice while my partner types, even with the app closed. Off by default. */
+    fun notifyTyping(context: Context): Boolean = prefs(context).getBoolean(NOTIFY_TYPING, false)
+
+    fun setNotifyTyping(context: Context, on: Boolean) {
+        synchronized(lock) {
+            prefs(context).edit().putBoolean(NOTIFY_TYPING, on).commit()
+            bump()
+        }
+    }
+
+    /** Sound for the seen notice. Off by default: the notice is shown quietly. */
+    fun seenSound(context: Context): Boolean = prefs(context).getBoolean(SEEN_SOUND, false)
+
+    fun setSeenSound(context: Context, on: Boolean) {
+        synchronized(lock) {
+            prefs(context).edit().putBoolean(SEEN_SOUND, on).commit()
+            bump()
+        }
+    }
+
+    /** Sound for the typing notice. Off by default. */
+    fun typingSound(context: Context): Boolean = prefs(context).getBoolean(TYPING_SOUND, false)
+
+    fun setTypingSound(context: Context, on: Boolean) {
+        synchronized(lock) {
+            prefs(context).edit().putBoolean(TYPING_SOUND, on).commit()
+            bump()
+        }
+    }
+
+    /** What my partner asked for: a notice when I have seen their messages / when I type. Cleared on unpair. */
+    fun partnerWantsSeen(context: Context): Boolean = prefs(context).getBoolean(PARTNER_SN, false)
+
+    fun partnerWantsTyping(context: Context): Boolean = prefs(context).getBoolean(PARTNER_TN, false)
+
+    fun setPartnerNoticePrefs(context: Context, seen: Boolean, typing: Boolean) {
+        synchronized(lock) {
+            if (readSession(context) == null) return
+            prefs(context).edit().putBoolean(PARTNER_SN, seen).putBoolean(PARTNER_TN, typing).commit()
+        }
+    }
+
+    /** Notices for shared Instagram and TikTok reels. On by default. Muting them leaves other messages alone. */
+    fun notifyReels(context: Context): Boolean = prefs(context).getBoolean(NOTIFY_REELS, true)
+
+    fun setNotifyReels(context: Context, on: Boolean) {
+        synchronized(lock) {
+            prefs(context).edit().putBoolean(NOTIFY_REELS, on).commit()
+            bump()
+        }
+    }
+
+    /** True when shared reels go to their own Reels tab instead of the chat. Off by default. */
+    fun reelsTab(context: Context): Boolean = prefs(context).getBoolean(REELS_TAB, false)
+
+    fun setReelsTab(context: Context, on: Boolean) {
+        synchronized(lock) {
+            prefs(context).edit().putBoolean(REELS_TAB, on).commit()
+            bump()
+        }
+    }
+
     fun notifyDrawings(context: Context): Boolean = prefs(context).getBoolean(NOTIFY_DRAW, true)
 
     fun setNotifyDrawings(context: Context, on: Boolean) {
@@ -496,6 +625,127 @@ object Store {
         return animationsState
     }
 
+    private val surfaceState = kotlinx.coroutines.flow.MutableStateFlow("")
+
+    /** "off", "blur" or "glass" (default). Looks only; nothing leaves the phone. */
+    fun surfaceStyleFlow(context: Context): kotlinx.coroutines.flow.StateFlow<String> {
+        if (surfaceState.value.isEmpty()) surfaceState.value = prefs(context).getString("surface_style", "off") ?: "off"
+        return surfaceState
+    }
+
+    fun setSurfaceStyle(context: Context, style: String) {
+        val clean = if (style == "blur" || style == "glass") style else "off"
+        prefs(context).edit().putString("surface_style", clean).apply()
+        surfaceState.value = clean
+    }
+
+    private val saverState = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
+
+    /** Turn the glass effect off while Android battery saver is on. Default on. Looks only. */
+    fun glassSaverFlow(context: Context): kotlinx.coroutines.flow.StateFlow<Boolean?> {
+        if (saverState.value == null) saverState.value = prefs(context).getBoolean("glass_saver", true)
+        return saverState
+    }
+
+    fun setGlassSaver(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("glass_saver", on).apply()
+        saverState.value = on
+    }
+
+    private val LOOK_KEYS = listOf("surface_style", "glass_saver", "app_bg_rev", "app_bg_blur", "app_bg_dim", "card_color", "app_bg_color")
+
+    private val cardColorState = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+    private val bgColorState = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+
+    /** Solid card colour used when Card style is Off. 0 = the default. Looks only; stays on this phone. */
+    fun cardColorFlow(context: Context): StateFlow<Int> {
+        if (cardColorState.value == null) cardColorState.value = prefs(context).getInt("card_color", 0)
+        @Suppress("UNCHECKED_CAST")
+        return cardColorState as StateFlow<Int>
+    }
+
+    fun setCardColor(context: Context, argb: Int) {
+        val v = if (argb == 0) 0 else argb or 0xFF000000.toInt()
+        prefs(context).edit().putInt("card_color", v).apply()
+        cardColorState.value = v
+    }
+
+    /** Plain colour behind the app when there is no photo. 0 = the default. */
+    fun bgColorFlow(context: Context): StateFlow<Int> {
+        if (bgColorState.value == null) bgColorState.value = prefs(context).getInt("app_bg_color", 0)
+        @Suppress("UNCHECKED_CAST")
+        return bgColorState as StateFlow<Int>
+    }
+
+    fun setBgColor(context: Context, argb: Int) {
+        val v = if (argb == 0) 0 else argb or 0xFF000000.toInt()
+        prefs(context).edit().putInt("app_bg_color", v).apply()
+        bgColorState.value = v
+    }
+
+    /** The app-wide background photo setting. [rev] is 0 when there is no photo. */
+    data class AppBg(val rev: Int = 0, val blur: Int = 0, val dim: Int = 25)
+
+    private val appBgState = kotlinx.coroutines.flow.MutableStateFlow<AppBg?>(null)
+
+    /**
+     * Photo behind the whole app: [AppBg.blur] 0..100, [AppBg.dim] 0..80. The photo itself is a
+     * downscaled JPEG in the app's private files folder ([appBgFile]). Looks only. DATA-FLOW: this
+     * phone only. Never sent.
+     */
+    fun appBgFlow(context: Context): StateFlow<AppBg> {
+        if (appBgState.value == null) {
+            val p = prefs(context)
+            appBgState.value = AppBg(
+                rev = if (appBgFile(context).isFile) p.getInt("app_bg_rev", 1).coerceAtLeast(1) else 0,
+                blur = p.getInt("app_bg_blur", 0).coerceIn(0, 100),
+                dim = p.getInt("app_bg_dim", 25).coerceIn(0, 80),
+            )
+        }
+        @Suppress("UNCHECKED_CAST")
+        return appBgState as StateFlow<AppBg>
+    }
+
+    fun appBgFile(context: Context): java.io.File = java.io.File(context.applicationContext.filesDir, "app_bg.jpg")
+
+    /** Saves the (already downscaled) [jpeg] as the app background. Call off the main thread. */
+    fun setAppBgPhoto(context: Context, jpeg: ByteArray): Boolean {
+        val file = appBgFile(context)
+        val part = java.io.File(file.parentFile, "app_bg.jpg.part")
+        return try {
+            part.writeBytes(jpeg)
+            if (!part.renameTo(file)) {
+                part.copyTo(file, overwrite = true)
+                part.delete()
+            }
+            val rev = (prefs(context).getInt("app_bg_rev", 0) + 1).coerceAtLeast(1)
+            prefs(context).edit().putInt("app_bg_rev", rev).apply()
+            val cur = appBgFlow(context).value
+            appBgState.value = cur.copy(rev = rev)
+            true
+        } catch (_: Exception) {
+            part.delete()
+            false
+        }
+    }
+
+    fun setAppBgBlurDim(context: Context, blur: Int, dim: Int) {
+        val b = blur.coerceIn(0, 100)
+        val d = dim.coerceIn(0, 80)
+        prefs(context).edit().putInt("app_bg_blur", b).putInt("app_bg_dim", d).apply()
+        appBgState.value = appBgFlow(context).value.copy(blur = b, dim = d)
+    }
+
+    /** Back to the default background. Deletes the photo. */
+    fun clearAppBg(context: Context) {
+        try {
+            appBgFile(context).delete()
+        } catch (_: Exception) {
+        }
+        prefs(context).edit().remove("app_bg_rev").remove("app_bg_blur").remove("app_bg_dim").apply()
+        appBgState.value = AppBg()
+    }
+
     fun animationsEnabled(context: Context): Boolean = animationsFlow(context).value
 
     fun setAnimationsEnabled(context: Context, on: Boolean) {
@@ -602,16 +852,20 @@ object Store {
      * and everything learned about the partner, stops sharing and ringing, and
      * cancels the location alarm and the battery alarm.
      *
+     * With [keepHistory] the chat, attachments, drawings and pet are left on the phone. That is
+     * for linking a new phone: the old session is dropped, the shared past stays.
+     *
      * Kept on purpose: this phone's own name, avatar, FCM token, the last
      * update-check time, the saved update offer, the notification wording,
      * the animations preference, and the chat bubble colors. Those are not the relationship. The FCM token is also still
      * registered with Google; wiping the local copy would not revoke it.
      */
-    fun unpair(context: Context) {
+    fun unpair(context: Context, keepHistory: Boolean = false) {
+        SpeedGuard.reset(context)
         val app = context.applicationContext
         ConversationShortcut.remove(app)
-        PetStore.reset(app)
-        synchronized(lock) {
+        if (!keepHistory) PetStore.reset(app)
+        synchronized(sessionLock) { synchronized(lock) {
             pairGeneration.incrementAndGet()
             SharingScheduler.cancel(app)
             BatteryUpdates.cancel(app)
@@ -624,6 +878,12 @@ object Store {
             val dismissAt = prefs(app).getLong(UPDATE_DISMISS_AT, 0L)
             val notifyMsg = prefs(app).getBoolean(NOTIFY_MSG, true)
             val notifyDraw = prefs(app).getBoolean(NOTIFY_DRAW, true)
+            val notifyReels = prefs(app).getBoolean(NOTIFY_REELS, true)
+            val notifySeen = prefs(app).getBoolean(NOTIFY_SEEN, false)
+            val notifyTyping = prefs(app).getBoolean(NOTIFY_TYPING, false)
+            val seenSound = prefs(app).getBoolean(SEEN_SOUND, false)
+            val typingSound = prefs(app).getBoolean(TYPING_SOUND, false)
+            val reelsTab = prefs(app).getBoolean(REELS_TAB, false)
             val notifMode = prefs(app).getString(NOTIF_MODE, "off") ?: "off"
             val notifCustom = prefs(app).getString(NOTIF_CUSTOM, "") ?: ""
             val notifAlarm = prefs(app).getString(NOTIF_ALARM, "") ?: ""
@@ -632,7 +892,10 @@ object Store {
             val bubbleTheirs = prefs(app).getInt(BUBBLE_THEIRS, 0)
             val bubbleMineGlass = prefs(app).getBoolean(BUBBLE_MINE_GLASS, false)
             val bubbleTheirsGlass = prefs(app).getBoolean(BUBBLE_THEIRS_GLASS, true)
+            // Looks (card style, battery saver option, app background sliders) survive unpair, like the other switches.
+            val looks = LOOK_KEYS.mapNotNull { key -> prefs(app).all[key]?.let { key to it } }
             Secure.remove(app, SESSION)
+            sessionMem = null
             prefs(app).edit().clear().commit()
             val editor = prefs(app).edit()
             editor.putString(MY_NAME, name)
@@ -643,6 +906,12 @@ object Store {
             editor.putLong(UPDATE_DISMISS_AT, dismissAt)
             editor.putBoolean(NOTIFY_MSG, notifyMsg)
             editor.putBoolean(NOTIFY_DRAW, notifyDraw)
+            editor.putBoolean(NOTIFY_REELS, notifyReels)
+            editor.putBoolean(NOTIFY_SEEN, notifySeen)
+            editor.putBoolean(NOTIFY_TYPING, notifyTyping)
+            editor.putBoolean(SEEN_SOUND, seenSound)
+            editor.putBoolean(TYPING_SOUND, typingSound)
+            editor.putBoolean(REELS_TAB, reelsTab)
             editor.putString(NOTIF_MODE, notifMode)
             editor.putString(NOTIF_CUSTOM, notifCustom)
             editor.putString(NOTIF_ALARM, notifAlarm)
@@ -651,19 +920,78 @@ object Store {
             editor.putInt(BUBBLE_THEIRS, bubbleTheirs)
             editor.putBoolean(BUBBLE_MINE_GLASS, bubbleMineGlass)
             editor.putBoolean(BUBBLE_THEIRS_GLASS, bubbleTheirsGlass)
+            for ((key, value) in looks) {
+                when (value) {
+                    is Boolean -> editor.putBoolean(key, value)
+                    is Int -> editor.putInt(key, value)
+                    is Long -> editor.putLong(key, value)
+                    is String -> editor.putString(key, value)
+                }
+            }
             if (avatar != null) {
                 editor.putString(MY_AVATAR, Base64.encodeToString(avatar, Base64.NO_WRAP))
             }
             editor.commit()
-            // Chat database, encrypted attachments, wallpaper file, and the open-file cache.
-            ChatStore.wipe(app)
-            // Partner drawings and saved drawings. DrawStore does not take this lock.
-            DrawStore.wipe(app)
+            if (!keepHistory) {
+                GameChat.wipe(app)
+                // Chat database, encrypted attachments, wallpaper file, and the open-file cache.
+                ChatStore.wipe(app)
+                // Partner drawings and saved drawings. DrawStore does not take this lock.
+                DrawStore.wipe(app)
+            }
             bump()
-        }
+        } }
         LiveLocationService.stop(app, sendFinal = false)
         RingService.stop(app)
         RingController.onUnpaired()
+    }
+
+    /** Settings that belong to this person, not to the pair. Used by the backup. */
+    private val SETTING_KEYS = listOf(
+        MY_NAME, MY_AVATAR, CHAT_WALLPAPER, CHAT_AUTOSAVE, CHAT_RECEIPTS, CHAT_HIDE_ACTIVITY,
+        BUBBLE_MINE, BUBBLE_THEIRS, BUBBLE_MINE_GLASS, BUBBLE_THEIRS_GLASS,
+        NOTIFY_MSG, NOTIFY_DRAW, NOTIFY_REELS, NOTIFY_SEEN, NOTIFY_TYPING, SEEN_SOUND, TYPING_SOUND, REELS_TAB, NOTIF_MODE, NOTIF_CUSTOM, NOTIF_ALARM, ANIM,
+    ) + LOOK_KEYS
+
+    /** The person's own settings as JSON: name, photo, looks, bubble colors, notice wording. Never the session. */
+    fun exportSettings(context: Context): org.json.JSONObject {
+        val all = prefs(context).all
+        val out = org.json.JSONObject()
+        for (key in SETTING_KEYS) {
+            val v = all[key] ?: continue
+            val item = org.json.JSONObject()
+            when (v) {
+                is Boolean -> item.put("t", "b").put("v", v)
+                is Int -> item.put("t", "i").put("v", v)
+                is Long -> item.put("t", "l").put("v", v)
+                is String -> item.put("t", "s").put("v", v)
+                else -> continue
+            }
+            out.put(key, item)
+        }
+        return out
+    }
+
+    /** Applies [exportSettings] output. Unknown keys are ignored. */
+    fun importSettings(context: Context, json: org.json.JSONObject) {
+        synchronized(lock) {
+            val editor = prefs(context).edit()
+            for (key in SETTING_KEYS) {
+                val item = json.optJSONObject(key) ?: continue
+                try {
+                    when (item.optString("t")) {
+                        "b" -> editor.putBoolean(key, item.getBoolean("v"))
+                        "i" -> editor.putInt(key, item.getInt("v"))
+                        "l" -> editor.putLong(key, item.getLong("v"))
+                        "s" -> editor.putString(key, item.getString("v"))
+                    }
+                } catch (_: Exception) {
+                    // A bad value is skipped; the rest still apply.
+                }
+            }
+            editor.commit()
+            bump()
+        }
     }
 
     private fun editPair(context: Context, block: SharedPreferences.Editor.() -> Unit) {

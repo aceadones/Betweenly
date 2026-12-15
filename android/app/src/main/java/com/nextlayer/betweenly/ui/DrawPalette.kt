@@ -65,7 +65,8 @@ internal fun BrushSheet(model: DrawingViewModel, onPick: (BrushKind) -> Unit) {
                 row.forEach { kind ->
                     BrushCell(
                         kind = kind,
-                        colorArgb = model.colorArgb,
+                        // A very light ink would vanish on the light chip, so its preview is shown in dark grey.
+                        colorArgb = if (androidx.core.graphics.ColorUtils.calculateLuminance(model.colorArgb) > 0.8) 0xFF4A4458.toInt() else model.colorArgb,
                         selected = kind == model.brush,
                         onPick = { onPick(kind) },
                         modifier = Modifier.weight(1f),
@@ -145,6 +146,7 @@ internal fun ColorSheet(
     onSwatch: (Int) -> Unit,
     onWheelPlaced: (Float, Float) -> Unit,
     onWheel: () -> Unit,
+    onEyedrop: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -187,6 +189,27 @@ internal fun ColorSheet(
         ) {
             LuIcon(Lu.Palette, contentDescription = null, tint = LdColors.navy)
             Text(stringResource(R.string.draw_picker), style = LdType.Title, color = LdColors.navy)
+        }
+        val dropInteraction = remember { MutableInteractionSource() }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pressScale(dropInteraction)
+                .heightIn(min = 48.dp)
+                .clip(shape)
+                .background(Color.White.copy(alpha = 0.14f))
+                .clickable(
+                    interactionSource = dropInteraction,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onEyedrop,
+                )
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LuIcon(Lu.Pipette, contentDescription = null, tint = surfaceInk())
+            Text(stringResource(R.string.draw_eyedropper), style = LdType.Title, color = surfaceInk())
         }
     }
 }
@@ -319,7 +342,7 @@ private fun Checker() {
 }
 
 @Composable
-private fun sliderColors() = SliderDefaults.colors(
+internal fun sliderColors() = SliderDefaults.colors(
     thumbColor = LdColors.white,
     activeTrackColor = LdColors.white.copy(alpha = 0.85f),
     inactiveTrackColor = Color.White.copy(alpha = 0.28f),
@@ -327,7 +350,7 @@ private fun sliderColors() = SliderDefaults.colors(
 
 private fun sameRgb(a: Int, b: Int): Boolean = (a and 0xFFFFFF) == (b and 0xFFFFFF)
 
-private fun BrushKind.label(): Int = when (this) {
+internal fun BrushKind.label(): Int = when (this) {
     BrushKind.Solid -> R.string.draw_brush_solid
     BrushKind.Pencil -> R.string.draw_brush_pencil
     BrushKind.Marker -> R.string.draw_brush_marker

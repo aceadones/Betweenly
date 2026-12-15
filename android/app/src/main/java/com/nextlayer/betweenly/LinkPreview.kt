@@ -28,13 +28,15 @@ class LinkCard(
  */
 object LinkPreview {
     private const val TIMEOUT_MS = 5_000
-    private const val MAX_HTML = 512 * 1024
+    private const val MAX_HTML = 3 * 1024 * 1024
     private const val MAX_IMAGE = 2 * 1024 * 1024
     private const val MAX_REDIRECTS = 3
+    /** Instagram shows the title and picture only to link-preview fetchers, not to a browser. */
+    private const val PREVIEW_AGENT = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-    private val urlPattern = Regex("""https://[^\s<>"']{1,2000}""", RegexOption.IGNORE_CASE)
+    private val urlPattern = Regex("""(?:https://|www\.)[^\s<>"']{1,2000}""", RegexOption.IGNORE_CASE)
 
     /** First https URL in [text], without a trailing punctuation mark, or null. */
     fun firstHttpsUrl(text: String): String? {
@@ -43,6 +45,7 @@ object LinkPreview {
         while (url.length > "https://".length && url.last() in ".,);:]}>\"'") {
             url = url.dropLast(1)
         }
+        if (url.startsWith("www.", ignoreCase = true)) url = "https://$url"
         if (!url.startsWith("https://", ignoreCase = true) || url.length <= "https://".length + 3) {
             return null
         }
@@ -52,9 +55,15 @@ object LinkPreview {
     suspend fun fetch(pageUrl: String): LinkCard? = withContext(Dispatchers.IO) {
         val start = firstHttpsUrl(pageUrl) ?: pageUrl.trim()
         if (!start.startsWith("https://", ignoreCase = true)) return@withContext null
+        val kind = Reels.kindOf(start)
+        if (kind == ReelKind.TikTok) {
+            val card = try { tiktokCard(start) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (card != null) return@withContext card
+        }
         try {
             // DATA-FLOW: sender's phone fetches this https page (HTML only, 512 KB cap) to build a link card. The partner does not contact this site.
-            val page = get(start, MAX_HTML, image = false) ?: return@withContext null
+            val agent = if (kind == ReelKind.Instagram) PREVIEW_AGENT else USER_AGENT
+            val page = get(start, MAX_HTML, image = false, agent = agent) ?: return@withContext null
             val html = try {
                 String(page.body, charset(page.charset))
             } catch (_: Exception) {
@@ -78,6 +87,10 @@ object LinkPreview {
                     }
                 }
             }
+            if (kind == ReelKind.Instagram) {
+                val (author, caption) = instagramParts(title, description)
+                return@withContext LinkCard(Reels.clean(start), author.take(180), caption.take(300), jpeg)
+            }
             LinkCard(
                 url = start,
                 title = title.take(180),
@@ -93,14 +106,52 @@ object LinkPreview {
         }
     }
 
+    /**
+     * A TikTok link card from TikTok's public oEmbed address: the creator, the caption and the cover
+     * picture. DATA-FLOW: sender's phone asks tiktok.com about this one link and downloads its cover;
+     * the partner contacts nothing and receives a small JPEG inside the encrypted message.
+     */
+    private fun tiktokCard(link: String): LinkCard? {
+        // A share usually gives a short vm.tiktok.com address; oEmbed only understands the full one,
+        // so follow the redirect first.
+        val full = Reels.clean(get(link, 256 * 1024, image = false)?.finalUrl ?: link)
+        val api = "https://www.tiktok.com/oembed?url=" + java.net.URLEncoder.encode(full, "UTF-8")
+        val body = get(api, 64 * 1024, image = false)?.body ?: return null
+        val json = org.json.JSONObject(String(body, Charsets.UTF_8))
+        val author = clean(json.optString("author_unique_id").ifBlank { json.optString("author_name") })
+        val caption = clean(json.optString("title"))
+        if (author.isBlank() && caption.isBlank()) return null
+        var jpeg: ByteArray? = null
+        val thumb = json.optString("thumbnail_url")
+        if (thumb.startsWith("https://", ignoreCase = true)) {
+            val image = get(thumb, MAX_IMAGE, image = true)
+            if (image != null && image.body.isNotEmpty()) jpeg = ChatMedia.fitJpeg(image.body, 320, 30 * 1024)
+        }
+        return LinkCard(full, author.take(180), caption.take(300), jpeg)
+    }
+
+    /**
+     * Instagram's title is `name on Instagram: "caption"` (or `Name (@handle) • Instagram ...`) and its
+     * description starts with likes and comments. Returns the account and the caption.
+     */
+    private fun instagramParts(title: String, description: String): Pair<String, String> {
+        Regex("^(.+?) on Instagram: [\"\u201C](.*)[\"\u201D]\\s*$", RegexOption.DOT_MATCHES_ALL).find(title)?.let {
+            return it.groupValues[1].trim() to it.groupValues[2].trim()
+        }
+        Regex("\\(@([A-Za-z0-9._]+)\\)").find(title)?.let { return it.groupValues[1] to description }
+        Regex("^[\\d.,KMkm]+ likes?, [\\d.,KMkm]+ comments? - (.+?) on [^:]+: [\"\u201C](.*)[\"\u201D]\\.?\\s*$", RegexOption.DOT_MATCHES_ALL)
+            .find(description)?.let { return it.groupValues[1].trim() to it.groupValues[2].trim() }
+        return "" to description
+    }
+
     private class Body(val finalUrl: String, val body: ByteArray, val charset: String)
 
-    private fun get(start: String, maxBytes: Int, image: Boolean): Body? {
+    private fun get(start: String, maxBytes: Int, image: Boolean, agent: String = USER_AGENT): Body? {
         var current = start
         var hops = 0
         while (hops <= MAX_REDIRECTS) {
             if (!current.startsWith("https://", ignoreCase = true)) return null
-            val conn = open(current) ?: return null
+            val conn = open(current, agent) ?: return null
             try {
                 val code = conn.responseCode
                 if (code in 300..399) {
@@ -117,7 +168,7 @@ object LinkPreview {
                 if (code !in 200..299) return null
                 val declared = conn.contentLengthLong
                 if (image && declared > maxBytes) return null
-                val bytes = readCap(conn, maxBytes) ?: return null
+                val bytes = (if (image) readCap(conn, maxBytes) else readHtml(conn, maxBytes)) ?: return null
                 val charset = charsetOf(conn.contentType)
                 return Body(current, bytes, charset)
             } catch (e: CancellationException) {
@@ -131,19 +182,61 @@ object LinkPreview {
         return null
     }
 
-    private fun open(url: String): HttpsURLConnection? {
+    private fun open(url: String, agent: String = USER_AGENT): HttpsURLConnection? {
         return try {
             val connection = URL(url).openConnection()
             if (connection !is HttpsURLConnection) return null
             connection.instanceFollowRedirects = false
             connection.connectTimeout = TIMEOUT_MS
             connection.readTimeout = TIMEOUT_MS
-            connection.setRequestProperty("User-Agent", USER_AGENT)
+            connection.setRequestProperty("User-Agent", agent)
             connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,image/*,*/*;q=0.8")
             connection.setRequestProperty("Accept-Language", "en")
             connection
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * Reads a page until its preview tags are in hand. Some sites (Google Play) put them far into a
+     * very large page, so the read is capped by size but stops early once title and image are seen.
+     */
+    private fun readHtml(conn: HttpURLConnection, max: Int): ByteArray? {
+        val stream = try {
+            conn.inputStream
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return stream.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            var tail = ""
+            var haveTitle = false
+            var haveImage = false
+            var haveDesc = false
+            while (total < max) {
+                val n = input.read(buf, 0, minOf(buf.size, max - total))
+                if (n < 0) break
+                out.write(buf, 0, n)
+                total += n
+                // Look only at the new bytes plus a little overlap from the last chunk.
+                val window = (tail + String(buf, 0, n, Charsets.ISO_8859_1)).lowercase()
+                tail = window.takeLast(40)
+                if (window.contains("og:title")) haveTitle = true
+                if (window.contains("og:image")) haveImage = true
+                if (window.contains("og:description")) haveDesc = true
+                if (haveTitle && haveImage && haveDesc) {
+                    // Read on a little so the closing bracket of the last tag is included.
+                    val extra = ByteArray(4096)
+                    val m = input.read(extra, 0, extra.size)
+                    if (m > 0) out.write(extra, 0, m)
+                    break
+                }
+                if (window.contains("</head>") && haveTitle) break
+            }
+            if (out.size() == 0) null else out.toByteArray()
         }
     }
 

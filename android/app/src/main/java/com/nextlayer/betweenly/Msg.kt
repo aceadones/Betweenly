@@ -3,6 +3,7 @@ package com.nextlayer.betweenly
 import android.content.Context
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -40,6 +41,7 @@ object Msg {
         chg: Boolean,
         ts: Long,
         live: Boolean,
+        sp: Int = -1,
     ): JSONObject = JSONObject()
         .put("t", "loc")
         .put("lat", lat)
@@ -49,6 +51,7 @@ object Msg {
         .put("chg", chg)
         .put("ts", ts)
         .put("live", live)
+        .apply { if (sp >= 0) put("sp", sp) }
 
     fun bat(bat: Int, chg: Boolean, ts: Long): JSONObject = JSONObject()
         .put("t", "bat")
@@ -107,6 +110,8 @@ object Msg {
             .put("t", "profile")
             .put("name", name)
             .put("avatar", encoded)
+            .put("tz", java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000)
+            .put("ver", BuildConfig.VERSION_NAME)
     }
 
     /** Null when the JSON is too large for the 2-byte length. */
@@ -158,7 +163,7 @@ object Outbox {
     suspend fun send(context: Context, json: JSONObject, wake: Boolean = false): Boolean =
         SessionGate.mutex.withLock {
             withContext(Dispatchers.IO) { sendBody(context, json, wake) }
-        }
+        }.also { if (it) LoveRecap.count(context, json, outgoing = true) }
 
     /** Saves a brand-new session and sends [json] in the same lock, so nothing can seal in between. */
     internal suspend fun installAndSend(
@@ -246,23 +251,33 @@ object Inbox {
 
     internal suspend fun confirmPartner(context: Context): InboxOutcome = drain(context, strict = true)
 
+    /** Only one pull at a time, so blobs are opened in the order the relay gave them. */
+    private val pullGate = Mutex()
+
+    /**
+     * The network read happens under [pullGate] only. [SessionGate] is held just while opening, so a
+     * slow or stuck pull never makes sending a message wait.
+     */
     private suspend fun drain(context: Context, strict: Boolean): InboxOutcome =
-        SessionGate.mutex.withLock {
-            withContext(Dispatchers.IO) { drainBody(context, strict) }
+        pullGate.withLock {
+            withContext(Dispatchers.IO) {
+                val gen = Store.generation()
+                val first = Store.session(context) ?: return@withContext InboxOutcome.Empty
+                val inbox = try {
+                    Core.sessionInfo(first, 1)
+                } catch (_: Exception) {
+                    return@withContext InboxOutcome.Empty
+                }
+                if (inbox.length != 32) return@withContext InboxOutcome.Empty
+                // DATA-FLOW: ciphertext blobs, from my relay inbox, encrypted. The relay deletes them on read.
+                val blobs = Relay.boxGet(inbox)
+                if (blobs.isEmpty()) return@withContext InboxOutcome.Empty
+                SessionGate.mutex.withLock { openBlobs(context, strict, gen, blobs) }
+            }
         }
 
-    private suspend fun drainBody(context: Context, strict: Boolean): InboxOutcome {
-        val gen = Store.generation()
+    private fun openBlobs(context: Context, strict: Boolean, gen: Int, blobs: List<ByteArray>): InboxOutcome {
         var session = Store.session(context) ?: return InboxOutcome.Empty
-        val inbox = try {
-            Core.sessionInfo(session, 1)
-        } catch (_: Exception) {
-            return InboxOutcome.Empty
-        }
-        if (inbox.length != 32) return InboxOutcome.Empty
-        // DATA-FLOW: ciphertext blobs, from my relay inbox, encrypted. The relay deletes them on read.
-        val blobs = Relay.boxGet(inbox)
-        if (blobs.isEmpty()) return InboxOutcome.Empty
         var accepted = 0
         var failed = 0
         for (blob in blobs) {
@@ -292,9 +307,10 @@ object Inbox {
 
     private fun apply(context: Context, json: JSONObject) {
         try {
-            if (json.optString("t") in setOf("chat", "att", "link", "react", "typing", "seen", "draw", "fcom", "pet", "wall", "sd")) {
+            if (json.optString("t") in setOf("chat", "att", "link", "react", "typing", "seen", "draw", "fcom", "dcom", "pet", "wall", "sd", "touch")) {
                 Store.touchPartnerActive(context)
             }
+            LoveRecap.count(context, json, outgoing = false)
             when (json.optString("t")) {
                 "loc" -> applyLoc(context, json)
                 "bat" -> applyBat(context, json)
@@ -303,12 +319,27 @@ object Inbox {
                 "ring" -> RingService.start(context, json.optString("rid"))
                 "ringstop" -> RingService.stop(context, json.optString("rid"))
                 "ringack" -> RingController.onPartnerAck(context, json.optString("rid"))
+                "pinreq" -> PinReset.onRequest(context, json)
+                "pinres" -> PinReset.onResponse(context, json)
+                "bkkey" -> Backup.onPartnerKey(context, json)
+                "batreq" -> AppScope.scope.launch { BatteryUpdates.answerRequest(context) }
+                "dcom" -> DrawNotes.onIncoming(context, json)
+                "nprefs" -> NoticePrefs.onIncoming(context, json)
                 "profile" -> applyProfile(context, json)
-                "typing" -> Typing.onIncoming(json)
+                "touch" -> Touch.onIncoming(context, json)
+                "kiss" -> Touch.onKiss(context, json)
+                "spdlim" -> SpeedGuard.onLimit(context, json)
+                "spd" -> SpeedGuard.onAlert(context, json)
+                "spdans" -> SpeedGuard.onAnswer(context, json)
+                "gc" -> GameChat.onIncoming(context, json)
+                "typing" -> {
+                    Typing.onIncoming(json)
+                    ChatNotifications.onTyping(context, json.optBoolean("on", false))
+                }
                 "pet" -> PetStore.applyRemote(context, json.optInt("skin", 0), json.optString("o", ""), json.optString("n", ""), json.optLong("ts", 0L))
                 "chat", "att", "link", "react", "fcom" -> ChatInbound.handle(context, json)
                 "sd" -> Shared.onIncoming(context, json)
-                "dlv", "seen" -> ChatInbound.handle(context, json)
+                "dlv", "seen", "farch" -> ChatInbound.handle(context, json)
                 "unsend", "wall" -> ChatInbound.handle(context, json)
                 "draw" -> DrawInbound.handle(context, json)
                 "music", "plist" -> DuetBridge.deliver(context, json)
@@ -339,6 +370,7 @@ object Inbox {
                 batSeen = if (json.has("bat") && bat in 0..100) now else (prev?.batSeen ?: 0L),
             ),
         )
+        SpeedGuard.onPartnerSpeed(context, json.optInt("sp", -1))
         Store.setPartnerSharing(context, true)
     }
 
@@ -364,6 +396,8 @@ object Inbox {
 
     private fun applyProfile(context: Context, json: JSONObject) {
         Store.setPartnerName(context, json.optString("name"))
+        Store.setPartnerMeta(context, if (json.has("tz")) json.optInt("tz") else null, json.optString("ver"))
+        com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
         val encoded = json.optString("avatar")
         if (encoded.isEmpty()) {
             Store.setPartnerAvatar(context, null)

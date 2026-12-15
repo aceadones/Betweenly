@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -57,9 +58,13 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -104,27 +109,27 @@ fun PetScreen(onBack: () -> Unit) {
             val look = remember(rev) { PetStore.look(context) }
             val skin = look.skin
             val scope = rememberCoroutineScope()
-            Box(Modifier.fillMaxWidth().padding(horizontal = 60.dp)) {
+            val partnerLook = remember(rev) { PetStore.partnerLook(context) }
+            // Tell the partner my pet once, so they can see it next to theirs.
+            LaunchedEffect(Unit) {
+                // DATA-FLOW: my pet's look and name, encrypted, to the partner via the relay.
+                com.nextlayer.betweenly.Outbox.send(context, PetStore.message(context, 0L))
+            }
+            Box(Modifier.fillMaxWidth()) {
+                PetPair(
+                    mine = look,
+                    theirs = partnerLook,
+                    sad = petIsSad(state),
+                    stage = PetStage.of(state.streak),
+                    myLabel = look.name.ifBlank { me.ifBlank { stringResource(R.string.pet_name) } },
+                    theirLabel = partnerLook.name.ifBlank { partner.ifBlank { stringResource(R.string.pet_name) } },
+                )
                 StreakBadge(
                     state.streak,
-                    Modifier.align(Alignment.TopEnd).padding(top = 4.dp),
+                    Modifier.align(Alignment.TopCenter).padding(top = 0.dp),
                 )
-                key(skin) {
-                    Pet(
-                        sad = petIsSad(state),
-                        res = petRes(skin, petIsSad(state)),
-                        eyes = if (skin == 0) {
-                            listOf(Offset(0.339f, 0.434f), Offset(0.690f, 0.434f))
-                        } else {
-                            listOf(Offset(0.325f, 0.327f), Offset(0.689f, 0.328f))
-                        },
-                        eyeRadius = 0.085f,
-                        label = look.name.ifBlank { stringResource(R.string.pet_name) },
-                        phase = 0f,
-                        look = look,
-                    )
-                }
             }
+            PetStageLine(state.streak)
             Text(
                 stringResource(R.string.pet_choose),
                 modifier = Modifier.fillMaxWidth(),
@@ -136,7 +141,7 @@ fun PetScreen(onBack: () -> Unit) {
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
             ) {
-                listOf(R.drawable.pet_bunny, R.drawable.pet_kitten).forEachIndexed { i, res ->
+                listOf(petRes(0, false, PetStage.of(state.streak)), petRes(1, false, PetStage.of(state.streak))).forEachIndexed { i, res ->
                     val chosen = i == skin
                     Box(
                         Modifier
@@ -238,13 +243,6 @@ fun PetScreen(onBack: () -> Unit) {
 private fun StreakCard(state: PetStore.State, partner: String) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(LdRadius.card)
-    val name = partner.ifBlank { stringResource(R.string.partner_default) }
-    val line = when {
-        state.mineToday && state.theirsToday -> stringResource(R.string.pet_both_today)
-        state.mineToday -> stringResource(R.string.pet_wait_partner, name)
-        state.theirsToday -> stringResource(R.string.pet_wait_you, name)
-        else -> stringResource(R.string.pet_none_today)
-    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -253,7 +251,7 @@ private fun StreakCard(state: PetStore.State, partner: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Flame(lit = state.streak > 0, modifier = Modifier.size(56.dp))
+        Flame(lit = state.streak > 0, modifier = Modifier.size(56.dp), streak = state.streak)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (state.restorable > 0) {
                 Text(
@@ -280,23 +278,61 @@ private fun StreakCard(state: PetStore.State, partner: String) {
                 style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
                 color = LdColors.onGlass,
             )
-            Text(
-                line,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                color = LdColors.onGlassMuted,
-            )
-            Text(
-                stringResource(R.string.pet_day_note),
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                color = LdColors.onGlassMuted,
-            )
         }
     }
 }
 
+/** The three layers of a flame and its glow. */
+private class FlameTone(val outer: List<Color>, val mid: List<Color>, val core: List<Color>, val glow: Color)
+
+/** The fire changes colour every 10 days of streak: orange, red, pink, purple, blue, teal, green, then gold-white. */
+private fun flameTone(streak: Int): FlameTone = when ((streak.coerceAtLeast(0) / 10) % 8) {
+    0 -> FlameTone(
+        listOf(Color(0xFFE5282A), Color(0xFFFF6A00), Color(0xFFFF9A00)),
+        listOf(Color(0xFFFF8A00), Color(0xFFFFC21F), Color(0xFFFFD84D)),
+        listOf(Color(0xFFFFE27A), Color(0xFFFFF7D6)), Color(0x66FF8A00),
+    )
+    1 -> FlameTone(
+        listOf(Color(0xFF8E0B1B), Color(0xFFD7152B), Color(0xFFFF3B30)),
+        listOf(Color(0xFFE5282A), Color(0xFFFF5A3C), Color(0xFFFF8A5B)),
+        listOf(Color(0xFFFFB199), Color(0xFFFFE3D8)), Color(0x66E5282A),
+    )
+    2 -> FlameTone(
+        listOf(Color(0xFFB3125F), Color(0xFFE8317F), Color(0xFFFF6FA9)),
+        listOf(Color(0xFFFF4F97), Color(0xFFFF8FBF), Color(0xFFFFB3D2)),
+        listOf(Color(0xFFFFD3E5), Color(0xFFFFF1F7)), Color(0x66FF4F97),
+    )
+    3 -> FlameTone(
+        listOf(Color(0xFF4B1A9E), Color(0xFF7B3FE4), Color(0xFFA777FF)),
+        listOf(Color(0xFF8E5BFF), Color(0xFFB896FF), Color(0xFFD3BEFF)),
+        listOf(Color(0xFFE6DAFF), Color(0xFFF7F2FF)), Color(0x667B3FE4),
+    )
+    4 -> FlameTone(
+        listOf(Color(0xFF0B3DB8), Color(0xFF1F6BFF), Color(0xFF5BA0FF)),
+        listOf(Color(0xFF3A86FF), Color(0xFF7DB4FF), Color(0xFFAECFFF)),
+        listOf(Color(0xFFD3E6FF), Color(0xFFF2F8FF)), Color(0x661F6BFF),
+    )
+    5 -> FlameTone(
+        listOf(Color(0xFF00707A), Color(0xFF00B3B8), Color(0xFF3FE0D6)),
+        listOf(Color(0xFF16C9C0), Color(0xFF6BEBE0), Color(0xFFA6F5EC)),
+        listOf(Color(0xFFD2FBF6), Color(0xFFF1FFFD)), Color(0x6600B3B8),
+    )
+    6 -> FlameTone(
+        listOf(Color(0xFF0F6B2E), Color(0xFF1FB455), Color(0xFF6BE08A)),
+        listOf(Color(0xFF34D06A), Color(0xFF8BEFA6), Color(0xFFBDF7CC)),
+        listOf(Color(0xFFDDFBE5), Color(0xFFF4FFF7)), Color(0x661FB455),
+    )
+    else -> FlameTone(
+        listOf(Color(0xFFC79200), Color(0xFFFFC72C), Color(0xFFFFE27A)),
+        listOf(Color(0xFFFFD84D), Color(0xFFFFF0A3), Color(0xFFFFF8CC)),
+        listOf(Color(0xFFFFFFFF), Color(0xFFFFFDF2)), Color(0x66FFD84D),
+    )
+}
+
 /** A flame drawn with gradients. Lit when a streak is alive, grey when it is not. */
 @Composable
-fun Flame(lit: Boolean, modifier: Modifier = Modifier) {
+fun Flame(lit: Boolean, modifier: Modifier = Modifier, streak: Int = 0) {
+    val tone = flameTone(streak)
     val flicker = if (lit && Motion.enabled) {
         val t = rememberInfiniteTransition(label = "flame")
         val v by t.animateFloat(
@@ -320,7 +356,7 @@ fun Flame(lit: Boolean, modifier: Modifier = Modifier) {
         if (lit) {
             drawCircle(
                 Brush.radialGradient(
-                    listOf(Color(0x66FF8A00), Color.Transparent),
+                    listOf(tone.glow, Color.Transparent),
                     center = Offset(w / 2f, h * 0.66f),
                     radius = w * 0.7f,
                 ),
@@ -357,13 +393,101 @@ fun Flame(lit: Boolean, modifier: Modifier = Modifier) {
             close()
         }
         if (lit) {
-            flame(outer, Brush.verticalGradient(listOf(Color(0xFFE5282A), Color(0xFFFF6A00), Color(0xFFFF9A00))))
-            flame(mid, Brush.verticalGradient(listOf(Color(0xFFFF8A00), Color(0xFFFFC21F), Color(0xFFFFD84D))))
-            flame(core, Brush.verticalGradient(listOf(Color(0xFFFFE27A), Color(0xFFFFF7D6))))
+            flame(outer, Brush.verticalGradient(tone.outer))
+            flame(mid, Brush.verticalGradient(tone.mid))
+            flame(core, Brush.verticalGradient(tone.core))
         } else {
             flame(outer, Brush.verticalGradient(listOf(Color(0xFF9B8F95), Color(0xFFB9AEB3))))
             flame(mid, Brush.verticalGradient(listOf(Color(0xFFB9AEB3), Color(0xFFCFC6CA))))
             flame(core, Brush.verticalGradient(listOf(Color(0xFFD9D2D5), Color(0xFFEDE8EA))))
+        }
+    }
+}
+
+
+/**
+ * My pet and my partner's side by side. When nothing is happening they lean toward each other
+ * now and then and send up a few hearts.
+ */
+@Composable
+private fun PetPair(
+    mine: PetStore.Look,
+    theirs: PetStore.Look,
+    sad: Boolean,
+    stage: PetStage,
+    myLabel: String,
+    theirLabel: String,
+) {
+    val lean = remember { Animatable(0f) }
+    val hearts = remember { List(3) { Animatable(0f) } }
+    LaunchedEffect(Motion.enabled, sad) {
+        if (!Motion.enabled || sad) return@LaunchedEffect
+        while (true) {
+            delay(Random.nextLong(5000, 9000))
+            lean.animateTo(1f, tween(450, easing = Motion.easeOut))
+            hearts.forEachIndexed { i, h ->
+                launch {
+                    delay(i * 200L)
+                    h.snapTo(0f)
+                    h.animateTo(1f, tween(1200, easing = Motion.easeOut))
+                }
+            }
+            delay(1000)
+            lean.animateTo(0f, tween(520, easing = Motion.easeInOut))
+        }
+    }
+    Box(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.weight(1f)) {
+                key(mine.skin) {
+                    Pet(
+                        sad = sad,
+                        art = petArt(mine.skin, sad, stage),
+                        stage = stage,
+                        heightFactor = petHeightFactor(mine.skin, sad, stage),
+                        label = myLabel,
+                        phase = 0f,
+                        look = mine,
+                        lean = { lean.value },
+                        leanDir = 1,
+                        height = 170.dp,
+                    )
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                key(theirs.skin) {
+                    Pet(
+                        sad = sad,
+                        art = petArt(theirs.skin, sad, stage),
+                        stage = stage,
+                        heightFactor = petHeightFactor(theirs.skin, sad, stage),
+                        label = theirLabel,
+                        phase = 0.5f,
+                        look = theirs,
+                        lean = { lean.value },
+                        leanDir = -1,
+                        height = 170.dp,
+                    )
+                }
+            }
+        }
+        hearts.forEachIndexed { i, h ->
+            val p = h.value
+            if (p in 0.001f..0.999f) {
+                Text(
+                    "❤",
+                    color = LdColors.primary.copy(alpha = 1f - p),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .graphicsLayer {
+                            translationY = 90.dp.toPx() - p * 70.dp.toPx()
+                            translationX = (i - 1) * 14.dp.toPx() + sin(p * PI.toFloat() * 2f + i) * 8.dp.toPx()
+                            scaleX = 0.7f + 0.5f * p
+                            scaleY = 0.7f + 0.5f * p
+                        },
+                    style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
+                )
+            }
         }
     }
 }
@@ -376,14 +500,19 @@ fun Flame(lit: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun Pet(
     sad: Boolean,
-    res: Int,
-    eyes: List<Offset>,
-    eyeRadius: Float,
+    art: PetArt,
+    stage: PetStage,
+    heightFactor: Float,
     label: String,
     phase: Float,
     look: PetStore.Look,
+    lean: () -> Float = { 0f },
+    leanDir: Int = 0,
+    height: androidx.compose.ui.unit.Dp = 210.dp,
 ) {
-    val image = ImageBitmap.imageResource(res)
+    val image = ImageBitmap.imageResource(art.res)
+    val eyes = art.eyes
+    val eyeRadius = art.eyeRadius
     val worn = wornItems(look)
     val scope = rememberCoroutineScope()
     val aspect = image.height.toFloat() / image.width.toFloat()
@@ -439,7 +568,7 @@ private fun Pet(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(220.dp),
+                .height(height + 10.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
             val colors = remember(image) {
@@ -453,14 +582,14 @@ private fun Pet(
             Canvas(
                 Modifier
                     .fillMaxWidth()
-                    .height(210.dp)
+                    .height(height)
                     .graphicsLayer {
                         val b = 0.025f * breathe
                         scaleX = 1f - b * 0.5f
                         scaleY = 1f + b
-                        translationX = shiver * 2.dp.toPx()
+                        translationX = shiver * 2.dp.toPx() + lean() * leanDir * 12.dp.toPx()
                         translationY = -hop.value * 26.dp.toPx()
-                        rotationZ = tilt.value
+                        rotationZ = tilt.value + lean() * leanDir * 7f
                         transformOrigin = TransformOrigin(0.5f, 1f)
                     }
                     .clickable(
@@ -468,15 +597,18 @@ private fun Pet(
                         indication = null,
                     ) { scope.launch { wave() } },
             ) {
-                val iw = size.height / aspect
-                val ih = size.height
+                // Younger pets are smaller; they stand on the same floor.
+                val ih = size.height * heightFactor.coerceIn(0.4f, 1.15f)
+                val iw = ih / aspect
                 val left = (size.width - iw) / 2f
+                translate(0f, size.height - ih) {
+                drawOutfit(worn, look.skin, left, iw, ih, behind = true, sad = sad, stage = stage)
                 drawImage(
                     image,
                     dstOffset = IntOffset(left.toInt(), 0),
                     dstSize = IntSize(iw.toInt(), ih.toInt()),
                 )
-                if (!sad) drawOutfit(worn, look.skin, left, iw, ih)
+                drawOutfit(worn, look.skin, left, iw, ih, sad = sad, stage = stage)
                 if (blink > 0f) {
                     eyes.forEachIndexed { i, e ->
                         val cx = left + e.x * iw
@@ -494,6 +626,7 @@ private fun Pet(
                             strokeWidth = 3.dp.toPx(),
                         )
                     }
+                }
                 }
             }
             if (hearts > 0) {
@@ -536,12 +669,15 @@ fun PetOverlay(onOpen: () -> Unit) {
     val petRevO by PetStore.changes.collectAsState()
     val skinO = remember(petRevO) { PetStore.skin(context) }
     val sadO = petIsSad(PetStore.state(context))
-    val image = ImageBitmap.imageResource(petRes(skinO, sadO))
+    val stageO = PetStage.of(PetStore.state(context).streak)
+    val image = ImageBitmap.imageResource(petRes(skinO, sadO, stageO))
+    val factorO = petHeightFactor(skinO, sadO, stageO)
     val wornO = wornItems(PetStore.look(context))
     val density = androidx.compose.ui.platform.LocalDensity.current
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-        val petW = 64.dp
-        val petH = 64.dp * (image.height.toFloat() / image.width.toFloat())
+        // Only my pet floats here. My partner's pet shows on the pet screen when this one is tapped.
+        val petH = 54.dp * (if (skinO == 0) 482f / 351f else 403f / 344f) * factorO
+        val petW = petH * (image.width.toFloat() / image.height.toFloat())
         val wPx = with(density) { maxWidth.toPx() }
         val hPx = with(density) { maxHeight.toPx() }
         val pw = with(density) { petW.toPx() }
@@ -560,23 +696,24 @@ fun PetOverlay(onOpen: () -> Unit) {
             val limit = (hPx - bottom - ph).coerceAtLeast(top)
             if (y.value > limit) y.animateTo(limit, tween(200))
         }
-        val breathe = if (Motion.enabled) {
+        // Read inside the graphics layer only, so the floating pet does not recompose on every frame.
+        val breatheState: androidx.compose.runtime.State<Float> = if (Motion.enabled) {
             val t = rememberInfiniteTransition(label = "overlayBreathe")
-            val v by t.animateFloat(
+            t.animateFloat(
                 initialValue = 0f,
                 targetValue = 1f,
                 animationSpec = infiniteRepeatable(tween(3000, easing = Motion.easeInOut), RepeatMode.Reverse),
                 label = "overlayBreatheValue",
             )
-            v
         } else {
-            0f
+            remember { mutableStateOf(0f) }
         }
         Box(
             Modifier
                 .offset { IntOffset(x.value.toInt(), y.value.toInt()) }
                 .size(petW, petH)
                 .graphicsLayer {
+                    val breathe = breatheState.value
                     scaleY = 1f + 0.03f * breathe
                     scaleX = 1f - 0.015f * breathe
                     transformOrigin = TransformOrigin(0.5f, 1f)
@@ -607,13 +744,17 @@ fun PetOverlay(onOpen: () -> Unit) {
                 ),
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                drawImage(image, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
-                if (!sadO) drawOutfit(wornO, skinO, 0f, size.width, size.height)
+                val h = size.width * image.height / image.width
+                translate(0f, size.height - h) {
+                    drawOutfit(wornO, skinO, 0f, size.width, h, behind = true, sad = sadO, stage = stageO)
+                    drawImage(image, dstSize = IntSize(size.width.toInt(), h.toInt()))
+                    if (!sadO) drawOutfit(wornO, skinO, 0f, size.width, h, sad = sadO, stage = stageO)
+                }
             }
             val streakNow = PetStore.state(context).streak
             StreakBadge(
                 streakNow,
-                Modifier.align(Alignment.TopEnd).offset(x = (-2).dp, y = (-8).dp),
+                Modifier.align(Alignment.TopCenter).offset(y = (-14).dp),
                 small = true,
             )
         }
@@ -625,13 +766,15 @@ fun PetOverlay(onOpen: () -> Unit) {
 fun StreakBadge(streak: Int, modifier: Modifier = Modifier, small: Boolean = false) {
     if (streak <= 0) return
     Row(
+        // The floating pet is narrower than the badge: let the badge size itself and never wrap.
         modifier
+            .wrapContentSize(unbounded = true)
             .ldGlass(RoundedCornerShape(50))
             .padding(horizontal = if (small) 5.dp else 8.dp, vertical = if (small) 2.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Flame(lit = true, modifier = Modifier.size(if (small) 16.dp else 24.dp))
+        Flame(lit = true, modifier = Modifier.size(if (small) 16.dp else 24.dp), streak = streak)
         Text(
             "$streak",
             style = if (small) {
@@ -640,6 +783,8 @@ fun StreakBadge(streak: Int, modifier: Modifier = Modifier, small: Boolean = fal
                 androidx.compose.material3.MaterialTheme.typography.titleMedium
             },
             color = LdColors.onGlass,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -650,19 +795,44 @@ object PetOverlayGate {
 }
 
 /** The drawable for the pet's look. Sad and frosty until both of you have messaged today. */
-fun petRes(skin: Int, sad: Boolean): Int = when {
-    skin == 0 && sad -> R.drawable.pet_bunny_sad
-    skin == 0 -> R.drawable.pet_bunny
-    sad -> R.drawable.pet_kitten_sad
-    else -> R.drawable.pet_kitten
+fun petRes(skin: Int, sad: Boolean, stage: PetStage): Int = petArt(skin, sad, stage).res
+
+/** "Baby · a teen in 5 days 🔥" under the pets. */
+@Composable
+private fun PetStageLine(streak: Int) {
+    val stage = PetStage.of(streak)
+    val next = stage.next
+    val text = if (next == null) {
+        stringResource(R.string.pet_stage_last, stringResource(stage.label))
+    } else {
+        val days = next.minDays - streak
+        pluralStringResource(R.plurals.pet_stage_next, days, stringResource(stage.label), stringResource(next.label).lowercase(), days)
+    }
+    Text(
+        text,
+        modifier = Modifier.fillMaxWidth(),
+        textAlign = TextAlign.Center,
+        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+        color = LdColors.colors.inkMuted,
+    )
 }
 
 /** True when the pet should look cold and sad: not both of you have messaged today. */
 fun petIsSad(state: PetStore.State): Boolean = !(state.mineToday && state.theirsToday)
 
 /** One wearable. [slot] 0 head, 1 face, 2 neck, 3 hand. */
-class PetItem(val id: Int, val slot: Int, val res: Int, val label: Int)
+class PetItem(
+    val id: Int,
+    val slot: Int,
+    /** Image resource, or 0 for an accessory drawn in code by [draw]. */
+    val res: Int,
+    val label: Int,
+    /** Height / width of a drawn accessory. */
+    val aspect: Float = 1f,
+    val draw: (DrawScope.(Float, Float) -> Unit)? = null,
+)
 
+/** The picture accessories. The home-screen widget draws these only. */
 val petItems = listOf(
     PetItem(0, 0, R.drawable.acc_party, R.string.acc_party),
     PetItem(1, 0, R.drawable.acc_crown, R.string.acc_crown),
@@ -673,52 +843,98 @@ val petItems = listOf(
     PetItem(6, 2, R.drawable.acc_bowtie, R.string.acc_bowtie),
     PetItem(7, 2, R.drawable.acc_scarf, R.string.acc_scarf),
     PetItem(8, 3, R.drawable.acc_guitar, R.string.acc_guitar),
+    PetItem(11, 0, R.drawable.acc_halo, R.string.acc_halo),
+    PetItem(15, 1, R.drawable.acc_specs, R.string.acc_roundglasses),
+    PetItem(19, 3, R.drawable.acc_cape, R.string.acc_cape),
+    PetItem(20, 3, R.drawable.acc_balloon, R.string.acc_balloon),
+    PetItem(21, 3, R.drawable.acc_wand, R.string.acc_wand),
 )
 
-/** Where one accessory sits on a pet, as fractions of the pet picture. Head items anchor at their bottom edge. */
-private class Spot(val cx: Float, val cy: Float, val width: Float, val rotate: Float = 0f)
+/** The cape hangs behind the pet, so it is drawn before the pet picture. */
+internal fun petBehind(item: PetItem): Boolean = item.id == 19
 
-private fun spotFor(item: PetItem, skin: Int): Spot {
+/** Everything the wardrobe offers: pictures first, then the ones drawn in code. */
+val petWardrobe: List<PetItem> get() = petItems + petDrawnItems
+
+/** Where one accessory sits on a pet, as fractions of the pet picture. Head items anchor at their bottom edge. */
+internal class Spot(val cx: Float, val cy: Float, val width: Float, val rotate: Float = 0f)
+
+internal fun spotFor(item: PetItem, skin: Int): Spot {
     val bunny = skin == 0
     return when (item.id) {
         0 -> Spot(0.50f, if (bunny) 0.27f else 0.15f, 0.30f)
         1 -> Spot(0.50f, if (bunny) 0.27f else 0.15f, 0.36f)
         2 -> Spot(0.50f, if (bunny) 0.27f else 0.15f, 0.40f)
         3 -> Spot(0.52f, if (bunny) 0.30f else 0.18f, 0.46f)
-        4, 5 -> Spot(0.515f, if (bunny) 0.434f else 0.327f, 0.58f)
+        // Wide enough that the two lenses sit over the two eyes.
+        4 -> Spot(if (bunny) 0.515f else 0.507f, if (bunny) 0.434f else 0.327f, if (bunny) 0.69f else 0.71f)
+        5 -> Spot(if (bunny) 0.515f else 0.507f, if (bunny) 0.438f else 0.331f, if (bunny) 0.72f else 0.745f)
         6 -> Spot(0.50f, if (bunny) 0.64f else 0.61f, 0.26f)
         7 -> Spot(0.50f, if (bunny) 0.66f else 0.63f, 0.52f)
+        9 -> Spot(0.50f, if (bunny) 0.30f else 0.185f, 0.46f)
+        10 -> Spot(0.50f, if (bunny) 0.30f else 0.18f, 0.40f)
+        11 -> Spot(0.50f, if (bunny) 0.26f else 0.13f, 0.30f)
+        12 -> Spot(0.50f, if (bunny) 0.33f else 0.22f, 0.54f)
+        13 -> Spot(0.50f, if (bunny) 0.38f else 0.27f, 0.56f)
+        14 -> Spot(0.64f, if (bunny) 0.30f else 0.19f, 0.18f, 14f)
+        15 -> Spot(0.515f, if (bunny) 0.434f else 0.327f, 0.54f)
+        16 -> Spot(0.515f, if (bunny) 0.47f else 0.37f, 0.54f)
+        17 -> Spot(0.50f, if (bunny) 0.67f else 0.64f, 0.34f)
+        18 -> Spot(0.50f, if (bunny) 0.65f else 0.62f, 0.26f)
+        19 -> Spot(0.50f, if (bunny) 0.60f else 0.52f, if (bunny) 1.18f else 1.12f)
+        20 -> Spot(0.90f, if (bunny) 0.52f else 0.49f, 0.20f, 8f)
+        21 -> Spot(0.85f, if (bunny) 0.68f else 0.64f, 0.36f, -6f)
+        22 -> Spot(0.50f, if (bunny) 0.28f else 0.16f, 0.44f)
+        23 -> Spot(0.50f, if (bunny) 0.31f else 0.19f, 0.52f)
+        24 -> Spot(0.515f, if (bunny) 0.434f else 0.327f, 0.60f)
+        25 -> Spot(0.515f, if (bunny) 0.50f else 0.40f, 0.26f)
+        26 -> Spot(0.50f, if (bunny) 0.66f else 0.63f, 0.36f)
+        27 -> Spot(0.84f, if (bunny) 0.66f else 0.62f, 0.15f, -10f)
         else -> Spot(0.74f, if (bunny) 0.78f else 0.72f, 0.52f, -18f)
     }
 }
 
 /** Loads the worn accessories once per look. Order is the slot order, so the scarf sits under the guitar. */
 @Composable
-private fun wornItems(look: PetStore.Look): List<Pair<PetItem, ImageBitmap>> {
-    val out = ArrayList<Pair<PetItem, ImageBitmap>>(4)
+internal fun wornItems(look: PetStore.Look): List<Pair<PetItem, ImageBitmap?>> {
+    val out = ArrayList<Pair<PetItem, ImageBitmap?>>(4)
     for (slot in 0..3) {
         val id = look.outfit.getOrNull(slot) ?: -1
-        val item = petItems.firstOrNull { it.id == id } ?: continue
-        out.add(item to ImageBitmap.imageResource(item.res))
+        val item = petWardrobe.firstOrNull { it.id == id } ?: continue
+        out.add(item to (if (item.res != 0) ImageBitmap.imageResource(item.res) else null))
     }
     return out
 }
 
 /** Draws the worn accessories on a pet picture of size [iw] x [ih] whose left edge is at [left]. */
-private fun DrawScope.drawOutfit(worn: List<Pair<PetItem, ImageBitmap>>, skin: Int, left: Float, iw: Float, ih: Float) {
+internal fun DrawScope.drawOutfit(
+    worn: List<Pair<PetItem, ImageBitmap?>>,
+    skin: Int,
+    left: Float,
+    iw: Float,
+    ih: Float,
+    behind: Boolean = false,
+    sad: Boolean = false,
+    stage: PetStage = PetStage.ADULT,
+) {
     for ((item, bmp) in worn) {
-        val spot = spotFor(item, skin)
+        if (petBehind(item) != behind) continue
+        val spot = mapSpot(spotFor(item, skin), skin, sad, stage)
         val w = spot.width * iw
-        val h = w * bmp.height / bmp.width
+        val h = if (bmp != null) w * bmp.height / bmp.width else w * item.aspect
         val cx = left + spot.cx * iw
-        val cy = spot.cy * ih
+        val cy = spot.cyW * iw
         val top = if (item.slot == 0) cy - h else cy - h / 2f
         rotate(spot.rotate, Offset(cx, cy)) {
-            drawImage(
-                bmp,
-                dstOffset = IntOffset((cx - w / 2f).toInt(), top.toInt()),
-                dstSize = IntSize(w.toInt(), h.toInt()),
-            )
+            if (bmp != null) {
+                drawImage(
+                    bmp,
+                    dstOffset = IntOffset((cx - w / 2f).toInt(), top.toInt()),
+                    dstSize = IntSize(w.toInt(), h.toInt()),
+                )
+            } else {
+                item.draw?.let { d -> translate(cx - w / 2f, top) { d(this, w, h) } }
+            }
         }
     }
 }
@@ -734,31 +950,51 @@ private fun Wardrobe(look: PetStore.Look, onToggle: (PetItem) -> Unit) {
             style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
             color = LdColors.colors.inkMuted,
         )
-        Row(
+        val all = petWardrobe
+        val perRow = (all.size + 1) / 2
+        Column(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            petItems.forEach { item ->
-                val worn = look.outfit.getOrNull(item.slot) == item.id
-                Box(
-                    Modifier
-                        .size(64.dp)
-                        .ldGlass(RoundedCornerShape(LdRadius.card))
-                        .border(
-                            if (worn) 3.dp else 0.dp,
-                            if (worn) LdColors.primary else Color.Transparent,
-                            RoundedCornerShape(LdRadius.card),
-                        )
-                        .clickable { onToggle(item) }
-                        .padding(8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    androidx.compose.foundation.Image(
-                        painter = androidx.compose.ui.res.painterResource(item.res),
-                        contentDescription = stringResource(item.label),
-                    )
+            all.chunked(perRow).forEach { rowItems ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rowItems.forEach { item ->
+                        val worn = look.outfit.getOrNull(item.slot) == item.id
+                        Box(
+                            Modifier
+                                .size(64.dp)
+                                .ldGlass(RoundedCornerShape(LdRadius.card))
+                                .border(
+                                    if (worn) 3.dp else 0.dp,
+                                    if (worn) LdColors.primary else Color.Transparent,
+                                    RoundedCornerShape(LdRadius.card),
+                                )
+                                .clickable { onToggle(item) }
+                                .padding(8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val draw = item.draw
+                            if (draw == null) {
+                                androidx.compose.foundation.Image(
+                                    painter = androidx.compose.ui.res.painterResource(item.res),
+                                    contentDescription = stringResource(item.label),
+                                )
+                            } else {
+                                val desc = stringResource(item.label)
+                                Canvas(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .semantics { contentDescription = desc },
+                                ) {
+                                    val w = minOf(size.width, size.height / item.aspect)
+                                    val h = w * item.aspect
+                                    translate((size.width - w) / 2f, (size.height - h) / 2f) { draw(this, w, h) }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

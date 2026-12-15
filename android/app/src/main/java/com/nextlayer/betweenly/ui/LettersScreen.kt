@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -79,8 +81,8 @@ fun LettersScreen(onBack: () -> Unit) {
         when {
             writing -> Writer(onDone = { writing = false })
             opened != null -> Reader(opened, if (opened.mine) me else partner)
-            letters.isEmpty() -> Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.letters_empty), style = MaterialTheme.typography.bodyLarge, color = LdColors.colors.inkMuted)
+            letters.isEmpty() -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.letters_empty), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.bodyLarge, color = LdColors.colors.inkMuted)
             }
             else -> LazyColumn(
                 Modifier.fillMaxSize(),
@@ -96,7 +98,7 @@ fun LettersScreen(onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().animateItem(),
                     ) {
                         Row(
-                            Modifier.padding(16.dp),
+                            Modifier.heightIn(min = 72.dp).padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
@@ -148,7 +150,7 @@ private fun Writer(onDone: () -> Unit) {
             onValueChange = { body = it.take(4000) },
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = LdColors.onGlass),
             cursorBrush = SolidColor(LdColors.onGlass),
-            modifier = Modifier.fillMaxWidth().size(width = 400.dp, height = 260.dp).ldGlass(RoundedCornerShape(LdRadius.card)).padding(16.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp).ldGlass(RoundedCornerShape(LdRadius.card)).padding(16.dp),
             decorationBox = { inner ->
                 if (body.isEmpty()) Text(stringResource(R.string.letters_body_hint), color = LdColors.onGlassMuted)
                 inner()
@@ -156,16 +158,21 @@ private fun Writer(onDone: () -> Unit) {
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.letters_opens_on), style = MaterialTheme.typography.bodyLarge, color = LdColors.colors.ink)
-            Text(
-                on.toString(),
+            Box(
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(50))
                     .background(Color(0x22808080))
                     .clickable { pickDate(context, on) { on = it } }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.titleSmall,
-                color = LdColors.primary,
-            )
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    on.toString(),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = LdColors.primary,
+                )
+            }
         }
         Text(stringResource(R.string.letters_note), style = MaterialTheme.typography.bodySmall, color = LdColors.colors.inkMuted)
         AccentPill(
@@ -177,7 +184,10 @@ private fun Writer(onDone: () -> Unit) {
                     onDone()
                 }
             },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = body.isNotBlank(),
         )
+        Spacer(Modifier.height(4.dp))
     }
 }
 

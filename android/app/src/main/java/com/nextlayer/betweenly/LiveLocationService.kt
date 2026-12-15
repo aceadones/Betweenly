@@ -195,6 +195,7 @@ class LiveLocationService : Service() {
 
     private fun onFix(loc: Location) {
         lastFix = loc
+        SpeedGuard.check(applicationContext, loc)
         val now = System.currentTimeMillis()
         if (!shouldSend(loc, now)) return
         lastLat = loc.latitude
@@ -203,12 +204,14 @@ class LiveLocationService : Service() {
         val lat = loc.latitude
         val lon = loc.longitude
         val acc = if (loc.hasAccuracy()) loc.accuracy else 0f
+        // Speed is added only when my partner turned the speed limit on for me.
+        val sp = if (SpeedGuard.myLimit(applicationContext) > 0 && loc.hasSpeed()) (loc.speed * 3.6f).toInt() else -1
         scope.launch {
             val (bat, chg) = readBattery(this@LiveLocationService)
             // DATA-FLOW: live latitude, longitude, accuracy and battery, encrypted "loc", to my partner. No wake ping.
             val sent = Outbox.send(
                 applicationContext,
-                Msg.loc(lat, lon, acc, bat, chg, System.currentTimeMillis(), live = true),
+                Msg.loc(lat, lon, acc, bat, chg, System.currentTimeMillis(), live = true, sp = sp),
                 wake = false,
             )
             if (sent) BatteryUpdates.markSent(applicationContext, bat, chg)

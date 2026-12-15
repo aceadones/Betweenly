@@ -25,12 +25,13 @@ object DrawInbound {
             if (json.optString("op") == "newpage") {
                 val page = json.optInt("page", 0)
                 if (page !in 1..1_000_000) return
+                val bd = json.optInt("bd", 0).coerceIn(0, DrawStore.BOARDS - 1)
                 val app = context.applicationContext
                 val generation = Store.generation()
                 AppScope.scope.launch {
                     try {
                         if (!Store.isPaired(app) || Store.generation() != generation) return@launch
-                        if (DrawStore.applyRemoteNewPage(app, page, generation)) {
+                        if (DrawStore.applyRemoteNewPage(app, page, generation, bd)) {
                             DrawingWidget.updateAll(app)
                         }
                     } catch (e: CancellationException) {
@@ -47,6 +48,7 @@ object DrawInbound {
             val ts = json.optLong("ts", 0L)
             val layer = json.optString("layer")
             val page = if (json.has("page")) json.optInt("page", 0) else 0
+            val bd = json.optInt("bd", 0).coerceIn(0, DrawStore.BOARDS - 1)
             // Missing layer: a full drawing, composited as their layer on this page.
             val onShared = layer.isEmpty() || layer == "shared"
             val app = context.applicationContext
@@ -58,7 +60,7 @@ object DrawInbound {
                     // FileTransfer decrypts it with the key that arrived inside this sealed message.
                     // The relay stored only ciphertext, for 7 days. The key is not sent on this request.
                     val png = FileTransfer.download(app, fid, key) ?: return@launch
-                    if (DrawStore.saveIncoming(app, png, ts, page, onShared, generation)) {
+                    if (DrawStore.saveIncoming(app, png, ts, page, onShared, generation, bd)) {
                         DrawingWidget.updateAll(app)
                         // Local notice only. The text is "New drawing". No picture, no name.
                         // DATA-FLOW: nothing leaves the phone.
@@ -108,22 +110,24 @@ object DrawSend {
      * Sends only this phone's transparent layer for shared page [page].
      * The composite stays on the phone.
      */
-    suspend fun sendLayer(context: Context, png: ByteArray, page: Int): Boolean {
+    suspend fun sendLayer(context: Context, png: ByteArray, page: Int, board: Int = 0): Boolean {
         if (!DrawStore.isPng(png) || page !in 1..1_000_000) return false
         val uploaded = upload(context, png) ?: return false
         val json = base(uploaded.first, uploaded.second, png.size)
             .put("layer", "shared")
             .put("page", page)
+            .put("bd", board)
         return deliver(context, json)
     }
 
     /** Asks both phones to archive the current shared page and open [page]. No file. */
-    suspend fun sendNewPage(context: Context, page: Int): Boolean {
+    suspend fun sendNewPage(context: Context, page: Int, board: Int = 0): Boolean {
         if (page !in 1..1_000_000) return false
         val json = JSONObject()
             .put("t", "draw")
             .put("op", "newpage")
             .put("page", page)
+            .put("bd", board)
             .put("ts", System.currentTimeMillis())
         return deliver(context, json)
     }

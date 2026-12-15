@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Main widget card: blush to peach in light mode. -->
+    <color name="we_card_start">#F2FFEEF1</color>
+    <color name="we_card_end">#F2FFDCCB</color>
+</resources>

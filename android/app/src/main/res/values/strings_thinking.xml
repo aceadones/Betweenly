@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_thinking_name">Thinking of you</string>
+    <string name="widget_thinking_description">One tap sends a heartbeat to your partner</string>
+    <string name="thinking_title">Thinking of you</string>
+    <string name="thinking_hint">Tap to send a heartbeat</string>
+    <string name="thinking_sent">Sent at %1$s 💞</string>
+    <string name="thinking_got">%1$s · %2$s 💞</string>
+    <string name="thinking_partner">They</string>
+    <string name="thinking_toast_sent">Heartbeat sent 💞</string>
+    <string name="thinking_toast_failed">Couldn\'t send. Check your connection.</string>
+    <string name="thinking_toast_wait">Just sent. Give it a moment 💞</string>
+</resources>

@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -71,8 +73,32 @@ class VoiceSession(context: Context) {
     private var file: File? = null
     private var startedAt = 0L
     private val peaks = ArrayList<Int>(64)
+    private var pausedAt = 0L
+    private var pausedTotal = 0L
+
+    /** Pauses the recording. The paused time is not counted. Needs Android 7 or newer, which this app already requires. */
+    fun pause() {
+        if (pausedAt > 0L) return
+        try {
+            recorder?.pause()
+            pausedAt = System.currentTimeMillis()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun resume() {
+        if (pausedAt <= 0L) return
+        try {
+            recorder?.resume()
+            pausedTotal += System.currentTimeMillis() - pausedAt
+            pausedAt = 0L
+        } catch (_: Exception) {
+        }
+    }
 
     fun start(): Boolean {
+        pausedAt = 0L
+        pausedTotal = 0L
         releaseRecorder(keepFile = false)
         val dir = File(app.cacheDir, "voice")
         if (!dir.exists() && !dir.mkdirs()) return false
@@ -106,7 +132,9 @@ class VoiceSession(context: Context) {
 
     fun elapsed(): Int {
         if (startedAt <= 0L) return 0
-        return (System.currentTimeMillis() - startedAt).toInt().coerceIn(0, 5 * 60 * 1000)
+        val now = System.currentTimeMillis()
+        val paused = pausedTotal + if (pausedAt > 0L) now - pausedAt else 0L
+        return (now - startedAt - paused).toInt().coerceIn(0, 5 * 60 * 1000)
     }
 
     /** Latest bar heights, 0–15, for the live visualiser. Also stored for the sent note. */
@@ -359,33 +387,57 @@ fun WaveBars(
 }
 
 @Composable
-fun VoiceRecordBar(ms: Int, levels: List<Int>, cancel: Boolean, locked: Boolean, modifier: Modifier = Modifier) {
+fun VoiceRecordBar(
+    ms: Int,
+    levels: List<Int>,
+    cancel: Boolean,
+    locked: Boolean,
+    paused: Boolean = false,
+    onPause: () -> Unit = {},
+    onCancel: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     Row(
         modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (locked) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onCancel),
+                contentAlignment = Alignment.Center,
+            ) { LuIcon(Lu.Trash2, stringResource(R.string.chat_voice_delete), tint = LdColors.onGlass, size = 22.dp) }
+        }
         Text(
             voiceClock(ms),
+            modifier = Modifier.padding(start = 6.dp),
             color = if (cancel) Color(0xFFFFB4AB) else LdColors.onGlass,
             style = MaterialTheme.typography.labelLarge,
         )
         WaveBars(
-            levels,
+            if (paused) emptyList() else levels,
             progress = 0f,
             color = LdColors.onGlass,
             modifier = Modifier.weight(1f).height(28.dp).padding(horizontal = 8.dp),
         )
-        Text(
-            stringResource(
-                when {
-                    cancel -> R.string.chat_voice_release
-                    locked -> R.string.chat_voice_stop
-                    else -> R.string.chat_voice_slide
-                },
-            ),
-            color = if (cancel) Color(0xFFFFB4AB) else LdColors.onGlassMuted,
-            style = MaterialTheme.typography.labelMedium,
-        )
+        if (locked) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onPause),
+                contentAlignment = Alignment.Center,
+            ) {
+                LuIcon(
+                    if (paused) Lu.Mic else Lu.Pause,
+                    stringResource(if (paused) R.string.chat_voice_resume else R.string.chat_voice_pause),
+                    tint = LdColors.onGlass,
+                    size = 22.dp,
+                )
+            }
+        } else {
+            Text(
+                stringResource(if (cancel) R.string.chat_voice_release else R.string.chat_voice_slide),
+                color = if (cancel) Color(0xFFFFB4AB) else LdColors.onGlassMuted,
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
     }
 }
 

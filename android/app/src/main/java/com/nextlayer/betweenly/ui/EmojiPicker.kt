@@ -209,7 +209,7 @@ private fun EmojiStrip(emojis: List<String>, onPick: (String) -> Unit) {
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(emoji, style = MaterialTheme.typography.titleLarge)
+                EmojiText(emoji, style = MaterialTheme.typography.titleLarge)
             }
         }
     }

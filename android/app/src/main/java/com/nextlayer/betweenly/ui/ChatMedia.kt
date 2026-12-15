@@ -54,8 +54,8 @@ sealed class ReadBytes {
  * DATA-FLOW: reads local bytes only. Nothing is uploaded here.
  */
 object ChatMedia {
-    const val MAX_EDGE = 2048
-    const val JPEG_QUALITY = 85
+    const val MAX_EDGE = 3072
+    const val JPEG_QUALITY = 88
     const val MAX_BYTES = 20 * 1024 * 1024
     private const val THUMB_MAX = 8 * 1024
     private const val TINY_BYTES = 300 * 1024
@@ -537,6 +537,21 @@ object ChatMedia {
     }
 
     private fun thumbBase64(src: Bitmap): String {
+        // A picture with a see-through background (a sticker) keeps it: a JPEG preview would turn it black.
+        if (src.hasAlpha()) {
+            var e = min(160, max(src.width, src.height)).coerceAtLeast(1)
+            while (e >= 48) {
+                val scaled = if (max(src.width, src.height) <= e) src else scaleDown(src, e)
+                try {
+                    val out = java.io.ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    if (out.size() <= THUMB_MAX) return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                } finally {
+                    if (scaled !== src && !scaled.isRecycled) scaled.recycle()
+                }
+                e = e * 3 / 4
+            }
+        }
         var edge = min(240, max(src.width, src.height)).coerceAtLeast(1)
         var guard = 0
         while (guard < 5) {

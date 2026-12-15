@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="12dp">
+    <ImageView
+        android:id="@+id/cd_img"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:contentDescription="@null"
+        android:scaleType="fitCenter" />
+    <TextView
+        android:id="@+id/cd_unit"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-medium"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="#FF6B87"
+        android:textSize="11sp"
+        android:textAllCaps="true"
+        android:letterSpacing="0.22"
+        android:shadowColor="#55000000" android:shadowDy="1" android:shadowRadius="4"
+        android:layout_marginTop="4dp" />
+    <TextView
+        android:id="@+id/cd_cap"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-light"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="#CCFFFFFF"
+        android:textSize="10sp"
+        android:shadowColor="#55000000" android:shadowDy="1" android:shadowRadius="4"
+        android:layout_marginTop="1dp" />
+</LinearLayout>

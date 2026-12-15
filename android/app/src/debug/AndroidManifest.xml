@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: opens one screen without pairing, for checking layouts on an emulator. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".DebugScreenActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Betweenly" />
+    </application>
+</manifest>

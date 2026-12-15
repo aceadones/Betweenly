@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.animation.core.animateFloat
@@ -213,6 +214,7 @@ fun ChatBubble(
     onRetryDownload: () -> Unit,
     onToggleReaction: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onDoubleTap: () -> Unit = {},
     quoted: ChatMessage? = null,
     quoteMissing: Boolean = false,
     onOpenQuote: () -> Unit = {},
@@ -233,6 +235,9 @@ fun ChatBubble(
     val visual = type == "att" && (kind == "photo" || kind == "video" || kind == "gif")
     val plainSticker = type == "att" && kind == "sticker" && !hasQuote
     val badges = if (type == "gone" || type == "note") emptyList() else ChatReactions.badges(message.json)
+    val spec = rememberBubbleSpec(message.outgoing)
+    val rawText = message.json.optString("text")
+    val emojiOnly = remember(rawText, type, hasQuote) { type == "chat" && !hasQuote && isEmojiOnly(rawText) }
     val arrange = if (message.outgoing) Arrangement.End else Arrangement.Start
     val rowHolder = remember(message.id) { arrayOf(Rect.Zero) }
     val bubbleHolder = remember(message.id) { arrayOf(Rect.Zero) }
@@ -247,6 +252,7 @@ fun ChatBubble(
             .fillMaxWidth()
             .onGloballyPositioned { rowHolder[0] = it.boundsInWindow() }
             .graphicsLayer { translationX = shift.value }
+            .then(if (lit || type == "gone" || type == "note") Modifier else Modifier.doubleTapObserver(onDoubleTap))
             .then(
                 if (lit || type == "gone" || type == "note") {
                     Modifier
@@ -301,13 +307,28 @@ fun ChatBubble(
                     onRetry = onRetryDownload,
                     onPosition = { bubbleHolder[0] = it },
                 )
+            } else if (type == "chat" && !hasQuote && inviteKind(message.json) == "meet") {
+                MeetSticker(
+                    message = message,
+                    lit = lit,
+                    onOpen = { onOpenLink(message.json.optString("meet")) },
+                    onLongPress = { onLongPress(rowHolder[0], bubbleHolder[0]) },
+                    onPosition = { bubbleHolder[0] = it },
+                )
+            } else if (emojiOnly) {
+                EmojiBody(
+                    message = message,
+                    text = rawText.trim(),
+                    lit = lit,
+                    onLongPress = { onLongPress(rowHolder[0], bubbleHolder[0]) },
+                    onPosition = { bubbleHolder[0] = it },
+                )
             } else {
-                val shape = ChatTheme.bubble
                 Box(
                     Modifier
                         .widthIn(max = 300.dp)
                         .onGloballyPositioned { bubbleHolder[0] = it.boundsInWindow() }
-                        .bubblePlate(message.outgoing, shape, lit),
+                        .bubblePlate(spec, lit),
                 ) {
                     Column(
                         Modifier
@@ -327,7 +348,11 @@ fun ChatBubble(
                             )
                         }
                         when (type) {
-                            "link" -> LinkBody(message, { onLongPress(rowHolder[0], bubbleHolder[0]) }, onOpenLink)
+                            "link" -> if (com.nextlayer.betweenly.Reels.kindOf(message.json) != null) {
+                                ReelBody(message, { onLongPress(rowHolder[0], bubbleHolder[0]) }, onOpenLink)
+                            } else {
+                                LinkBody(message, { onLongPress(rowHolder[0], bubbleHolder[0]) }, onOpenLink)
+                            }
                             "att" -> AttBody(
                                 message, ready, downloadFailed, progress,
                                 onLongPress = { onLongPress(rowHolder[0], bubbleHolder[0]) },
@@ -336,7 +361,11 @@ fun ChatBubble(
                                 onRetryDownload = onRetryDownload,
                                 insetMedia = false,
                             )
-                            else -> TextBody(message)
+                            else -> if (inviteKind(message.json) != null) {
+                                InviteBody(message, { onLongPress(rowHolder[0], bubbleHolder[0]) }, onOpenLink)
+                            } else {
+                                TextBody(message)
+                            }
                         }
                         Meta(message, Modifier.align(Alignment.End))
                     }
@@ -346,6 +375,8 @@ fun ChatBubble(
                 if (badges.isNotEmpty() && type != "gone") {
                     ReactionBadges(
                         badges = badges,
+                        theirs = message.json.optString("rx").trim(),
+                        mine = message.json.optString("mx").trim(),
                         outgoing = message.outgoing,
                         onToggle = onToggleReaction,
                         modifier = Modifier
@@ -384,14 +415,14 @@ private fun VisualBubble(
     val wide = kind != "gif" || hasCaption || hasQuote
     val bubbleWidth = if (kind == "gif") ChatTheme.photoMax * 0.75f else if (wide) ChatTheme.photoMax else ChatTheme.stickerMax
     val maxHeight = if (kind == "video") 300.dp else if (kind == "gif") 300.dp else 440.dp
-    val shape = ChatTheme.bubble
+    val spec = rememberBubbleSpec(message.outgoing)
     val mime = message.json.optString("mime")
     val animate = kind == "gif" || mime == "image/gif" || mime == "image/webp"
     Column(
         Modifier
             .width(bubbleWidth)
             .onGloballyPositioned { onPosition(it.boundsInWindow()) }
-            .bubblePlate(message.outgoing, shape, lit),
+            .bubblePlate(spec, lit, media = true),
     ) {
         if (hasQuote) {
             QuoteCard(
@@ -508,7 +539,7 @@ private fun QuotedSticker(
         Modifier
             .width(ChatTheme.stickerMax + 16.dp)
             .onGloballyPositioned { onPosition(it.boundsInWindow()) }
-            .bubblePlate(message.outgoing, ChatTheme.bubble, lit)
+            .bubblePlate(rememberBubbleSpec(message.outgoing), lit, media = true)
             .padding(6.dp),
     ) {
         QuoteCard(
@@ -532,6 +563,74 @@ private fun QuotedSticker(
             DownloadOverlay(ready, downloadFailed, progress, onRetry, Modifier.align(Alignment.Center))
         }
         Meta(message, Modifier.align(Alignment.End).padding(top = 2.dp))
+    }
+}
+
+/** One to three emoji and nothing else: no bubble, a bigger glyph, time and ticks in a small dark chip under it. */
+@Composable
+private fun EmojiBody(
+    message: ChatMessage,
+    text: String,
+    lit: Boolean,
+    onLongPress: () -> Unit,
+    onPosition: (Rect) -> Unit,
+) {
+    val base = MaterialTheme.typography.bodyLarge
+    val size = base.fontSize * 2.0f
+    val mine = message.outgoing
+    Column(
+        Modifier
+            .onGloballyPositioned { onPosition(it.boundsInWindow()) }
+            .then(if (lit) Modifier.border(2.dp, LdColors.white, RoundedCornerShape(16.dp)) else Modifier)
+            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+    ) {
+        EmojiText(text, style = base.copy(fontSize = size, lineHeight = size * 1.25f))
+        Box(
+            Modifier
+                .padding(top = 2.dp)
+                .background(Color.Black.copy(alpha = 0.36f), ChatTheme.chip)
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+        ) {
+            Meta(message, Modifier, onImage = true)
+        }
+    }
+}
+
+/**
+ * "Can we Google Meet?" as a sticker, with no bubble. Tapping it opens the Meet link the sender saved.
+ * The picture ships inside the app, so sending it costs only the tiny text message.
+ */
+@Composable
+private fun MeetSticker(
+    message: ChatMessage,
+    lit: Boolean,
+    onOpen: () -> Unit,
+    onLongPress: () -> Unit,
+    onPosition: (Rect) -> Unit,
+) {
+    Column(
+        Modifier
+            .onGloballyPositioned { onPosition(it.boundsInWindow()) }
+            .then(if (lit) Modifier.border(2.dp, LdColors.white, RoundedCornerShape(16.dp)) else Modifier)
+            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalAlignment = if (message.outgoing) Alignment.End else Alignment.Start,
+    ) {
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(R.drawable.meet_sticker),
+            contentDescription = stringResource(R.string.meet_text),
+            modifier = Modifier.width(190.dp),
+        )
+        Box(
+            Modifier
+                .padding(top = 2.dp)
+                .background(Color.Black.copy(alpha = 0.36f), ChatTheme.chip)
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+        ) {
+            Meta(message, Modifier, onImage = true)
+        }
     }
 }
 
@@ -559,14 +658,21 @@ private fun Tombstone(message: ChatMessage, holder: Array<Rect>, onLongPress: ()
     }
 }
 
+/**
+ * The small emoji badges on a bubble. A tap opens a glass card that lists who reacted:
+ * the partner first, then me. My own row removes my reaction when tapped.
+ */
 @Composable
 private fun ReactionBadges(
     badges: List<String>,
+    theirs: String,
+    mine: String,
     outgoing: Boolean,
     onToggle: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (badges.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
     val same = badges.size == 2 && badges[0] == badges[1]
     val step = if (same) 14.dp else 26.dp
     val badge = 26.dp
@@ -586,11 +692,98 @@ private fun ReactionBadges(
                     .clickable(
                         interactionSource = press,
                         indication = null,
-                        onClick = { onToggle(emoji) },
+                        onClick = { open = true },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(emoji, fontSize = 13.sp)
+                EmojiText(emoji, fontSize = 13.sp)
+            }
+        }
+        if (open) {
+            ReactorsPopup(
+                theirs = theirs,
+                mine = mine,
+                outgoing = outgoing,
+                onDismiss = { open = false },
+                onRemoveMine = {
+                    open = false
+                    onToggle(mine)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReactorsPopup(
+    theirs: String,
+    mine: String,
+    outgoing: Boolean,
+    onDismiss: () -> Unit,
+    onRemoveMine: () -> Unit,
+) {
+    val context = LocalContext.current
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.roundToPx() }
+    val provider = remember(gap, outgoing) {
+        object : androidx.compose.ui.window.PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: androidx.compose.ui.unit.IntRect,
+                windowSize: androidx.compose.ui.unit.IntSize,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                popupContentSize: androidx.compose.ui.unit.IntSize,
+            ): androidx.compose.ui.unit.IntOffset {
+                val x = if (outgoing) anchorBounds.right - popupContentSize.width else anchorBounds.left
+                val above = anchorBounds.top - popupContentSize.height - gap
+                val y = if (above >= gap) above else anchorBounds.bottom + gap
+                val maxX = (windowSize.width - popupContentSize.width - gap).coerceAtLeast(0)
+                val maxY = (windowSize.height - popupContentSize.height - gap).coerceAtLeast(0)
+                return androidx.compose.ui.unit.IntOffset(x.coerceIn(gap, maxX.coerceAtLeast(gap)), y.coerceIn(0, maxY))
+            }
+        }
+    }
+    val partner = Store.partnerName(context).ifBlank { stringResource(R.string.partner_fallback) }
+    androidx.compose.ui.window.Popup(
+        popupPositionProvider = provider,
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.PopupProperties(focusable = true, clippingEnabled = false),
+    ) {
+        Column(
+            Modifier
+                .widthIn(min = 160.dp, max = 260.dp)
+                .darkGlass(RoundedCornerShape(16.dp))
+                .padding(vertical = 6.dp),
+        ) {
+            if (theirs.isNotEmpty()) {
+                ReactorRow(emoji = theirs, name = partner, hint = null, onClick = null)
+            }
+            if (mine.isNotEmpty()) {
+                ReactorRow(
+                    emoji = mine,
+                    name = stringResource(R.string.you),
+                    hint = stringResource(R.string.chat_reaction_remove),
+                    onClick = onRemoveMine,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReactorRow(emoji: String, name: String, hint: String?, onClick: (() -> Unit)?) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        EmojiText(emoji, fontSize = 20.sp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge, color = LdColors.onGlass, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (hint != null) {
+                Text(hint, style = MaterialTheme.typography.labelSmall, color = LdColors.onGlassMuted)
             }
         }
     }
@@ -598,7 +791,7 @@ private fun ReactionBadges(
 
 @Composable
 private fun TextBody(message: ChatMessage) {
-    Text(
+    EmojiText(
         message.json.optString("text"),
         color = if (message.outgoing) ChatTheme.onMine() else ChatTheme.onTheirs(),
         style = MaterialTheme.typography.bodyLarge,
@@ -814,11 +1007,23 @@ private fun BareImage(
                 .then(if (lit) Modifier.border(2.dp, LdColors.white, RoundedCornerShape(2.dp)) else Modifier)
                 .combinedClickable(onClick = onOpen, onLongClick = onLongPress),
         ) {
+            // Small stickers and GIFs are scaled up so the longest side is at least stickerMin (and at most stickerMax).
+            val sw = message.json.optInt("w")
+            val sh = message.json.optInt("h")
+            val density = androidx.compose.ui.platform.LocalDensity.current.density
+            val longest = if (sw > 0 && sh > 0) maxOf(sw, sh) / density else ChatTheme.stickerMax.value * 0.8f
+            val edge = longest.coerceIn(ChatTheme.stickerMin.value, ChatTheme.stickerMax.value)
+            val shown = if (sw > 0 && sh > 0) {
+                if (sw >= sh) androidx.compose.ui.unit.DpSize(edge.dp, (edge * sh / sw).dp)
+                else androidx.compose.ui.unit.DpSize((edge * sw / sh).dp, edge.dp)
+            } else {
+                androidx.compose.ui.unit.DpSize(edge.dp, edge.dp)
+            }
             MediaVisual(
                 message,
                 ready,
                 animate,
-                Modifier.widthIn(max = ChatTheme.stickerMax).heightIn(max = ChatTheme.stickerMax),
+                Modifier.size(shown),
                 desc,
                 corners = RoundedCornerShape(0.dp),
             )
@@ -968,7 +1173,7 @@ private fun StillBytes(
 }
 
 @Composable
-private fun ThumbImage(b64: String, modifier: Modifier, desc: String, scale: ContentScale = ContentScale.Fit) {
+internal fun ThumbImage(b64: String, modifier: Modifier, desc: String, scale: ContentScale = ContentScale.Fit) {
     var bitmap by remember(b64) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(b64) {
         bitmap = withContext(Dispatchers.IO) {
@@ -1039,8 +1244,10 @@ private fun AnimBytes(id: String, bytes: ByteArray, desc: String, modifier: Modi
 }
 
 /**
- * WhatsApp-style quote. Darker on glass bubbles, lighter on a solid accent bubble.
- * A 3dp accent bar sits on the left. Media quotes show a label and a small thumb.
+ * WhatsApp-style quote inside a bubble. Every colour comes from the bubble that holds it:
+ * the box is the plate darkened (for light text) or lightened (for dark text), and the text
+ * uses the bubble's own ink, so the quote reads on any style and any colour. A 3dp bar sits
+ * on the left. Media quotes show a label and a small thumb.
  */
 @Composable
 fun QuoteCard(
@@ -1052,18 +1259,16 @@ fun QuoteCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val look = rememberBubbleLook()
-    val lighter = outgoing && !look.mineGlass
-    val fill = if (lighter) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.28f)
+    val spec = rememberBubbleSpec(outgoing)
     val bar = 3.dp
     val you = stringResource(R.string.you)
     val partner = Store.partnerName(context).ifBlank { stringResource(R.string.partner_fallback) }
     Row(
         modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(fill)
+            .background(spec.quoteFill)
             .drawBehind {
-                drawRect(color = LdColors.primary, size = androidx.compose.ui.geometry.Size(bar.toPx(), size.height))
+                drawRect(color = spec.quoteBar, size = androidx.compose.ui.geometry.Size(bar.toPx(), size.height))
             }
             .then(
                 if (onClick != null) {
@@ -1079,16 +1284,16 @@ fun QuoteCard(
             if (!missing && quoted != null) {
                 Text(
                     if (quoted.outgoing) you else partner,
-                    color = LdColors.primary,
-                    style = MaterialTheme.typography.labelMedium,
+                    color = spec.ink,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                QuoteBody(quoted)
+                QuoteBody(quoted, spec.meta)
             } else {
                 Text(
                     stringResource(R.string.chat_reply_gone),
-                    color = ChatTheme.meta(outgoing),
+                    color = spec.meta,
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1116,7 +1321,7 @@ fun QuoteCard(
                 LuIcon(
                     Lu.X,
                     contentDescription = stringResource(R.string.chat_reply_cancel),
-                    tint = LdColors.onGlass,
+                    tint = spec.ink,
                     size = 18.dp,
                 )
             }
@@ -1124,7 +1329,7 @@ fun QuoteCard(
     }
 }
 
-private fun quoteThumbKind(message: ChatMessage): String? {
+internal fun quoteThumbKind(message: ChatMessage): String? {
     if (message.json.optString("t") != "att") return null
     return when (message.json.optString("kind")) {
         "photo", "video", "gif", "sticker" -> message.json.optString("kind")
@@ -1133,9 +1338,8 @@ private fun quoteThumbKind(message: ChatMessage): String? {
 }
 
 @Composable
-private fun QuoteBody(message: ChatMessage) {
+private fun QuoteBody(message: ChatMessage, ink: Color) {
     val type = message.json.optString("t")
-    val ink = ChatTheme.meta(message.outgoing)
     if (type == "gone") {
         Text(
             stringResource(R.string.chat_deleted_them),
@@ -1188,7 +1392,7 @@ private fun QuoteLabel(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 }
 
 @Composable
-private fun QuoteThumb(message: ChatMessage) {
+internal fun QuoteThumb(message: ChatMessage) {
     val b64 = message.json.optString("thumb")
     var bitmap by remember(message.id, b64) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(message.id, b64) {
@@ -1222,28 +1426,13 @@ private fun QuoteThumb(message: ChatMessage) {
     }
 }
 
-@Composable
-private fun Modifier.bubblePlate(outgoing: Boolean, shape: Shape, lit: Boolean): Modifier {
-    val look = rememberBubbleLook()
-    val glass = if (outgoing) look.mineGlass else look.theirsGlass
-    val custom = if (outgoing) look.mine != 0 else look.theirs != 0
-    val paint = if (outgoing) look.minePaint() else look.theirsPaint()
-    val plate = when {
-        outgoing && !glass && !custom -> this.clip(shape).background(LdColors.mineBrush())
-        !outgoing && glass && !custom -> this.darkGlass(shape)
-        glass -> this.darkGlass(shape, fill = paint.copy(alpha = 0.94f))
-        else -> this.clip(shape).background(paint)
-    }
-    return if (lit) plate.border(2.dp, LdColors.white, shape) else plate
-}
-
 /** Two of these sit on the theme preview so a color change is visible immediately. */
 @Composable
 fun ChatSampleBubble(text: String, outgoing: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier
             .widthIn(max = 260.dp)
-            .bubblePlate(outgoing, ChatTheme.bubble, lit = false)
+            .bubblePlate(rememberBubbleSpec(outgoing), lit = false)
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Text(text, color = ChatTheme.ink(outgoing), style = MaterialTheme.typography.bodyLarge)
@@ -1336,7 +1525,7 @@ fun TypingBubble() {
     Row(
         Modifier
             .padding(top = 6.dp)
-            .bubblePlate(false, ChatTheme.bubble, false)
+            .bubblePlate(rememberBubbleSpec(false), false)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1398,5 +1587,33 @@ private fun DoubleTick(tint: Color, description: String, count: Int = 2) {
         }
         check(0f)
         if (count == 2) check(unit * 0.38f)
+    }
+}
+
+/**
+ * Calls [onDouble] on two quick taps close together. It watches the touches first and consumes
+ * nothing, so a bubble's own tap, long press and swipe-to-reply keep working.
+ */
+private fun Modifier.doubleTapObserver(onDouble: () -> Unit): Modifier = pointerInput(Unit) {
+    var lastUp = 0L
+    var lastPos = androidx.compose.ui.geometry.Offset.Zero
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+        var tap = false
+        while (true) {
+            val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+            if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+            if (!c.pressed) { tap = true; break }
+        }
+        if (!tap) { lastUp = 0L; return@awaitEachGesture }
+        val now = System.currentTimeMillis()
+        if (now - lastUp < 300L && (down.position - lastPos).getDistance() < 120f) {
+            lastUp = 0L
+            onDouble()
+        } else {
+            lastUp = now
+            lastPos = down.position
+        }
     }
 }

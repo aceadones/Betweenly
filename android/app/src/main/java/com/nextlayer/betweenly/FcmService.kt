@@ -39,6 +39,8 @@ class FcmService : FirebaseMessagingService() {
         runBlocking {
             withTimeoutOrNull(18_000) {
                 Inbox.process(this@FcmService)
+                // Send the "delivered" receipts before this process can be frozen again.
+                com.nextlayer.betweenly.ui.ChatController.flushDeliveredNow(this@FcmService)
             }
         }
     }

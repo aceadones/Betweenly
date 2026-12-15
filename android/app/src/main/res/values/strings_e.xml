@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="we_cd_big">Big number</string>
+    <string name="we_cd_ring">Ring</string>
+    <string name="we_cd_tiles">Tiles</string>
+    <string name="we_cd_minimal">Minimal</string>
+    <string name="we_cd_poster">Poster</string>
+    <string name="we_cd_heart">Heart</string>
+    <string name="we_t_big">Big digital</string>
+    <string name="we_t_stack">Stack</string>
+    <string name="we_t_dual">Dual</string>
+    <string name="we_t_serif">Serif</string>
+    <string name="we_t_pill">Pill</string>
+    <string name="we_t_bold">Bold</string>
+    <string name="we_bg_rose">Rose</string>
+    <string name="we_bg_blush">Blush</string>
+    <string name="we_hours">hours</string>
+    <string name="we_same_time">Same time</string>
+    <string name="we_preview">Preview</string>
+    <string name="we_title">Customize widget</string>
+    <string name="we_save">Save widget</string>
+    <string name="we_bg_lavender">Lavender</string>
+    <string name="we_bg_mint">Mint</string>
+    <string name="we_bg_sunset">Sunset</string>
+    <string name="we_bg_night">Night</string>
+    <string name="we_bg_cream">Cream</string>
+    <string name="we_accent">Accent colour</string>
+    <string name="we_accent_auto">Auto</string>
+    <string name="draw_soft">Blur</string>
+</resources>

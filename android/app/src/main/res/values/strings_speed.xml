@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notif_speed">Going %1$s km/h, over the limit you set</string>
+    <string name="speed_limit_title">Alert me when they go faster than (km/h)</string>
+    <string name="speed_limit_off">Off</string>
+    <string name="speed_live">Going %1$d km/h now</string>
+    <string name="speed_not_sent">Not sent yet. It will retry when you open the app.</string>
+    <string name="channel_speed">Speed alerts</string>
+    <string name="notif_channel_speed_desc">A silent notice when your partner goes over the speed limit you set.</string>
+    <string name="notif_speed_ask">Asked for a speed alert. Open Track to allow or decline.</string>
+    <string name="speed_ask">%1$s asked to get an alert when you go over %2$d km/h. Nothing is measured or sent unless you allow it.</string>
+    <string name="speed_allow">Allow</string>
+    <string name="speed_decline">Decline</string>
+    <string name="speed_on_me">%1$s gets an alert if you stay over %2$d km/h while you share live location.</string>
+    <string name="speed_turn_off">Turn off</string>
+    <string name="speed_waiting">Waiting for them to allow it.</string>
+    <string name="speed_declined">They declined the speed alert.</string>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Main widget card: rose to plum in dark mode. -->
+    <color name="we_card_start">#F2A82853</color>
+    <color name="we_card_end">#F23F1535</color>
+</resources>

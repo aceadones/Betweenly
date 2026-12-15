@@ -29,22 +29,39 @@ class BetweenlyWidget : AppWidgetProvider() {
         updateAll(context)
     }
 
+    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: android.os.Bundle) {
+        updateAll(context)
+    }
+
     companion object {
+        /** Redraws on the widget thread, never on the caller's. */
         fun updateAll(context: Context) {
+            val app = context.applicationContext
+            WidgetWork.post { updateNow(app) }
+        }
+
+        private fun updateNow(context: Context) {
             try {
                 val app = context.applicationContext
                 val manager = AppWidgetManager.getInstance(app)
                 val ids = manager.getAppWidgetIds(ComponentName(app, BetweenlyWidget::class.java))
                 if (ids.isEmpty()) return
-                val views = render(app)
-                for (id in ids) manager.updateAppWidget(id, views)
+                for (id in ids) {
+                    val views = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        // Android 12+: a row of four below 100 dp tall, the 2x2 grid otherwise.
+                        RemoteViews(WEnv.classes.associateWith { render(app, it.height < 100f) })
+                    } else {
+                        render(app, WEnv.fromOptions(manager, id).short)
+                    }
+                    manager.updateAppWidget(id, views)
+                }
             } catch (_: Exception) {
                 // The launcher was busy. The next store change tries again.
             }
         }
 
-        private fun render(context: Context): RemoteViews {
-            val views = RemoteViews(context.packageName, R.layout.widget)
+        private fun render(context: Context, row: Boolean): RemoteViews {
+            val views = RemoteViews(context.packageName, if (row) R.layout.widget_row else R.layout.widget)
             val live = Store.liveOn(context)
             views.setImageViewResource(R.id.widget_track, R.drawable.ic_widget_location)
             views.setImageViewResource(R.id.widget_ring, R.drawable.ic_widget_bell)

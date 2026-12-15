@@ -76,6 +76,9 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import com.nextlayer.betweenly.AppScope
+import com.nextlayer.betweenly.BatteryUpdates
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -167,8 +170,8 @@ fun HomeScreen(onTrack: () -> Unit) {
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             offer?.let { UpdateBanner(it, Modifier.appear(0)) }
             MapPreview(
@@ -184,15 +187,10 @@ fun HomeScreen(onTrack: () -> Unit) {
                 modifier = Modifier.appear(0),
             )
             if (lat != null && lon != null) {
-                PartnerMapActions(
-                    latitude = lat,
-                    longitude = lon,
-                    name = name,
-                    modifier = Modifier.fillMaxWidth().appear(0),
-                )
+                MapActions(lat, lon, name, Modifier.fillMaxWidth().appear(0))
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.appear(1).height(IntrinsicSize.Max),
             ) {
                 MiniStat(
@@ -200,6 +198,10 @@ fun HomeScreen(onTrack: () -> Unit) {
                     value = batteryText,
                     detail = batteryAge,
                     valueColor = if (batteryStale) LdColors.onGlassMuted else LdColors.onGlass,
+                    onClick = {
+                        // A silent nudge: asks my partner's phone to send its battery now. No notification there.
+                        AppScope.scope.launch { BatteryUpdates.requestFromPartner(context) }
+                    },
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     leading = {
                         BatteryRing(
@@ -230,7 +232,7 @@ fun HomeScreen(onTrack: () -> Unit) {
             val ringing = ring is RingState.Ringing
             val stopping = ring is RingState.Stopping
             val starting = ring is RingState.Starting
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.appear(2)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.appear(2)) {
                 ActionTile(
                     label = stringResource(R.string.home_ping),
                     icon = if (pingOn) Lu.Check else Lu.Bell,
@@ -264,11 +266,78 @@ fun HomeScreen(onTrack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
             }
-            GlassGroup(Modifier.appear(3)) {
-                ShareToggles(snackbar)
+            SettingsSection(stringResource(R.string.home_sharing_section), Modifier.appear(3)) {
+                ShareRows(snackbar)
             }
         }
     }
+}
+
+/** Open and Directions side by side, hint 8dp under them. */
+@Composable
+private fun MapActions(lat: Double, lon: Double, name: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LdButton(
+                text = stringResource(R.string.map_open_google),
+                onClick = { PartnerMaps.open(context, lat, lon, name) },
+                modifier = Modifier.weight(1f),
+                style = LdButtonStyle.Secondary,
+            )
+            LdButton(
+                text = stringResource(R.string.map_directions),
+                onClick = { PartnerMaps.directions(context, lat, lon, name) },
+                modifier = Modifier.weight(1f),
+                style = LdButtonStyle.Secondary,
+            )
+        }
+        Text(
+            stringResource(R.string.map_google_hint),
+            modifier = Modifier.padding(horizontal = 8.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = LdColors.colors.inkMuted,
+        )
+    }
+}
+
+/** The two sharing switches. Live needs sharing on. [LocationSharing] sends the encrypted messages. */
+@Composable
+private fun ShareRows(snackbar: SnackbarHostState) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val revision by Store.changes.collectAsState()
+    val share = remember(revision) { Store.shareOn(context) }
+    val live = remember(revision) { Store.liveOn(context) }
+    fun needPermission(on: Boolean) {
+        if (on && !LocationSharing.hasLocationPermission(context)) {
+            scope.launch { snackbar.showSnackbar(context.getString(R.string.location_permission_hint)) }
+        }
+    }
+    SettingsSwitchRow(
+        title = stringResource(R.string.share_switch),
+        checked = share,
+        icon = Lu.MapPin,
+        help = stringResource(R.string.share_help),
+        onCheckedChange = { on ->
+            needPermission(on)
+            // DATA-FLOW: sharing on or off, inside an encrypted "share" message, to my partner. See LocationSharing.setShare.
+            LocationSharing.setShare(context, on)
+        },
+    )
+    SettingsDivider()
+    SettingsSwitchRow(
+        title = stringResource(R.string.live_switch),
+        checked = live && share,
+        enabled = share,
+        icon = Lu.Radio,
+        help = stringResource(R.string.live_help),
+        onCheckedChange = { on ->
+            needPermission(on)
+            // DATA-FLOW: live on or off. Turning it on also shares location. Encrypted, to my partner. See LocationSharing.setLive.
+            LocationSharing.setLive(context, on)
+        },
+    )
 }
 
 @Composable
@@ -395,15 +464,17 @@ private fun MiniStat(
     detail: String? = null,
     valueColor: Color = LdColors.onGlass,
     leading: @Composable () -> Unit = {},
+    onClick: (() -> Unit)? = null,
 ) {
     CompositionLocalProvider(LocalOnGlass provides true) {
     Column(
         modifier
             .fillMaxHeight()
-            .heightIn(min = 76.dp)
+            .heightIn(min = 84.dp)
             .ldGlass(RoundedCornerShape(LdRadius.tile))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .then(if (onClick != null) Modifier.clip(RoundedCornerShape(LdRadius.tile)).clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             label,
@@ -453,7 +524,7 @@ private fun ActionTile(
     val shape = RoundedCornerShape(LdRadius.tile)
     val interaction = remember(label) { MutableInteractionSource() }
     val ink = if (filled) LdColors.white else tint
-    Box(modifier.height(80.dp)) {
+    Box(modifier.height(84.dp)) {
         if (glow) {
             val pulse = if (Motion.enabled) ringPulse() else 0.7f
             Box(
@@ -490,7 +561,7 @@ private fun ActionTile(
                     role = Role.Button,
                     onClick = onClick,
                 )
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

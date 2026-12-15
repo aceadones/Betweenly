@@ -115,7 +115,7 @@ fun PairScreen(onPaired: () -> Unit) {
                 onDiffer = {
                     val app = context.applicationContext
                     try {
-                        Store.unpair(app)
+                        Store.unpair(app, keepHistory = com.nextlayer.betweenly.Backup.relinking(app))
                     } catch (_: Exception) {
                         // The session should be gone. The screen still returns to the start.
                     }
@@ -176,6 +176,34 @@ private fun Choose(onShow: () -> Unit, onEnter: () -> Unit) {
             style = MaterialTheme.typography.bodyLarge,
             color = LdColors.colors.inkMuted,
         )
+        val relinkCtx = LocalContext.current
+        var relinking by remember { mutableStateOf(com.nextlayer.betweenly.Backup.relinking(relinkCtx)) }
+        if (relinking) {
+            Text(
+                stringResource(R.string.pair_relink_note),
+                modifier = Modifier.storyEnter(1),
+                style = MaterialTheme.typography.bodyMedium,
+                color = LdColors.colors.inkMuted,
+            )
+            androidx.compose.material3.TextButton(onClick = {
+                val app = relinkCtx.applicationContext
+                com.nextlayer.betweenly.Backup.setRelinking(app, false)
+                try {
+                    com.nextlayer.betweenly.ChatStore.wipe(app)
+                    com.nextlayer.betweenly.DrawStore.wipe(app)
+                    com.nextlayer.betweenly.PetStore.reset(app)
+                } catch (_: Exception) {
+                }
+                relinking = false
+            }) { Text(stringResource(R.string.pair_relink_erase)) }
+        } else {
+            Text(
+                stringResource(R.string.pair_restore_hint),
+                modifier = Modifier.storyEnter(1),
+                style = MaterialTheme.typography.bodySmall,
+                color = LdColors.colors.inkMuted,
+            )
+        }
         Spacer(Modifier.height(8.dp))
         ChoiceCard(
             title = stringResource(R.string.pair_show),

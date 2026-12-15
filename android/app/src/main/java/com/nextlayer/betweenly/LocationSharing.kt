@@ -325,6 +325,8 @@ class BootReceiver : BroadcastReceiver() {
         AppScope.scope.launch {
             try {
                 if (!Store.isPaired(app)) return@launch
+                PetReminder.schedule(app)
+                LoveRecap.scheduleNow(app)
                 BatteryUpdates.schedule(app)
                 if (!Store.shareOn(app)) return@launch
                 if (Store.liveOn(app)) {
@@ -403,6 +405,31 @@ internal object BatteryUpdates {
     fun markSent(context: Context, level: Int, charging: Boolean) {
         if (level !in 0..100) return
         Store.setSelfBattery(context.applicationContext, level, charging, System.currentTimeMillis())
+    }
+
+    @Volatile private var lastRequestAt = 0L
+    @Volatile private var lastAnswerAt = 0L
+
+    /**
+     * Tapping the battery card: ask my partner's phone to send its battery now. A silent wake with no
+     * notice there. At most once every 20 seconds.
+     * DATA-FLOW: `{"t":"batreq"}`, encrypted, to my partner, plus an empty wake ping. No content.
+     */
+    suspend fun requestFromPartner(context: Context) {
+        val app = context.applicationContext
+        if (!Store.isPaired(app)) return
+        val now = System.currentTimeMillis()
+        if (now - lastRequestAt < 20_000L) return
+        lastRequestAt = now
+        Outbox.send(app, org.json.JSONObject().put("t", "batreq"), wake = true)
+    }
+
+    /** My partner asked for my battery. Answers at most once every 30 seconds. */
+    suspend fun answerRequest(context: Context) {
+        val now = System.currentTimeMillis()
+        if (now - lastAnswerAt < 30_000L) return
+        lastAnswerAt = now
+        publish(context, force = true)
     }
 
     suspend fun publish(context: Context, level: Int? = null, charging: Boolean? = null, force: Boolean) {

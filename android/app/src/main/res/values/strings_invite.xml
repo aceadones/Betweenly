@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="invite_title">Play together</string>
+    <string name="invite_more">My saved drawings</string>
+    <string name="invite_play">Play</string>
+    <string name="invite_game_xo">X and O</string>
+    <string name="invite_game_dab">Dots and Boxes</string>
+    <string name="invite_game_c4">Connect Four</string>
+    <string name="invite_game_hang">Hangman</string>
+    <string name="invite_game_duel">Word Duel</string>
+    <string name="invite_game_wd">Daily Word</string>
+    <string name="invite_game_draw">Draw together</string>
+    <string name="invite_text">Let\'s play %1$s? 🎮</string>
+    <string name="invite_text_draw">Let\'s draw together? 🎨</string>
+    <string name="meet_tile">Meet</string>
+    <string name="meet_text">Can we Google Meet? 💕</string>
+    <string name="meet_join">Join</string>
+    <string name="meet_card_title">Meet</string>
+    <string name="meet_dialog_title">Your Meet link</string>
+    <string name="meet_dialog_hint">https://meet.google.com/…</string>
+    <string name="meet_dialog_help">Saved only on this phone. You can change it in Settings.</string>
+    <string name="meet_dialog_save">Save</string>
+    <string name="meet_dialog_cancel">Cancel</string>
+    <string name="meet_dialog_invalid">Enter a link that starts with https://</string>
+    <string name="meet_settings_section">Google Meet</string>
+    <string name="meet_settings_title">My Meet link</string>
+    <string name="meet_settings_none">Not set yet</string>
+    <string name="meet_settings_help">The "Can we Google Meet?" sticker opens this link when your partner taps it. Saved only on this phone.</string>
+</resources>

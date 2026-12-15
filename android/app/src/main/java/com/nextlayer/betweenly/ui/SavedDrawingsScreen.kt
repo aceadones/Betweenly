@@ -179,6 +179,9 @@ private fun SavedDrawingViewer(
     var missing by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
+    var commentsOpen by remember { mutableStateOf(false) }
+    val notesRev by com.nextlayer.betweenly.DrawNotes.changes.collectAsState()
+    val noteCount = remember(ts, notesRev) { com.nextlayer.betweenly.DrawNotes.count(context, "s$ts") }
     val title = remember(ts) {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(ts))
     }
@@ -226,6 +229,12 @@ private fun SavedDrawingViewer(
                     note?.let {
                         Text(it, style = MaterialTheme.typography.bodyMedium)
                     }
+                    LdButton(
+                        text = stringResource(R.string.draw_comments) + if (noteCount > 0) " ($noteCount)" else "",
+                        onClick = { commentsOpen = true },
+                        style = LdButtonStyle.Tertiary,
+                    )
+                    if (commentsOpen) DrawCommentsSheet("s$ts", onClose = { commentsOpen = false })
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
