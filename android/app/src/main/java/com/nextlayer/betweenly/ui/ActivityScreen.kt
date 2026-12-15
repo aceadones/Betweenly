@@ -374,47 +374,24 @@ fun GamesScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val view = LocalView.current
     val items = gameItems(onOpen)
     val pins by remember { ActivityPins.state(context) }.collectAsState()
-    FeatureScaffold(stringResource(R.string.act_sec_games), onBack) {
-        LazyColumn(
-            state = rememberMemoryListState("games"),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "hint") {
-                Text(
-                    stringResource(R.string.games_hint),
-                    modifier = Modifier.padding(horizontal = 6.dp),
-                    style = LdType.Caption,
-                    color = LdColors.colors.inkMuted,
-                )
-            }
-            items(items.chunked(2).size, key = { "row$it" }) { r ->
-                Row(Modifier.fillMaxWidth().height(212.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for (i in 0 until 2) {
-                        val item = items.getOrNull(r * 2 + i)
-                        if (item == null) {
-                            Spacer(Modifier.weight(1f))
-                        } else {
-                            BentoTile(
-                                title = item.title,
-                                subtitle = item.subtitle,
-                                large = true,
-                                index = 2 + r * 2 + i,
-                                onClick = item.onClick,
-                                onLong = {
-                                    view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                                    ActivityPins.toggle(context, item.id)
-                                },
-                                pinned = item.id in pins,
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
-                            ) { item.media() }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    GameLobby(
+        onBack = onBack,
+        tiles = items.map { item ->
+            LobbyTile(
+                id = item.id,
+                title = item.title,
+                subtitle = item.subtitle,
+                pinned = item.id in pins,
+                onClick = item.onClick,
+                onLong = {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    ActivityPins.toggle(context, item.id)
+                },
+                media = item.media,
+            )
+        },
+        listState = rememberMemoryListState("games"),
+    )
 }
 
 /** A 1 by 1 tile for the pinned rack. */

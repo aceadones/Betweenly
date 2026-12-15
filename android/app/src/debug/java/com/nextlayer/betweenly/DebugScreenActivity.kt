@@ -157,6 +157,8 @@ class DebugScreenActivity : ComponentActivity() {
 
     /** Seeds an incoming record from the "partner" so a game screen has something to show. Debug only. */
     private fun seedGame(which: String) {
+        // The emulator is not paired: a throwaway local session lets the shared records be stored. Debug only.
+        if (!Store.isPaired(this)) Store.setSession(this, ByteArray(Core.SESSION_LEN) { 7 })
         fun incoming(f: String, d: org.json.JSONObject, id: String = ChatStore.newId()) {
             val j = org.json.JSONObject().put("t", "sd").put("id", id).put("f", f)
                 .put("ts", System.currentTimeMillis()).put("d", d).put("del", 0)
