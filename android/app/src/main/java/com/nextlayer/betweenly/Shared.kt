@@ -82,6 +82,8 @@ object Shared {
             if (json.optInt("del") != 1) {
                 event = when (json.optString("f")) {
                     "cd" -> NotifEvent.CountdownNew
+                    // Draw and Guess: only a new round (the drawing record) is worth a notice, not a first guess.
+                    "dg" -> if (json.optJSONObject("d")?.optString("k") == "d") NotifEvent.DrawGuess else null
                     in GAME_FEATURES -> NotifEvent.GameStart
                     "letter" -> NotifEvent.Letter
                     else -> null
@@ -92,6 +94,8 @@ object Shared {
             if (json.optInt("del") != 1) {
                 event = when (json.optString("f")) {
                     "cd" -> NotifEvent.CountdownChanged
+                    // Strokes and tries stay quiet. Only a finished round (a winner field) is announced.
+                    "dg" -> if (json.optJSONObject("d")?.has("win") == true) NotifEvent.DrawGuess else null
                     in GAME_FEATURES -> NotifEvent.GameMove
                     else -> null
                 }
