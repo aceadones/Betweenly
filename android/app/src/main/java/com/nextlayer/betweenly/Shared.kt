@@ -79,6 +79,8 @@ object Shared {
                 event = when (json.optString("f")) {
                     "cd" -> NotifEvent.CountdownNew
                     "xo", "dab", "c4", "hang", "duel", "wd" -> NotifEvent.GameStart
+                    // Draw and Guess: only a new round (the drawing record) is worth a notice, not a first guess.
+                    "dg" -> if (json.optJSONObject("d")?.optString("k") == "d") NotifEvent.DrawGuess else null
                     "letter" -> NotifEvent.Letter
                     else -> null
                 }
@@ -89,6 +91,8 @@ object Shared {
                 event = when (json.optString("f")) {
                     "cd" -> NotifEvent.CountdownChanged
                     "xo", "dab", "c4", "hang", "duel", "wd" -> NotifEvent.GameMove
+                    // Strokes and tries stay quiet. Only a finished round (a winner field) is announced.
+                    "dg" -> if (json.optJSONObject("d")?.has("win") == true) NotifEvent.DrawGuess else null
                     else -> null
                 }
             }
@@ -96,7 +100,7 @@ object Shared {
         com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
         if (event != null) {
             val open = when (json.optString("f")) {
-                "xo", "dab", "c4", "hang", "duel", "wd", "letters", "countdown" -> json.optString("f").let { if (it == "cd") "countdown" else it }
+                "xo", "dab", "c4", "hang", "duel", "wd", "dg", "letters", "countdown" -> json.optString("f").let { if (it == "cd") "countdown" else it }
                 "letter" -> "letters"
                 "cd" -> "countdown"
                 else -> "activity"

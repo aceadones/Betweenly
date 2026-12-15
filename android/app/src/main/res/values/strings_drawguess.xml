@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dg_title">Draw &amp; Guess</string>
+    <string name="dg_card_sub">Sketch it, they guess</string>
+    <string name="dg_empty">Take turns. One of you draws a secret word, the other guesses it.</string>
+    <string name="dg_start">Start drawing</string>
+    <string name="dg_settings">Settings</string>
+    <string name="dg_close">Close</string>
+
+    <string name="dg_pick_title">Pick a word to draw</string>
+    <string name="dg_pick_hint">Only you can see it. Keep it secret!</string>
+    <string name="dg_pick_more">Other words</string>
+    <string name="dg_pick_cancel">Back</string>
+
+    <string name="dg_draw_this">Draw: %1$s</string>
+    <string name="dg_drawing_now">%1$s is drawing…</string>
+    <string name="dg_guessing_now">%1$s is guessing</string>
+    <string name="dg_guess_now">Guess what it is</string>
+    <string name="dg_tries_left">%1$d of %2$d tries left</string>
+    <string name="dg_wrong_title">Guesses</string>
+    <string name="dg_round_line">Round %1$d · guessed %2$d</string>
+
+    <string name="dg_you_got_it">You got it! 🎉</string>
+    <string name="dg_they_got_it">%1$s got it! 🎉</string>
+    <string name="dg_you_failed">Out of tries. It was %1$s</string>
+    <string name="dg_they_failed">%1$s ran out of tries. It was %2$s</string>
+    <string name="dg_time_up">Time is up. It was %1$s</string>
+    <string name="dg_your_turn_draw">Your turn to draw</string>
+    <string name="dg_next_they_draw">%1$s draws next</string>
+
+    <string name="dg_timer">Timer</string>
+    <string name="dg_timer_off">Off</string>
+    <string name="dg_timer_min">%1$d min</string>
+    <string name="dg_timer_note">Applies to the rounds you draw. You both see it count down.</string>
+    <string name="dg_timer_cd">Time left %1$s</string>
+
+    <string name="dg_canvas_cd">Drawing board</string>
+    <string name="dg_slots_cd">The word has %1$d letters</string>
+    <string name="dg_color_cd">Colour %1$d</string>
+    <string name="dg_size_cd">Brush size %1$d</string>
+    <string name="dg_eraser">Eraser</string>
+    <string name="dg_undo">Undo</string>
+    <string name="dg_clear">Clear</string>
+    <string name="dg_full">The page is full. Undo or clear to keep drawing.</string>
+    <string name="dg_key_enter">Send guess</string>
+
+    <string name="notif_dg">Played Draw &amp; Guess 🎨</string>
+</resources>

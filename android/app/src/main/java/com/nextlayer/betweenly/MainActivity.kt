@@ -223,6 +223,7 @@ private enum class Screen {
     Hangman,
     WordDuel,
     DailyWord,
+    DrawGuess,
     Letters,
     Touch,
     Settings,
@@ -248,7 +249,7 @@ private fun Root(startOpen: String?) {
         App.suspectScreen = null
     }
     LaunchedEffect(screenName) {
-        val risky = screenName in setOf(Screen.Game.name, Screen.DotsBoxes.name, Screen.ConnectFour.name, Screen.Hangman.name, Screen.WordDuel.name, Screen.DailyWord.name)
+        val risky = screenName in setOf(Screen.Game.name, Screen.DotsBoxes.name, Screen.ConnectFour.name, Screen.Hangman.name, Screen.WordDuel.name, Screen.DailyWord.name, Screen.DrawGuess.name)
         App.guardScreen(context, if (risky) screenName else null)
     }
 
@@ -287,6 +288,7 @@ private fun Root(startOpen: String?) {
             "hang" -> openFeature(Screen.Hangman)
             "duel" -> openFeature(Screen.WordDuel)
             "wd" -> openFeature(Screen.DailyWord)
+            "dg" -> openFeature(Screen.DrawGuess)
             "letters" -> openFeature(Screen.Letters)
             "countdown" -> openFeature(Screen.Countdown)
             "touch" -> openFeature(Screen.Touch)
@@ -310,7 +312,7 @@ private fun Root(startOpen: String?) {
         active = screen != Screen.Onboarding && screen != Screen.Pair && screen != Screen.Privacy,
     )
 
-    val gameScreens = setOf(Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DailyWord)
+    val gameScreens = setOf(Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DailyWord, Screen.DrawGuess)
     val backFromGame = { screenName = if (fromGames) Screen.Games.name else Screen.Main.name }
     val leave = screen != Screen.Main && screen != Screen.Onboarding && screen != Screen.Pair
     BackHandler(enabled = leave) {
@@ -383,6 +385,7 @@ private fun Root(startOpen: String?) {
             Screen.Hangman -> com.nextlayer.betweenly.ui.HangmanScreen(onBack = backFromGame)
             Screen.WordDuel -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = backFromGame)
             Screen.DailyWord -> com.nextlayer.betweenly.ui.DailyWordScreen(onBack = backFromGame)
+            Screen.DrawGuess -> com.nextlayer.betweenly.ui.DrawGuessScreen(onBack = backFromGame)
             Screen.Touch -> com.nextlayer.betweenly.ui.TouchScreen(onBack = { screenName = Screen.Main.name })
             Screen.Letters -> com.nextlayer.betweenly.ui.LettersScreen(onBack = { screenName = Screen.Main.name })
             Screen.Settings -> ProfileScreen(
@@ -690,7 +693,7 @@ private fun startRoute(context: android.content.Context, open: String?): Start {
     val tab = when (open) {
         "chat" -> Tab.Chat
         "reels" -> if (Store.reelsTab(context)) Tab.Reels else Tab.Chat
-        "activity", "draw", "pet", "xo", "dab", "c4", "hang", "duel", "wd", "letters", "countdown", "touch" -> Tab.Activity
+        "activity", "draw", "pet", "xo", "dab", "c4", "hang", "duel", "wd", "dg", "letters", "countdown", "touch" -> Tab.Activity
         "settings" -> Tab.Profile
         else -> Tab.Location
     }
@@ -704,6 +707,7 @@ private fun startRoute(context: android.content.Context, open: String?): Start {
         "hang" -> Screen.Hangman
         "duel" -> Screen.WordDuel
         "wd" -> Screen.DailyWord
+        "dg" -> Screen.DrawGuess
         "letters" -> Screen.Letters
         "countdown" -> Screen.Countdown
         "touch" -> Screen.Touch
@@ -717,7 +721,7 @@ private fun screenForward(from: Screen, to: Screen): Boolean {
         Screen.Onboarding -> 0
         Screen.Pair -> 1
         Screen.Main -> 2
-        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Games, Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DailyWord, Screen.Letters, Screen.Touch, Screen.Settings -> 3
+        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Games, Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DailyWord, Screen.DrawGuess, Screen.Letters, Screen.Touch, Screen.Settings -> 3
     }
     return depth(to) >= depth(from)
 }
