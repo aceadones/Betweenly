@@ -53,15 +53,14 @@ import kotlin.random.Random
 /** A face colour and the darker edge colour under it. Opaque on purpose, so it looks the same on every theme. */
 internal class Candy(val face: Color, val edge: Color)
 
-internal val CandyBlue = Candy(Color(0xFF3FA9F5), Color(0xFF1B6BC0))
-internal val CandyViolet = Candy(Color(0xFFA06BFF), Color(0xFF6038C8))
-internal val CandyOrange = Candy(Color(0xFFFF8A3D), Color(0xFFC95410))
-internal val CandyGreen = Candy(Color(0xFF3DD16F), Color(0xFF1F9447))
-internal val CandyYellow = Candy(Color(0xFFFFC928), Color(0xFFC28F00))
-internal val CandyGrey = Candy(Color(0xFF7A7690), Color(0xFF4F4B63))
-internal val CandyRed = Candy(Color(0xFFFF5A5F), Color(0xFFBE262C))
-
-private val RowCandy = listOf(CandyBlue, CandyViolet, CandyOrange)
+// The app's rose and wine, with a calm green and gold for right and nearly-right.
+internal val CandyRose = Candy(Color(0xFFF2728C), Color(0xFFB5304D))
+internal val CandyCrimson = Candy(Color(0xFFD62448), Color(0xFF8E0F28))
+internal val CandyWine = Candy(Color(0xFF8A4560), Color(0xFF55263A))
+internal val CandyGreen = Candy(Color(0xFF4DB37A), Color(0xFF2A7B50))
+internal val CandyYellow = Candy(Color(0xFFF0B545), Color(0xFFB07F18))
+internal val CandyGrey = Candy(Color(0xFF9A8590), Color(0xFF66535C))
+internal val CandyRed = Candy(Color(0xFFA82A47), Color(0xFF5E1328))
 
 private val KeyText = TextStyle(
     fontSize = 20.sp,
@@ -156,7 +155,7 @@ internal fun GameKeyboard(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (r == 1) Spacer(Modifier.weight(0.5f))
                 if (r == 2) {
-                    if (onEnter != null) Cap("↵", 1.5f, CandyGreen, enabled, onEnter) else Spacer(Modifier.weight(1.5f))
+                    if (onEnter != null) Cap("↵", 1.5f, CandyCrimson, enabled, onEnter) else Spacer(Modifier.weight(1.5f))
                 }
                 for (ch in row) {
                     val m = marks[ch]
@@ -164,12 +163,12 @@ internal fun GameKeyboard(
                         KEY_HIT -> CandyGreen
                         KEY_NEAR -> CandyYellow
                         KEY_MISS -> if (missRed) CandyRed else CandyGrey
-                        else -> RowCandy[r]
+                        else -> CandyRose
                     }
                     Cap(ch.uppercaseChar().toString(), 1f, candy, enabled && !(lockUsed && m != null)) { onKey(ch) }
                 }
                 if (r == 2) {
-                    if (onDelete != null) Cap("⌫", 1.5f, CandyRed, enabled, onDelete) else Spacer(Modifier.weight(1.5f))
+                    if (onDelete != null) Cap("⌫", 1.5f, CandyWine, enabled, onDelete) else Spacer(Modifier.weight(1.5f))
                 }
                 if (r == 1) Spacer(Modifier.weight(0.5f))
             }
@@ -189,8 +188,7 @@ private class Piece(
 )
 
 private val PartyColors = listOf(
-    Color(0xFFFF5A5F), Color(0xFFFFC928), Color(0xFF3DD16F), Color(0xFF3FA9F5),
-    Color(0xFFA06BFF), Color(0xFFFF8A3D), Color(0xFFFF6FB1),
+    Color(0xFFD62448), Color(0xFFFF5C76), Color(0xFFFF9AAE), Color(0xFFF0B545), Color(0xFFA31230), Color(0xFFFFC9D3),
 )
 
 /** A short fall of coloured confetti over the whole screen. With Reduce animations on, it draws nothing. */
