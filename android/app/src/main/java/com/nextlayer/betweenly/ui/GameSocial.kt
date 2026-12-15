@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
@@ -112,6 +113,10 @@ fun GameSocialFab(key: String, modifier: Modifier = Modifier, floatIcons: Boolea
         }
         if (floatIcons) ReactionFloaters(key, Modifier.matchParentSize(), riseDp = 240, centred = false)
     }
+    androidx.compose.runtime.DisposableEffect(open) {
+        SocialState.open = open
+        onDispose { SocialState.open = false }
+    }
     if (open) GameSocialDialog(key, onClose = { open = false })
 }
 
@@ -120,11 +125,13 @@ private fun GameSocialDialog(key: String, onClose: () -> Unit) {
     val context = LocalContext.current
     var lastSent by remember { mutableLongStateOf(0L) }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize()) {
+        ReactionFloaters(key, Modifier.fillMaxSize(), riseDp = 420, centred = true, inDialog = true)
         Column(
             Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(horizontal = 14.dp),
         ) {
             Column(
-                Modifier.fillMaxWidth().gamePanel(RoundedCornerShape(26.dp)).padding(14.dp),
+                Modifier.fillMaxWidth().background(Color(0xFF2A0A18), RoundedCornerShape(26.dp)).gamePanel(RoundedCornerShape(26.dp)).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -160,24 +167,31 @@ private fun GameSocialDialog(key: String, onClose: () -> Unit) {
                 GameChatBox(key, Modifier, listHeight = 230.dp, plain = true)
             }
         }
+        }
     }
 }
 
 /** The floating pictures of a whole game screen. Draws nothing until a reaction comes, and nothing at all with Reduce animations on. */
 @Composable
 internal fun GameReactionLayer(key: String, modifier: Modifier = Modifier) {
-    ReactionFloaters(key, modifier, riseDp = 420, centred = true)
+    ReactionFloaters(key, modifier, riseDp = 420, centred = true, inDialog = false)
+}
+
+/** True while a comment lightbox is open, so the game screen behind it does not also float the pictures. */
+private object SocialState {
+    var open by androidx.compose.runtime.mutableStateOf(false)
 }
 
 private class Floater(val id: Int, val kind: String, val dx: Int)
 
 @Composable
-private fun ReactionFloaters(key: String, modifier: Modifier, riseDp: Int, centred: Boolean) {
+private fun ReactionFloaters(key: String, modifier: Modifier, riseDp: Int, centred: Boolean, inDialog: Boolean = false) {
     val floaters = remember { mutableStateListOf<Floater>() }
     LaunchedEffect(key) {
         var n = 0
         GameReactions.events.collect { e ->
             if (e.key != key || !Motion.enabled) return@collect
+            if (SocialState.open != inDialog) return@collect
             if (floaters.size >= 6) floaters.removeAt(0)
             floaters.add(Floater(n++, e.kind, ((n * 37) % 90) - 45))
         }
