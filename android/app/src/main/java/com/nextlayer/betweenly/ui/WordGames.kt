@@ -63,10 +63,6 @@ import org.json.JSONObject
 private const val WORD_LEN = 5
 private const val DUEL_MAX = 10
 
-private val Green = Color(0xFF3DBE6B)
-private val Yellow = Color(0xFFE8B931)
-private val Grey = Color(0xFF5B5868)
-
 /** 2 = right letter in the right place, 1 = in the word elsewhere, 0 = not in the word. Repeated letters count once each. */
 internal fun wordScore(guess: String, answer: String): IntArray {
     val out = IntArray(WORD_LEN)
@@ -90,12 +86,6 @@ private fun cleanWord(s: String): String = s.lowercase().filter { it in 'a'..'z'
 
 private fun guessList(d: JSONObject?): List<String> =
     d?.optString("g", "").orEmpty().split(",").map { cleanWord(it) }.filter { it.length == WORD_LEN }
-
-private fun tileColor(score: Int): Color = when (score) {
-    2 -> Green
-    1 -> Yellow
-    else -> Grey
-}
 
 @Composable
 private fun WordRow(word: String, scores: IntArray?, tile: Dp = 46.dp, hideLetters: Boolean = false) {

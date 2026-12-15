@@ -444,7 +444,7 @@ fun GameShell(
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    listOf(Color(0x99180810), Color(0x55180810), Color(0x80180810)),
+                    listOf(Color(0x99180810), Color(0x70180810), Color(0x90180810)),
                 ),
             ),
         )
