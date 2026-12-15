@@ -120,6 +120,7 @@ class DebugScreenActivity : ComponentActivity() {
                     }
                     "games" -> com.nextlayer.betweenly.ui.GamesScreen(onBack = { finish() }, onOpen = {})
                     "duel" -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = { finish() })
+                    "dg" -> com.nextlayer.betweenly.ui.DrawGuessScreen(onBack = { finish() })
                     // Seeded games for screenshots: --es screen xo|xo5|dab|dab6|c4|c48|duelplay|hangwin|hanglose
                     "xo", "xo5", "dab", "dab6", "c4", "c48", "duelplay", "duelpick", "hanglose" -> {
                         androidx.compose.runtime.LaunchedEffect(Unit) {
