@@ -201,9 +201,8 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
     val c4 = games[2]
     val hang = games[3]
     val duel = games[4]
-    val daily = games[5]
     val lists = ActItem("todo", stringResource(R.string.todo_title), stringResource(R.string.todo_card_sub), { onOpenFeature("Todo") }) { ListsMedia() }
-    val all = listOf(draw, letters, touch, xo, dab, c4, hang, duel, daily, lists)
+    val all = listOf(draw, letters, touch, xo, dab, c4, hang, duel, lists)
     val pinned = pins.mapNotNull { id -> all.firstOrNull { it.id == id } }
     val pinOf: (ActItem) -> () -> Unit = { item ->
         {
@@ -340,7 +339,7 @@ internal fun rememberMemoryListState(key: String): androidx.compose.foundation.l
     return state
 }
 
-/** The six games: X and O, Dots and Boxes, Connect Four, Hangman, Word Duel, Daily Word, in that order. */
+/** The five games: X and O, Dots and Boxes, Connect Four, Hangman, Word Duel, in that order. */
 @Composable
 private fun gameItems(open: (String) -> Unit): List<ActItem> = listOf(
     ActItem("xo", stringResource(R.string.xo_title), stringResource(R.string.xo_card_sub), { open("Game") }) { XoArt() },
@@ -348,7 +347,6 @@ private fun gameItems(open: (String) -> Unit): List<ActItem> = listOf(
     ActItem("c4", stringResource(R.string.c4_title), stringResource(R.string.c4_card_sub), { open("ConnectFour") }) { ConnectFourArt() },
     ActItem("hang", stringResource(R.string.hang_title), stringResource(R.string.hang_card_sub), { open("Hangman") }) { HangmanArt() },
     ActItem("duel", stringResource(R.string.duel_title), stringResource(R.string.duel_card_sub), { open("WordDuel") }) { WordDuelArt() },
-    ActItem("wd", stringResource(R.string.daily_title), stringResource(R.string.daily_card_sub), { open("DailyWord") }) { DailyWordArt() },
 )
 
 /** A little collage of four games, for the Games card on the Activity page. */

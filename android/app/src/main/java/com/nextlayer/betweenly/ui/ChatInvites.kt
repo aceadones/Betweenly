@@ -63,7 +63,6 @@ object ChatInvites {
         Game("c4", R.string.invite_game_c4, "🔴"),
         Game("hang", R.string.invite_game_hang, "🔤"),
         Game("duel", R.string.invite_game_duel, "⚔️"),
-        Game("wd", R.string.invite_game_wd, "📅"),
         Game("draw", R.string.invite_game_draw, "🎨"),
     )
 

@@ -42,6 +42,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.nextlayer.betweenly.R
+import com.nextlayer.betweenly.ui.icons.Lu
+import com.nextlayer.betweenly.ui.icons.LuIcon
 import kotlin.random.Random
 
 /**
@@ -70,6 +89,7 @@ private val KeyText = TextStyle(
 
 /** The colour of a tile in a word game: 2 = right place, 1 = in the word, anything else = not in it. */
 internal fun candyForScore(score: Int): Candy = when (score) {
+    3 -> CandyWine
     2 -> CandyGreen
     1 -> CandyYellow
     else -> CandyGrey
@@ -237,5 +257,222 @@ internal fun PartyBurst(modifier: Modifier = Modifier, seed: Int = 1) {
                 }
             }
         }
+    }
+}
+
+// ------------------------------------------------------------------ Arcade shell
+
+/** Game ink: white on the dark scrim, whatever the app theme is. */
+internal val GameInk = Color.White
+internal val GameInkMuted = Color(0xCCFFFFFF)
+
+/** A dark wine panel with a hairline edge, the card of every game screen. Same in light and dark theme. */
+internal fun Modifier.gamePanel(shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(20.dp)): Modifier =
+    this
+        .clip(shape)
+        .background(Color(0xB32A0A18))
+        .border(1.dp, Color(0x33FFFFFF), shape)
+
+/** The look of one game: the accent candy of its buttons and the fallback gradient when its picture is missing. */
+internal class GameLook(val accent: Candy, val top: Color, val bottom: Color)
+
+internal fun gameLook(id: String): GameLook = when (id) {
+    "xo" -> GameLook(CandyRose, Color(0xFF4A1230), Color(0xFF8E2748))
+    "dab" -> GameLook(CandyCrimson, Color(0xFF331033), Color(0xFF7A2252))
+    "c4" -> GameLook(CandyRose, Color(0xFF3B0F1D), Color(0xFF9A2C3E))
+    "hang" -> GameLook(CandyWine, Color(0xFF26101C), Color(0xFF65203A))
+    "duel" -> GameLook(CandyCrimson, Color(0xFF2E0F2C), Color(0xFF7E2550))
+    else -> GameLook(CandyRose, Color(0xFF3C1022), Color(0xFFA03852))
+}
+
+/** The id of the drawable called [name] ("bg_game_xo"), or 0 when that picture is not in the app. Looked up by name, so a missing picture never breaks the build. */
+@Composable
+internal fun rememberDrawableId(name: String): Int {
+    val context = LocalContext.current
+    return remember(name) { context.resources.getIdentifier(name, "drawable", context.packageName) }
+}
+
+/**
+ * A big chunky button: a candy block that sinks and bounces when pressed. [candy] picks the colour.
+ */
+@Composable
+internal fun GameButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    candy: Candy = CandyCrimson,
+    enabled: Boolean = true,
+    height: Dp = 56.dp,
+    fontSize: androidx.compose.ui.unit.TextUnit = 18.sp,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        if (pressed) 0.95f else 1f,
+        Motion.spring(dampingRatio = 0.45f, stiffness = 600f),
+        label = "gameBtn",
+    )
+    CandySurface(
+        candy,
+        modifier
+            .height(height)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .alpha(if (enabled) 1f else 0.5f)
+            .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick),
+        radius = 18.dp,
+        depth = 6.dp,
+        pressed = pressed,
+    ) {
+        Text(
+            label,
+            color = Color.White,
+            style = KeyText.copy(fontSize = fontSize),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 18.dp),
+        )
+    }
+}
+
+/** A round candy button with an icon, for the top bar. */
+@Composable
+internal fun GameIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    candy: Candy = CandyWine,
+    size: Dp = 44.dp,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        if (pressed) 0.92f else 1f,
+        Motion.spring(dampingRatio = 0.45f, stiffness = 600f),
+        label = "gameIconBtn",
+    )
+    CandySurface(
+        candy,
+        modifier
+            .size(size)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .semantics { contentDescription = description }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        radius = size / 2,
+        depth = 4.dp,
+        pressed = pressed,
+    ) {
+        LuIcon(icon, contentDescription = null, tint = Color.White, size = 22.dp, duo = false)
+    }
+}
+
+/** How a status banner reads: whose move it is, a win, a loss, or plain waiting. */
+internal enum class BannerTone { Mine, Wait, Win, Lose }
+
+/** The one-line status at the top of a game, as a big candy banner that says whose turn it is. */
+@Composable
+internal fun GameBanner(text: String, tone: BannerTone, modifier: Modifier = Modifier, sub: String? = null) {
+    val candy = when (tone) {
+        BannerTone.Mine -> CandyRose
+        BannerTone.Wait -> CandyWine
+        BannerTone.Win -> CandyGreen
+        BannerTone.Lose -> CandyRed
+    }
+    val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "bannerPulse").animateFloat(
+        initialValue = 1f,
+        targetValue = if (Motion.enabled && tone == BannerTone.Mine) 1.025f else 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            tween(700),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "bannerPulseK",
+    )
+    CandySurface(
+        candy,
+        modifier.fillMaxWidth().heightIn(min = if (sub == null) 54.dp else 64.dp).graphicsLayer { scaleX = pulse; scaleY = pulse },
+        radius = 18.dp,
+        depth = 5.dp,
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text,
+                color = Color.White,
+                style = KeyText.copy(fontSize = 19.sp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            if (sub != null) {
+                Text(
+                    sub,
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = KeyText.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The frame of every game screen: the game's own full-bleed picture (`bg_game_<id>`, or a rose gradient when the
+ * picture is not there), a soft dark scrim so text stays readable, and a top bar with back, the title, the
+ * comment and reaction button, and the settings cog. [onSettings] opens the new-game sheet.
+ * [id] is "xo", "dab", "c4", "hang", "duel" or "dg". [socialKey] is the game chat key; null hides the comment button.
+ *
+ * DATA-FLOW: none by itself.
+ */
+@Composable
+fun GameShell(
+    id: String,
+    title: String,
+    onBack: () -> Unit,
+    onSettings: (() -> Unit)? = null,
+    socialKey: String? = id,
+    content: @Composable () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val look = remember(id) { gameLook(id) }
+    val bg = rememberDrawableId("bg_game_$id")
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(look.top, look.bottom)))) {
+        if (bg != 0) {
+            Image(
+                painter = painterResource(bg),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        // A soft scrim: darker at the top and bottom, where the bar and the controls sit.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Color(0x99180810), Color(0x55180810), Color(0x80180810)),
+                ),
+            ),
+        )
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GameIconButton(Lu.ArrowLeft, stringResource(R.string.back), onBack)
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f),
+                    color = Color.White,
+                    maxLines = 1,
+                    style = TextStyle(
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 3f), 6f),
+                    ),
+                )
+                if (socialKey != null) GameSocialFab(socialKey, floatIcons = false)
+                if (onSettings != null) {
+                    GameIconButton(Lu.Settings, stringResource(R.string.game_settings), onSettings, candy = look.accent)
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+        }
+        if (socialKey != null) GameReactionLayer(socialKey, Modifier.fillMaxSize())
     }
 }
