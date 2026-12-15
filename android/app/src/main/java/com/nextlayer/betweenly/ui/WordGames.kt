@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -204,6 +205,8 @@ fun WordDuelScreen(onBack: () -> Unit) {
     var local by remember { mutableStateOf<Local?>(null) }
     var draft by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
+    // Set when I choose "New game" in the middle of a round: I pick a fresh word and start a new round.
+    var restarting by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         GameChat.openKey = "duel"
@@ -247,7 +250,7 @@ fun WordDuelScreen(onBack: () -> Unit) {
     fun setWord() {
         val w = cleanWord(draft)
         if (w.length != WORD_LEN) return
-        val joining = round != null && mine == null && !iStarted && !over
+        val joining = !restarting && round != null && mine == null && !iStarted && !over
         if (joining) {
             write(ChatStore.newId(), JSONObject().put("r", round).put("w", w).put("g", ""))
         } else {
@@ -255,6 +258,7 @@ fun WordDuelScreen(onBack: () -> Unit) {
             write(id, JSONObject().put("r", id).put("w", w).put("g", ""))
         }
         draft = ""
+        restarting = false
     }
 
     fun guess() {
@@ -271,7 +275,7 @@ fun WordDuelScreen(onBack: () -> Unit) {
         note = null
     }
 
-    val needWord = round == null || over || (mine == null && !iStarted)
+    val needWord = restarting || round == null || over || (mine == null && !iStarted)
     FeatureScaffold(stringResource(R.string.duel_title), onBack) {
         Column(Modifier.fillMaxSize()) {
             Column(
@@ -280,7 +284,7 @@ fun WordDuelScreen(onBack: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 val status = when {
-                    round == null -> stringResource(R.string.duel_empty)
+                    round == null || restarting -> stringResource(R.string.duel_empty)
                     iWon -> stringResource(R.string.duel_you_won, theirWord.uppercase())
                     theyWon -> stringResource(R.string.duel_they_won, her, theirWord.uppercase())
                     outOfTries -> stringResource(R.string.duel_nobody, theirWord.uppercase())
@@ -312,6 +316,11 @@ fun WordDuelScreen(onBack: () -> Unit) {
                     }
                 }
                 note?.let { Text(it, color = LdColors.colors.inkMuted, style = MaterialTheme.typography.bodySmall) }
+                if (restarting) {
+                    TextButton(onClick = { restarting = false; draft = "" }) { Text(stringResource(R.string.game_restart_no)) }
+                } else if (round != null && !over) {
+                    RestartGameButton({ restarting = true; draft = "" })
+                }
                 Box(Modifier.height(4.dp))
             }
             val canType = needWord || myTurn

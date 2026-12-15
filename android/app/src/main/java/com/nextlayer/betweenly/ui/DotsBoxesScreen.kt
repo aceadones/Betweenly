@@ -237,10 +237,9 @@ fun DotsBoxesScreen(onBack: () -> Unit) {
                     ) {
                         DabBoard(state, myTurn, myMark[0], onLine, Modifier.fillMaxSize())
                     }
-                    if (over) {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            AccentPill(stringResource(R.string.xo_again), { newGame() })
-                        }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        if (over) AccentPill(stringResource(R.string.xo_again), { newGame() })
+                        else RestartGameButton({ newGame() })
                     }
                     Spacer(Modifier.height(4.dp))
                 }

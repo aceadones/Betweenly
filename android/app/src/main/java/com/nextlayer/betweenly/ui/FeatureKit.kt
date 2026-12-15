@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.nextlayer.betweenly.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,9 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -126,4 +130,47 @@ fun pickDate(context: Context, start: LocalDate, onPick: (LocalDate) -> Unit) {
         start.monthValue - 1,
         start.dayOfMonth,
     ).show()
+}
+
+
+/**
+ * A quiet "New game" button for any game that is still being played. It asks first, because a new game
+ * replaces the current one for both of you. [onRestart] starts the new game.
+ */
+@Composable
+fun RestartGameButton(onRestart: () -> Unit, modifier: Modifier = Modifier) {
+    var ask by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .pressScale(interaction)
+            .clip(RoundedCornerShape(50))
+            .background(LdColors.primary.copy(alpha = 0.16f))
+            .clickable(interactionSource = interaction, indication = null) { ask = true }
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            stringResource(R.string.game_restart),
+            style = MaterialTheme.typography.labelLarge,
+            color = LdColors.colors.ink,
+            maxLines = 1,
+        )
+    }
+    if (ask) {
+        AlertDialog(
+            onDismissRequest = { ask = false },
+            modifier = Modifier.ldPopupFrame(),
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = LdColors.glassFill,
+            tonalElevation = 0.dp,
+            titleContentColor = LdColors.onGlass,
+            textContentColor = LdColors.onGlassMuted,
+            title = { Text(stringResource(R.string.game_restart_title)) },
+            text = { Text(stringResource(R.string.game_restart_body)) },
+            confirmButton = { TextButton(onClick = { ask = false; onRestart() }) { Text(stringResource(R.string.game_restart_yes)) } },
+            dismissButton = { TextButton(onClick = { ask = false }) { Text(stringResource(R.string.game_restart_no)) } },
+        )
+    }
 }

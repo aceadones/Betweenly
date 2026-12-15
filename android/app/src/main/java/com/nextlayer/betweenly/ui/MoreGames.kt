@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -227,10 +228,9 @@ fun ConnectFourScreen(onBack: () -> Unit) {
                         }
                     }
                 }
-                if (over) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        AccentPill(stringResource(R.string.c4_again), { newGame() })
-                    }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (over) AccentPill(stringResource(R.string.c4_again), { newGame() })
+                    else RestartGameButton({ newGame() })
                 }
             }
             GameChatBox("c4", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp))
@@ -352,6 +352,9 @@ fun HangmanScreen(onBack: () -> Unit) {
                         }
                     }
                     AccentPill(stringResource(R.string.hang_set), { sendWord(draft) }, enabled = draft.length >= 2)
+                    if (word.isNotEmpty()) {
+                        TextButton(onClick = { typing = false; draft = "" }) { Text(stringResource(R.string.game_restart_no)) }
+                    }
                 } else {
                     AccentPill(stringResource(R.string.hang_start), { typing = true })
                 }
@@ -439,9 +442,8 @@ fun HangmanScreen(onBack: () -> Unit) {
                         }
                     }
                 }
-                if (over) {
-                    AccentPill(stringResource(R.string.hang_again), { typing = true })
-                }
+                if (over) AccentPill(stringResource(R.string.hang_again), { typing = true })
+                else RestartGameButton({ typing = true })
                 Box(Modifier.height(4.dp))
             }
             GameChatBox("hang", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp))

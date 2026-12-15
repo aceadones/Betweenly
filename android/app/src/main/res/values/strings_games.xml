@@ -50,4 +50,9 @@
     <string name="daily_they_playing">%1$s has tried %2$d</string>
     <string name="daily_they_not_yet">%1$s hasn\'t played yet</string>
     <string name="daily_tomorrow">A new word tomorrow</string>
+    <string name="game_restart">New game</string>
+    <string name="game_restart_title">Start a new game?</string>
+    <string name="game_restart_body">This replaces the game you are playing, for both of you.</string>
+    <string name="game_restart_yes">Start new</string>
+    <string name="game_restart_no">Keep playing</string>
 </resources>

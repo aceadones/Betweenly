@@ -245,10 +245,9 @@ fun GameScreen(onBack: () -> Unit) {
                     ) {
                         Board(board, win, myTurn, onCell, Modifier.fillMaxSize())
                     }
-                    if (over) {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            AccentPill(stringResource(R.string.xo_again), { newGame() })
-                        }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        if (over) AccentPill(stringResource(R.string.xo_again), { newGame() })
+                        else RestartGameButton({ newGame() })
                     }
                     Spacer(Modifier.height(4.dp))
                 }
