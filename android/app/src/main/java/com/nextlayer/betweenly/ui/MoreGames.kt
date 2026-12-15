@@ -1,6 +1,10 @@
 package com.nextlayer.betweenly.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -47,6 +51,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import com.nextlayer.betweenly.AppScope
 import com.nextlayer.betweenly.GameChat
 import com.nextlayer.betweenly.Inbox
@@ -294,6 +300,20 @@ fun HangmanScreen(onBack: () -> Unit) {
         }
     }
 
+    // Confetti once per solved word, for whoever has the screen open when it is solved (or opens it first).
+    var party by remember { mutableStateOf(false) }
+    LaunchedEffect(gameId, solved) {
+        if (solved && gameId != null) {
+            val prefs = context.getSharedPreferences("game_chat", android.content.Context.MODE_PRIVATE)
+            if (prefs.getString("party_hang", "") != gameId) {
+                prefs.edit().putString("party_hang", gameId).apply()
+                party = true
+                delay(3000)
+                party = false
+            }
+        }
+    }
+
     fun sendWord(w: String) {
         val clean = w.lowercase().filter { it in 'a'..'z' }.take(16)
         if (clean.length < 2) return
@@ -361,25 +381,30 @@ fun HangmanScreen(onBack: () -> Unit) {
             }
             return@FeatureScaffold
         }
+        val tried = guessed.filter { it in 'a'..'z' }.toList().distinct()
+        val last = tried.lastOrNull()
         val status = when {
-            solved -> if (iSet) stringResource(R.string.hang_they_won, her) else stringResource(R.string.hang_you_won)
+            solved -> "\uD83C\uDF89 " + if (iSet) stringResource(R.string.hang_they_won, her) else stringResource(R.string.hang_you_won)
             lost -> if (iSet) stringResource(R.string.hang_they_lost, her) else stringResource(R.string.hang_you_lost, word)
+            iSet && last != null && last in word -> stringResource(R.string.hang_last_hit, her, last.uppercaseChar().toString())
+            iSet && last != null -> stringResource(R.string.hang_last_miss, her, last.uppercaseChar().toString())
             iSet -> stringResource(R.string.hang_they_guess, her)
             else -> stringResource(R.string.hang_you_guess)
         }
-        Column(Modifier.fillMaxSize().imePadding()) {
-            Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    status,
-                    modifier = Modifier.padding(top = 8.dp),
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = if (myGuessTurn) LdColors.glow else LdColors.colors.ink,
-                )
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().imePadding()) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        status,
+                        modifier = Modifier.padding(top = 8.dp),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = if (myGuessTurn || solved || (iSet && last != null && !over)) LdColors.glow else LdColors.colors.ink,
+                    )
                 Canvas(Modifier.size(150.dp)) {
                     val ink = Color(0xFFB9B6C9)
                     val w = size.width
@@ -400,53 +425,69 @@ fun HangmanScreen(onBack: () -> Unit) {
                         drawLine(body, Offset(w * 0.66f, w * 0.22f), Offset(w * 0.69f, w * 0.25f), sw)
                     }
                 }
-                Text(
-                    word.map { if (it in guessed || iSet || over) it.uppercaseChar() else '_' }.joinToString(" "),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = LdColors.colors.ink,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    stringResource(R.string.hang_wrong, wrong, HANG_MAX),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LdColors.colors.inkMuted,
-                )
-                if (!iSet && !over) {
-                    val rows = ('a'..'z').chunked(7)
-                    rows.forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            row.forEach { ch ->
-                                val used = ch in guessed
-                                val hit = used && ch in word
-                                Box(
-                                    Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            when {
-                                                hit -> LdColors.success.copy(alpha = 0.55f)
-                                                used -> Color.White.copy(alpha = 0.06f)
-                                                else -> Color.White.copy(alpha = 0.14f)
-                                            },
-                                        )
-                                        .clickable(enabled = !used) { guess(ch) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        ch.uppercaseChar().toString(),
-                                        color = if (used && !hit) LdColors.colors.inkMuted else LdColors.colors.ink,
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                }
-                            }
+                    HangWord(word, guessed, showAll = iSet || over, over = over, solved = solved)
+                    Text(
+                        stringResource(R.string.hang_wrong, wrong, HANG_MAX),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LdColors.colors.inkMuted,
+                    )
+                    if (iSet || over) TriedStrip(tried, word)
+                    if (!iSet && !over) {
+                        val marks = tried.associateWith { if (it in word) KEY_HIT else KEY_MISS }
+                        GameKeyboard(marks, enabled = myGuessTurn, onKey = { guess(it) }, lockUsed = true, missRed = true)
+                    }
+                    if (over) AccentPill(stringResource(R.string.hang_again), { typing = true })
+                    else RestartGameButton({ typing = true })
+                    Box(Modifier.height(4.dp))
+                }
+                GameChatBox("hang", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp))
+            }
+            if (party) PartyBurst(Modifier.fillMaxSize(), seed = gameId.hashCode())
+        }
+    }
+}
+
+/** The secret word as tiles. Guessed letters pop in green. The setter sees every letter, dimmed until it is guessed. */
+@Composable
+internal fun HangWord(word: String, guessed: String, showAll: Boolean, over: Boolean, solved: Boolean) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val gap = 6.dp
+        val n = word.length.coerceAtLeast(1)
+        val tile = ((maxWidth - gap * (n - 1)) / n).coerceAtMost(46.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+            for (ch in word) {
+                val got = ch in guessed
+                val scale by animateFloatAsState(if (got) 1f else 0.94f, spring(dampingRatio = 0.4f, stiffness = 400f), label = "hangPop")
+                val mod = Modifier.size(tile, tile * 1.2f).graphicsLayer { scaleX = scale; scaleY = scale }
+                val fs = (tile.value * 0.55f).sp
+                when {
+                    got || (over && !solved) -> CandySurface(if (got) CandyGreen else CandyRed, mod, radius = 9.dp) {
+                        Text(ch.uppercaseChar().toString(), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = fs)
+                    }
+                    else -> Box(
+                        mod.clip(RoundedCornerShape(9.dp)).background(Color.White.copy(alpha = 0.10f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (showAll) {
+                            Text(ch.uppercaseChar().toString(), color = LdColors.colors.inkMuted, fontWeight = FontWeight.Bold, fontSize = fs)
                         }
                     }
                 }
-                if (over) AccentPill(stringResource(R.string.hang_again), { typing = true })
-                else RestartGameButton({ typing = true })
-                Box(Modifier.height(4.dp))
             }
-            GameChatBox("hang", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp))
+        }
+    }
+}
+
+/** The letters tried so far: green when in the word, red when not. The newest one is last. */
+@Composable
+internal fun TriedStrip(tried: List<Char>, word: String) {
+    if (tried.isEmpty()) return
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(R.string.hang_tried), style = MaterialTheme.typography.labelLarge, color = LdColors.colors.inkMuted)
+        for (line in tried.chunked(8)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (ch in line) CandyLetter(ch, if (ch in word) CandyGreen else CandyRed, Modifier.size(36.dp))
+            }
         }
     }
 }

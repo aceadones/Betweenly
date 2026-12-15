@@ -55,4 +55,7 @@
     <string name="game_restart_body">This replaces the game you are playing, for both of you.</string>
     <string name="game_restart_yes">Start new</string>
     <string name="game_restart_no">Keep playing</string>
+    <string name="hang_tried">Letters tried</string>
+    <string name="hang_last_hit">%1$s tried %2$s: it is in the word</string>
+    <string name="hang_last_miss">%1$s tried %2$s: not in the word</string>
 </resources>

@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -99,6 +100,40 @@ class DebugScreenActivity : ComponentActivity() {
                         },
                         modifier = androidx.compose.ui.Modifier.statusBarsPadding().padding(24.dp).size(170.dp, 170.dp),
                     )
+                    "gamekit" -> androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                        androidx.compose.foundation.layout.Column(
+                            androidx.compose.ui.Modifier.statusBarsPadding().padding(12.dp),
+                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                        ) {
+                            androidx.compose.material3.Text("\uD83C\uDF89 Anu got it")
+                            com.nextlayer.betweenly.ui.HangWord("kitten", "kiten", showAll = true, over = true, solved = true)
+                            com.nextlayer.betweenly.ui.HangWord("kitten", "ke", showAll = true, over = false, solved = false)
+                            com.nextlayer.betweenly.ui.TriedStrip(listOf('a', 'k', 'e', 'o', 'i'), "kitten")
+                            com.nextlayer.betweenly.ui.GameKeyboard(
+                                mapOf('k' to 2, 'a' to 0, 'e' to 2, 'o' to 0, 'i' to 1), enabled = true, onKey = {},
+                                lockUsed = true, missRed = true,
+                            )
+                            com.nextlayer.betweenly.ui.GameKeyboard(mapOf('c' to 2, 'r' to 1, 'a' to 0), enabled = true, onKey = {}, onDelete = {}, onEnter = {})
+                        }
+                        com.nextlayer.betweenly.ui.PartyBurst(androidx.compose.ui.Modifier.fillMaxSize(), seed = 5)
+                    }
+                    "duel" -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = { finish() })
+                    "hang", "hangset", "hangwin" -> {
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                val g = if (which == "hangwin") "kiten" else "aeo"
+                                if (which == "hang") {
+                                    val j = org.json.JSONObject().put("t", "sd").put("id", com.nextlayer.betweenly.ChatStore.newId()).put("f", "hang")
+                                        .put("ts", System.currentTimeMillis()).put("d", org.json.JSONObject().put("w", "kitten").put("g", g)).put("del", 0)
+                                    com.nextlayer.betweenly.Shared.onIncoming(this@DebugScreenActivity, j)
+                                } else {
+                                    com.nextlayer.betweenly.Shared.put(this@DebugScreenActivity, "hang", null, org.json.JSONObject().put("w", "kitten").put("g", g))
+                                }
+                            }
+                        }
+                        com.nextlayer.betweenly.ui.HangmanScreen(onBack = { finish() })
+                    }
                     "pets", "pets2" -> com.nextlayer.betweenly.ui.DebugPetStages(intent.getIntExtra("outfit", 0))
                     else -> DrawingStudioScreen(onClose = { finish() })
                 }

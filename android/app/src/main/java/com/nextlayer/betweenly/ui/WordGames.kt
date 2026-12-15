@@ -106,29 +106,30 @@ private fun WordRow(word: String, scores: IntArray?, tile: Dp = 46.dp, hideLette
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (i in 0 until WORD_LEN) {
             val ch = word.getOrNull(i)
-            val bg = when {
-                scores != null -> tileColor(scores[i])
-                ch != null -> Color.White.copy(alpha = 0.16f)
-                else -> Color.White.copy(alpha = 0.06f)
-            }
-            Box(
-                Modifier.size(tile).clip(RoundedCornerShape(8.dp)).background(bg),
-                contentAlignment = Alignment.Center,
-            ) {
+            val letter: @Composable () -> Unit = {
                 if (ch != null && !hideLetters) {
                     Text(
                         ch.uppercaseChar().toString(),
                         color = Color.White,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         style = if (tile >= 40.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelMedium,
                     )
                 }
+            }
+            if (scores != null) {
+                CandySurface(candyForScore(scores[i]), Modifier.size(tile), radius = 9.dp, depth = if (tile >= 40.dp) 4.dp else 3.dp) { letter() }
+            } else {
+                Box(
+                    Modifier.size(tile).clip(RoundedCornerShape(9.dp))
+                        .background(if (ch != null) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.07f)),
+                    contentAlignment = Alignment.Center,
+                ) { letter() }
             }
         }
     }
 }
 
-/** A QWERTY keyboard. Keys take the best colour they have earned in [scored]. */
+/** The word games' keyboard: colourful 3D keys, centred. Keys take the best colour they have earned in [scored]. */
 @Composable
 private fun WordKeyboard(scored: List<Pair<String, IntArray>>, enabled: Boolean, onKey: (Char) -> Unit, onDelete: () -> Unit, onEnter: () -> Unit) {
     val best = remember(scored) {
@@ -136,39 +137,7 @@ private fun WordKeyboard(scored: List<Pair<String, IntArray>>, enabled: Boolean,
         for ((w, s) in scored) for (i in w.indices) m[w[i]] = maxOf(m[w[i]] ?: -1, s.getOrElse(i) { 0 })
         m
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for ((r, row) in listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").withIndex()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (r == 2) Key("⌫", 48.dp, Color.White.copy(alpha = 0.14f), enabled, onDelete)
-                for (ch in row) {
-                    val s = best[ch]
-                    val bg = when (s) {
-                        2 -> Green
-                        1 -> Yellow
-                        0 -> Color.White.copy(alpha = 0.05f)
-                        else -> Color.White.copy(alpha = 0.16f)
-                    }
-                    Key(ch.uppercaseChar().toString(), 30.dp, bg, enabled) { onKey(ch) }
-                }
-                if (r == 2) Key("↵", 48.dp, LdColors.primary.copy(alpha = 0.7f), enabled, onEnter)
-            }
-        }
-    }
-}
-
-@Composable
-private fun Key(label: String, width: Dp, bg: Color, enabled: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .width(width)
-            .height(44.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge)
-    }
+    GameKeyboard(marks = best, enabled = enabled, onKey = onKey, onDelete = onDelete, onEnter = onEnter)
 }
 
 /** Pulls the inbox while a game screen is open: every second while the other person's move is awaited. */
