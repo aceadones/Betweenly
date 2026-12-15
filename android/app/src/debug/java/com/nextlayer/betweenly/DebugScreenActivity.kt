@@ -118,6 +118,7 @@ class DebugScreenActivity : ComponentActivity() {
                         }
                         com.nextlayer.betweenly.ui.PartyBurst(androidx.compose.ui.Modifier.fillMaxSize(), seed = 5)
                     }
+                    "games" -> com.nextlayer.betweenly.ui.GamesScreen(onBack = { finish() }, onOpen = {})
                     "duel" -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = { finish() })
                     "hang", "hangset", "hangwin" -> {
                         androidx.compose.runtime.LaunchedEffect(Unit) {

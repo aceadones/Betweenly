@@ -216,6 +216,7 @@ private enum class Screen {
     Countdown,
     Todo,
     Mood,
+    Games,
     Game,
     DotsBoxes,
     ConnectFour,
@@ -237,6 +238,8 @@ private fun Root(startOpen: String?) {
     var screenName by rememberSaveable { mutableStateOf(initial.screen.name) }
     var tabName by rememberSaveable { mutableStateOf(initial.tab.name) }
     var privacyFrom by rememberSaveable { mutableStateOf(Screen.Onboarding.name) }
+    // True when the open game came from the Games page, so Back goes there and not to Activity.
+    var fromGames by rememberSaveable { mutableStateOf(false) }
     // If the app died while a game was open, do not open that game again. Go to the main screen.
     val screen = (if (screenName == App.suspectScreen) Screen.Main.name else screenName).toScreen()
     val tab = tabName.toTab()
@@ -250,6 +253,7 @@ private fun Root(startOpen: String?) {
     }
 
     fun openFeature(target: Screen) {
+        fromGames = false
         screenName = target.name
         tabName = Tab.Activity.name
     }
@@ -306,9 +310,15 @@ private fun Root(startOpen: String?) {
         active = screen != Screen.Onboarding && screen != Screen.Pair && screen != Screen.Privacy,
     )
 
+    val gameScreens = setOf(Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DailyWord)
+    val backFromGame = { screenName = if (fromGames) Screen.Games.name else Screen.Main.name }
     val leave = screen != Screen.Main && screen != Screen.Onboarding && screen != Screen.Pair
     BackHandler(enabled = leave) {
-        screenName = if (screen == Screen.Privacy) privacyFrom else Screen.Main.name
+        screenName = when {
+            screen == Screen.Privacy -> privacyFrom
+            fromGames && screen in gameScreens -> Screen.Games.name
+            else -> Screen.Main.name
+        }
     }
 
     val offer by UpdatePrompt.info.collectAsState()
@@ -363,12 +373,16 @@ private fun Root(startOpen: String?) {
             Screen.Countdown -> com.nextlayer.betweenly.ui.CountdownScreen(onBack = { screenName = Screen.Main.name })
             Screen.Todo -> com.nextlayer.betweenly.ui.TodoScreen(onBack = { screenName = Screen.Main.name })
             Screen.Mood -> com.nextlayer.betweenly.ui.MoodScreen(onBack = { screenName = Screen.Main.name })
-            Screen.Game -> com.nextlayer.betweenly.ui.GameScreen(onBack = { screenName = Screen.Main.name })
-            Screen.DotsBoxes -> com.nextlayer.betweenly.ui.DotsBoxesScreen(onBack = { screenName = Screen.Main.name })
-            Screen.ConnectFour -> com.nextlayer.betweenly.ui.ConnectFourScreen(onBack = { screenName = Screen.Main.name })
-            Screen.Hangman -> com.nextlayer.betweenly.ui.HangmanScreen(onBack = { screenName = Screen.Main.name })
-            Screen.WordDuel -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = { screenName = Screen.Main.name })
-            Screen.DailyWord -> com.nextlayer.betweenly.ui.DailyWordScreen(onBack = { screenName = Screen.Main.name })
+            Screen.Games -> com.nextlayer.betweenly.ui.GamesScreen(
+                onBack = { screenName = Screen.Main.name },
+                onOpen = { fromGames = true; screenName = it },
+            )
+            Screen.Game -> com.nextlayer.betweenly.ui.GameScreen(onBack = backFromGame)
+            Screen.DotsBoxes -> com.nextlayer.betweenly.ui.DotsBoxesScreen(onBack = backFromGame)
+            Screen.ConnectFour -> com.nextlayer.betweenly.ui.ConnectFourScreen(onBack = backFromGame)
+            Screen.Hangman -> com.nextlayer.betweenly.ui.HangmanScreen(onBack = backFromGame)
+            Screen.WordDuel -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = backFromGame)
+            Screen.DailyWord -> com.nextlayer.betweenly.ui.DailyWordScreen(onBack = backFromGame)
             Screen.Touch -> com.nextlayer.betweenly.ui.TouchScreen(onBack = { screenName = Screen.Main.name })
             Screen.Letters -> com.nextlayer.betweenly.ui.LettersScreen(onBack = { screenName = Screen.Main.name })
             Screen.Settings -> ProfileScreen(
@@ -392,7 +406,7 @@ private fun Root(startOpen: String?) {
                 onOpenDrawing = { screenName = Screen.Drawing.name },
                 onOpenPet = { screenName = Screen.Pet.name },
                 onOpenFrame = { tabName = Tab.Moments.name },
-                onOpenFeature = { screenName = it },
+                onOpenFeature = { fromGames = false; screenName = it },
                 onSavedDrawings = { screenName = Screen.SavedDrawings.name },
                 onOpenSettings = { screenName = Screen.Settings.name },
                 onSeeAllPosts = { tabName = Tab.Moments.name },
@@ -703,7 +717,7 @@ private fun screenForward(from: Screen, to: Screen): Boolean {
         Screen.Onboarding -> 0
         Screen.Pair -> 1
         Screen.Main -> 2
-        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DailyWord, Screen.Letters, Screen.Touch, Screen.Settings -> 3
+        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Games, Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DailyWord, Screen.Letters, Screen.Touch, Screen.Settings -> 3
     }
     return depth(to) >= depth(from)
 }

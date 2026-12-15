@@ -58,4 +58,6 @@
     <string name="hang_tried">Letters tried</string>
     <string name="hang_last_hit">%1$s tried %2$s: it is in the word</string>
     <string name="hang_last_miss">%1$s tried %2$s: not in the word</string>
+    <string name="games_card_sub">X and O, Connect Four, Hangman and more</string>
+    <string name="games_hint">Pick a game to play together. Hold a game to pin it to your Activity page.</string>
 </resources>

@@ -195,22 +195,13 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
         }
     }
     val touch = ActItem("touch", stringResource(R.string.touch_title), stringResource(R.string.touch_card_sub), { onOpenFeature("Touch") }) { TouchArt() }
-    val xo = ActItem("xo", stringResource(R.string.xo_title), stringResource(R.string.xo_card_sub), { onOpenFeature("Game") }) {
-        XoArt()
-    }
-    val dab = ActItem("dab", stringResource(R.string.dab_title), stringResource(R.string.dab_card_sub), { onOpenFeature("DotsBoxes") }) { DotsArt() }
-    val c4 = ActItem("c4", stringResource(R.string.c4_title), stringResource(R.string.c4_card_sub), { onOpenFeature("ConnectFour") }) {
-        ConnectFourArt()
-    }
-    val hang = ActItem("hang", stringResource(R.string.hang_title), stringResource(R.string.hang_card_sub), { onOpenFeature("Hangman") }) {
-        HangmanArt()
-    }
-    val duel = ActItem("duel", stringResource(R.string.duel_title), stringResource(R.string.duel_card_sub), { onOpenFeature("WordDuel") }) {
-        WordDuelArt()
-    }
-    val daily = ActItem("wd", stringResource(R.string.daily_title), stringResource(R.string.daily_card_sub), { onOpenFeature("DailyWord") }) {
-        DailyWordArt()
-    }
+    val games = gameItems(onOpenFeature)
+    val xo = games[0]
+    val dab = games[1]
+    val c4 = games[2]
+    val hang = games[3]
+    val duel = games[4]
+    val daily = games[5]
     val lists = ActItem("todo", stringResource(R.string.todo_title), stringResource(R.string.todo_card_sub), { onOpenFeature("Todo") }) { ListsMedia() }
     val all = listOf(draw, letters, touch, xo, dab, c4, hang, duel, daily, lists)
     val pinned = pins.mapNotNull { id -> all.firstOrNull { it.id == id } }
@@ -226,6 +217,7 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
         contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
     ) { padding ->
         LazyColumn(
+            state = rememberMemoryListState("activity"),
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -311,76 +303,12 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
             }
             item(key = "h_games") { SectionHeader(stringResource(R.string.act_sec_games)) }
             item(key = "games") {
-                Row(Modifier.fillMaxWidth().height(196.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BentoTile(
-                        title = xo.title,
-                        subtitle = xo.subtitle,
-                        large = true,
-                        index = 5,
-                        onClick = xo.onClick,
-                        onLong = pinOf(xo),
-                        pinned = "xo" in pins,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    ) { xo.media() }
-                    BentoTile(
-                        title = dab.title,
-                        subtitle = dab.subtitle,
-                        large = true,
-                        index = 6,
-                        onClick = dab.onClick,
-                        onLong = pinOf(dab),
-                        pinned = "dab" in pins,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    ) { dab.media() }
-                }
-            }
-            item(key = "games2") {
-                Row(Modifier.fillMaxWidth().height(196.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BentoTile(
-                        title = c4.title,
-                        subtitle = c4.subtitle,
-                        large = true,
-                        index = 7,
-                        onClick = c4.onClick,
-                        onLong = pinOf(c4),
-                        pinned = "c4" in pins,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    ) { c4.media() }
-                    BentoTile(
-                        title = hang.title,
-                        subtitle = hang.subtitle,
-                        large = true,
-                        index = 8,
-                        onClick = hang.onClick,
-                        onLong = pinOf(hang),
-                        pinned = "hang" in pins,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    ) { hang.media() }
-                }
-            }
-            item(key = "games3") {
-                Row(Modifier.fillMaxWidth().height(196.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BentoTile(
-                        title = duel.title,
-                        subtitle = duel.subtitle,
-                        large = true,
-                        index = 9,
-                        onClick = duel.onClick,
-                        onLong = pinOf(duel),
-                        pinned = "duel" in pins,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    ) { duel.media() }
-                    BentoTile(
-                        title = daily.title,
-                        subtitle = daily.subtitle,
-                        large = true,
-                        index = 10,
-                        onClick = daily.onClick,
-                        onLong = pinOf(daily),
-                        pinned = "wd" in pins,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    ) { daily.media() }
-                }
+                WideTile(
+                    title = stringResource(R.string.act_sec_games),
+                    subtitle = stringResource(R.string.games_card_sub),
+                    onClick = { onOpenFeature("Games") },
+                    modifier = Modifier.fillMaxWidth().height(124.dp),
+                ) { GamesCollage() }
             }
             item(key = "h_plan") { SectionHeader(stringResource(R.string.act_sec_plan)) }
             item(key = "plan") {
@@ -392,6 +320,100 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
                     pinned = "todo" in pins,
                     modifier = Modifier.fillMaxWidth().height(112.dp),
                 ) { lists.media() }
+            }
+        }
+    }
+}
+
+/** Where each long list was scrolled to, so coming back from a game or another tab lands in the same place. Memory only. */
+internal object ScrollMemory {
+    val pos = HashMap<String, Pair<Int, Int>>()
+}
+
+@Composable
+internal fun rememberMemoryListState(key: String): androidx.compose.foundation.lazy.LazyListState {
+    val saved = remember { ScrollMemory.pos[key] ?: (0 to 0) }
+    val state = androidx.compose.foundation.lazy.rememberLazyListState(saved.first, saved.second)
+    DisposableEffect(state) {
+        onDispose { ScrollMemory.pos[key] = state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }
+    }
+    return state
+}
+
+/** The six games: X and O, Dots and Boxes, Connect Four, Hangman, Word Duel, Daily Word, in that order. */
+@Composable
+private fun gameItems(open: (String) -> Unit): List<ActItem> = listOf(
+    ActItem("xo", stringResource(R.string.xo_title), stringResource(R.string.xo_card_sub), { open("Game") }) { XoArt() },
+    ActItem("dab", stringResource(R.string.dab_title), stringResource(R.string.dab_card_sub), { open("DotsBoxes") }) { DotsArt() },
+    ActItem("c4", stringResource(R.string.c4_title), stringResource(R.string.c4_card_sub), { open("ConnectFour") }) { ConnectFourArt() },
+    ActItem("hang", stringResource(R.string.hang_title), stringResource(R.string.hang_card_sub), { open("Hangman") }) { HangmanArt() },
+    ActItem("duel", stringResource(R.string.duel_title), stringResource(R.string.duel_card_sub), { open("WordDuel") }) { WordDuelArt() },
+    ActItem("wd", stringResource(R.string.daily_title), stringResource(R.string.daily_card_sub), { open("DailyWord") }) { DailyWordArt() },
+)
+
+/** A little collage of four games, for the Games card on the Activity page. */
+@Composable
+private fun GamesCollage() {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Box(Modifier.weight(1f).fillMaxHeight()) { XoArt() }
+            Box(Modifier.weight(1f).fillMaxHeight()) { ConnectFourArt() }
+        }
+        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Box(Modifier.weight(1f).fillMaxHeight()) { HangmanArt() }
+            Box(Modifier.weight(1f).fillMaxHeight()) { WordDuelArt() }
+        }
+    }
+}
+
+/**
+ * The Games page: every game as a big tile, two to a row. Hold a tile to pin it to the Activity rack.
+ * DATA-FLOW: none. Pins are kept in this phone's preferences.
+ */
+@Composable
+fun GamesScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val items = gameItems(onOpen)
+    val pins by remember { ActivityPins.state(context) }.collectAsState()
+    FeatureScaffold(stringResource(R.string.act_sec_games), onBack) {
+        LazyColumn(
+            state = rememberMemoryListState("games"),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "hint") {
+                Text(
+                    stringResource(R.string.games_hint),
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                    style = LdType.Caption,
+                    color = LdColors.colors.inkMuted,
+                )
+            }
+            items(items.chunked(2).size, key = { "row$it" }) { r ->
+                Row(Modifier.fillMaxWidth().height(212.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (i in 0 until 2) {
+                        val item = items.getOrNull(r * 2 + i)
+                        if (item == null) {
+                            Spacer(Modifier.weight(1f))
+                        } else {
+                            BentoTile(
+                                title = item.title,
+                                subtitle = item.subtitle,
+                                large = true,
+                                index = 2 + r * 2 + i,
+                                onClick = item.onClick,
+                                onLong = {
+                                    view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                                    ActivityPins.toggle(context, item.id)
+                                },
+                                pinned = item.id in pins,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            ) { item.media() }
+                        }
+                    }
+                }
             }
         }
     }
