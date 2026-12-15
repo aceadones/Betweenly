@@ -8,7 +8,6 @@
     <string name="invite_game_c4">Connect Four</string>
     <string name="invite_game_hang">Hangman</string>
     <string name="invite_game_duel">Word Duel</string>
-    <string name="invite_game_wd">Daily Word</string>
     <string name="invite_game_draw">Draw together</string>
     <string name="invite_text">Let\'s play %1$s? 🎮</string>
     <string name="invite_text_draw">Let\'s draw together? 🎨</string>

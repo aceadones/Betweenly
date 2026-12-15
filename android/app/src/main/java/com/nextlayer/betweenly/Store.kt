@@ -934,6 +934,7 @@ object Store {
             editor.commit()
             if (!keepHistory) {
                 GameChat.wipe(app)
+                GameStats.wipe(app)
                 // Chat database, encrypted attachments, wallpaper file, and the open-file cache.
                 ChatStore.wipe(app)
                 // Partner drawings and saved drawings. DrawStore does not take this lock.

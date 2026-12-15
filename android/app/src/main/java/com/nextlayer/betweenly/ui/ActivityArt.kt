@@ -502,62 +502,6 @@ internal fun WordDuelArt() {
     }
 }
 
-/** Daily Word: a five-letter row flips tile by tile into green, yellow and grey, then a second row follows. */
-@Composable
-internal fun DailyWordArt() {
-    val loop = rememberLoop(7)
-    val letters = rememberLetters("HEARTSWEET")
-    Box(Modifier.fillMaxSize().artBg()) {
-        Canvas(Modifier.fillMaxSize().loopFade(loop)) {
-            val t = loop.value
-            val w = size.width
-            val h = size.height
-            val tile = min(w * 0.158f, h * 0.2f)
-            val gap = tile * 0.14f
-            val x0 = (w - (5f * tile + 4f * gap)) / 2f
-            val y0 = (h - (3f * tile + 2f * gap)) / 2f
-            val rows = arrayOf("HEART", "SWEET", "")
-            val res = arrayOf(
-                arrayOf(ArtGrey, ArtYellow, ArtGrey, ArtGrey, ArtGreen),
-                arrayOf(ArtGreen, ArtGreen, ArtGreen, ArtGreen, ArtGreen),
-            )
-            val startOf = floatArrayOf(0.08f, 0.5f)
-            for (r in 0 until 3) {
-                for (i in 0 until 5) {
-                    val x = x0 + i * (tile + gap)
-                    val y = y0 + r * (tile + gap)
-                    val c = Offset(x + tile / 2f, y + tile / 2f)
-                    val corner = CornerRadius(tile * 0.22f)
-                    if (r == 2) {
-                        drawRoundRect(Color.White.a(0.35f), Offset(x, y), Size(tile, tile), corner)
-                        drawRoundRect(Color.White.a(0.8f), Offset(x, y), Size(tile, tile), corner, style = Stroke(tile * 0.07f))
-                        continue
-                    }
-                    val appear = if (r == 0) 1f else back(seg(t, 0.38f + i * 0.02f, 0.46f + i * 0.02f))
-                    if (appear <= 0f) {
-                        drawRoundRect(Color.White.a(0.35f), Offset(x, y), Size(tile, tile), corner)
-                        drawRoundRect(Color.White.a(0.8f), Offset(x, y), Size(tile, tile), corner, style = Stroke(tile * 0.07f))
-                        continue
-                    }
-                    val fs = startOf[r] + i * 0.07f
-                    val p = seg(t, fs, fs + 0.14f)
-                    val sy = max(abs(cos(PI.toFloat() * p)), 0.03f)
-                    withTransform({ scale(appear, appear * sy, c) }) {
-                        if (p > 0.5f) {
-                            drawRoundRect(res[r][i], Offset(x, y), Size(tile, tile), corner)
-                            letter(letters[rows[r][i]], c, tile, Color.White)
-                        } else {
-                            drawRoundRect(Color.White, Offset(x, y), Size(tile, tile), corner)
-                            drawRoundRect(ArtGrey.a(0.6f), Offset(x, y), Size(tile, tile), corner, style = Stroke(tile * 0.07f))
-                            letter(letters[rows[r][i]], c, tile, ArtInk)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 /** A few little hearts float up once and stay put over the letters art. */
 @Composable
 internal fun LettersHearts() {

@@ -9,7 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The small chat under a game board (X and O, Dots and Boxes). Each game has its own, kept on this
+ * The small chat of a game (X and O, Dots and Boxes, and the others). Each game has its own, kept on this
  * phone so it is still there when you come back, and shown only on that game's screen. A small
  * centred bubble marks where each new game began.
  *
@@ -108,8 +108,40 @@ object GameChat {
     fun onIncoming(context: Context, json: JSONObject) {
         val text = json.optString("x").trim().take(200)
         if (text.isEmpty()) return
-        val key = json.optString("g").let { if (it in setOf("dab", "c4", "hang", "duel")) it else "xo" }
+        val key = json.optString("g").let { if (it in KEYS) it else "xo" }
+        val kind = reactionOf(text)
+        if (kind != null) {
+            // A reaction is not a chat line: it only floats up on the screen if that game is open.
+            GameReactions.emit(key, kind, mine = false)
+            return
+        }
         add(context, key, Line(1, text, System.currentTimeMillis()))
+    }
+
+    /** The games that have a chat. Draw and Guess is "dg". */
+    val KEYS = setOf("xo", "dab", "c4", "hang", "duel", "dg")
+
+    /** Reactions travel as a zero-width mark plus one emoji, so an older build shows just the emoji as a chat line. */
+    private const val REACT_MARK = "\u200B"
+    private val REACT_EMOJI = mapOf("heart" to "\u2764\uFE0F", "laugh" to "\uD83D\uDE02", "cool" to "\uD83D\uDE0E", "steam" to "\uD83D\uDE24")
+
+    private fun reactionOf(text: String): String? {
+        if (!text.startsWith(REACT_MARK)) return null
+        val rest = text.removePrefix(REACT_MARK)
+        return REACT_EMOJI.entries.firstOrNull { it.value == rest }?.key
+    }
+
+    /** Sends a reaction ("heart", "laugh", "cool" or "steam") to my partner. It is not saved in the chat. */
+    suspend fun sendReaction(context: Context, key: String, kind: String): Boolean {
+        val emoji = REACT_EMOJI[kind] ?: return false
+        return try {
+            // DATA-FLOW: a tiny encrypted game-chat line (a mark and one emoji) to my partner. No wake ping.
+            Outbox.send(context, JSONObject().put("t", "gc").put("g", key).put("x", REACT_MARK + emoji), wake = false)
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**
@@ -140,7 +172,26 @@ object GameChat {
         synchronized(flows) {
             for ((key, flow) in flows) flow.value = emptyList()
         }
-        for (key in listOf("xo", "dab", "c4", "hang", "duel")) Secure.remove(app, "gc_$key")
+        for (key in KEYS) Secure.remove(app, "gc_$key")
         app.getSharedPreferences("game_chat", Context.MODE_PRIVATE).edit().clear().apply()
+    }
+}
+
+/**
+ * Reactions between the two of you inside a game. A screen that is open collects [events] and floats the picture up;
+ * nothing is stored and nothing is collected while no game is open.
+ * DATA-FLOW: none here. The sending is [GameChat.sendReaction].
+ */
+object GameReactions {
+    class Event(val key: String, val kind: String, val mine: Boolean)
+
+    private val flow = kotlinx.coroutines.flow.MutableSharedFlow<Event>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+    )
+    val events: kotlinx.coroutines.flow.SharedFlow<Event> get() = flow
+
+    fun emit(key: String, kind: String, mine: Boolean) {
+        flow.tryEmit(Event(key, kind, mine))
     }
 }

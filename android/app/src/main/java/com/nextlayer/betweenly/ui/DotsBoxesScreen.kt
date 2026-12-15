@@ -41,13 +41,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.nextlayer.betweenly.AppScope
 import com.nextlayer.betweenly.GameChat
 import com.nextlayer.betweenly.Inbox
 import com.nextlayer.betweenly.R
 import com.nextlayer.betweenly.Shared
 import com.nextlayer.betweenly.Store
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import com.nextlayer.betweenly.GameRules
+import com.nextlayer.betweenly.GameStats
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -60,34 +65,40 @@ import org.json.JSONObject
  * DATA-FLOW: the line and box letters (about 60 characters) and whose turn it is, encrypted, to the
  * partner via the relay. Same path as X and O.
  */
-private const val N = 4
-private const val H_LEN = (N + 1) * N
-private const val V_LEN = N * (N + 1)
-private const val B_LEN = N * N
-private const val BLANK_H = "                    "
-private const val BLANK_V = "                    "
-private const val BLANK_B = "                "
+private fun blankLen(n: Int) = Triple((n + 1) * n, n * (n + 1), n * n)
 
-/** One state of a game: horizontal lines, vertical lines, box owners, and whose turn. */
-private class Dab(val h: String, val v: String, val b: String, val turn: String)
+/** One state of a game: [n] boxes a side, horizontal lines, vertical lines, box owners, and whose turn. */
+private class Dab(val n: Int, val h: String, val v: String, val b: String, val turn: String)
+
+private fun blankDab(n: Int): Dab {
+    val (hl, vl, bl) = blankLen(n)
+    return Dab(n, " ".repeat(hl), " ".repeat(vl), " ".repeat(bl), "X")
+}
 
 private class DabPending(val id: String?, val dab: Dab, val mark: String, val ts: Long)
 
-private fun parseDab(d: JSONObject): Dab = Dab(
-    h = d.optString("h", BLANK_H).padEnd(H_LEN, ' ').take(H_LEN),
-    v = d.optString("v", BLANK_V).padEnd(V_LEN, ' ').take(V_LEN),
-    b = d.optString("b", BLANK_B).padEnd(B_LEN, ' ').take(B_LEN),
-    turn = d.optString("t", "X"),
-)
+/** A record without "n" is the old 4 by 4 game. */
+private fun parseDab(d: JSONObject): Dab {
+    val n = GameRules.dabSize(d)
+    val (hl, vl, bl) = blankLen(n)
+    return Dab(
+        n = n,
+        h = d.optString("h").padEnd(hl, ' ').take(hl),
+        v = d.optString("v").padEnd(vl, ' ').take(vl),
+        b = d.optString("b").padEnd(bl, ' ').take(bl),
+        turn = d.optString("t", "X"),
+    )
+}
 
-private fun Dab.toJson(): JSONObject = JSONObject().put("h", h).put("v", v).put("b", b).put("t", turn)
+// "n" is left out for the old 4 by 4, so a partner on an older build still reads the game.
+private fun Dab.toJson(): JSONObject = JSONObject().put("h", h).put("v", v).put("b", b).put("t", turn).also { if (n != 4) it.put("n", n) }
 
 private fun Dab.boxCount(mark: Char): Int = b.count { it == mark }
 
 private fun Dab.over(): Boolean = b.none { it == ' ' }
 
 private fun Dab.boxDone(r: Int, c: Int, h: String = this.h, v: String = this.v): Boolean =
-    h[r * N + c] != ' ' && h[(r + 1) * N + c] != ' ' && v[r * (N + 1) + c] != ' ' && v[r * (N + 1) + c + 1] != ' '
+    h[r * n + c] != ' ' && h[(r + 1) * n + c] != ' ' && v[r * (n + 1) + c] != ' ' && v[r * (n + 1) + c + 1] != ' '
 
 /** Draws one line for [mark]. Closing a box gives it to [mark] and keeps the turn. */
 private fun Dab.play(horizontal: Boolean, index: Int, mark: Char): Dab {
@@ -98,14 +109,14 @@ private fun Dab.play(horizontal: Boolean, index: Int, mark: Char): Dab {
     val vs = nv.toString()
     val nb = StringBuilder(b)
     var closed = 0
-    for (r in 0 until N) for (c in 0 until N) {
-        if (nb[r * N + c] == ' ' && boxDone(r, c, hs, vs)) {
-            nb.setCharAt(r * N + c, mark)
+    for (r in 0 until n) for (c in 0 until n) {
+        if (nb[r * n + c] == ' ' && boxDone(r, c, hs, vs)) {
+            nb.setCharAt(r * n + c, mark)
             closed++
         }
     }
     val next = if (closed > 0) mark.toString() else if (mark == 'X') "O" else "X"
-    return Dab(hs, vs, nb.toString(), next)
+    return Dab(n, hs, vs, nb.toString(), next)
 }
 
 @Composable
@@ -117,6 +128,7 @@ fun DotsBoxesScreen(onBack: () -> Unit) {
     val her = Store.partnerName(context).ifBlank { stringResource(R.string.partner_default) }
     val storeRev by Store.changes.collectAsState()
     var pending by remember { mutableStateOf<DabPending?>(null) }
+    var sheet by remember { mutableStateOf(false) }
     val chatLines by GameChat.lines(context, "dab").collectAsState()
 
     DisposableEffect(Unit) {
@@ -125,6 +137,7 @@ fun DotsBoxesScreen(onBack: () -> Unit) {
     }
     // A new game, started by either of you, leaves a small centred bubble in the game chat.
     LaunchedEffect(game?.id) { GameChat.noteGame(context, "dab", game?.id, game?.mine == true, her) }
+    LaunchedEffect(games) { withContext(Dispatchers.IO) { GameStats.scan(context, "dab") } }
 
     val p = pending
     val usePending = p != null && p.ts > (game?.ts ?: 0L)
@@ -151,25 +164,25 @@ fun DotsBoxesScreen(onBack: () -> Unit) {
     }
 
     fun newGame() {
-        val fresh = Dab(BLANK_H, BLANK_V, BLANK_B, "X")
+        val fresh = blankDab(GameOptions.dabSize(context))
         pending = DabPending(null, fresh, "X", System.currentTimeMillis())
         AppScope.scope.launch { Shared.put(context, "dab", null, fresh.toJson(), wake = true) }
     }
 
-    FeatureScaffold(stringResource(R.string.dab_title), onBack) {
+    GameShell("dab", stringResource(R.string.dab_title), onBack, onSettings = { sheet = true }) {
         if (state == null || myMark == null) {
             Column(
-                Modifier.fillMaxSize().padding(16.dp),
+                Modifier.fillMaxSize().padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             ) {
                 Text(
                     stringResource(R.string.dab_empty),
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = LdColors.colors.inkMuted,
+                    color = GameInk,
                 )
-                AccentPill(stringResource(R.string.xo_start), { newGame() })
+                GameButton(stringResource(R.string.xo_start), { sheet = true }, Modifier.fillMaxWidth(0.8f), height = 60.dp, fontSize = 20.sp)
             }
         } else {
             val myTurn = !over && state.turn == myMark
@@ -183,6 +196,13 @@ fun DotsBoxesScreen(onBack: () -> Unit) {
                 myTurn -> stringResource(R.string.dab_your_turn)
                 else -> stringResource(R.string.xo_their_turn, her)
             }
+            val tone = when {
+                over && mine > theirs -> BannerTone.Win
+                over && theirs > mine -> BannerTone.Lose
+                over -> BannerTone.Wait
+                myTurn -> BannerTone.Mine
+                else -> BannerTone.Wait
+            }
             val onLine = { horizontal: Boolean, index: Int ->
                 if (myTurn) {
                     val next = state.play(horizontal, index, myMark[0])
@@ -191,61 +211,51 @@ fun DotsBoxesScreen(onBack: () -> Unit) {
                     AppScope.scope.launch { Shared.put(context, "dab", id, next.toJson(), wake = true) }
                 }
             }
-            Column(Modifier.fillMaxSize().imePadding()) {
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PlayerChip(
-                            name = me,
-                            score = mine,
-                            mark = myMark[0],
-                            active = myTurn,
-                            avatarRev = storeRev,
-                            load = { Store.myAvatar(context) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        PlayerChip(
-                            name = her,
-                            score = theirs,
-                            mark = herMark,
-                            active = partnerTurn,
-                            avatarRev = storeRev,
-                            load = { Store.partnerAvatar(context) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                        Crossfade(status, animationSpec = Motion.tween(200), label = "dabStatus") { text ->
-                            Text(
-                                text,
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = if (myTurn || over && mine > theirs) LdColors.glow else LdColors.colors.ink,
-                            )
-                        }
-                    }
-                    val boardCd = stringResource(R.string.dab_board_cd)
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .semantics { contentDescription = boardCd }
-                            .ldGlass(RoundedCornerShape(LdRadius.card))
-                            .padding(12.dp),
-                    ) {
-                        DabBoard(state, myTurn, myMark[0], onLine, Modifier.fillMaxSize())
-                    }
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        if (over) AccentPill(stringResource(R.string.xo_again), { newGame() })
-                        else RestartGameButton({ newGame() })
-                    }
-                    Spacer(Modifier.height(4.dp))
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PlayerChip(
+                        name = me,
+                        score = mine,
+                        mark = myMark[0],
+                        active = myTurn,
+                        avatarRev = storeRev,
+                        load = { Store.myAvatar(context) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    PlayerChip(
+                        name = her,
+                        score = theirs,
+                        mark = herMark,
+                        active = partnerTurn,
+                        avatarRev = storeRev,
+                        load = { Store.partnerAvatar(context) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                GameChatBox("dab", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp))
+                GameBanner(status, tone)
+                val boardCd = stringResource(R.string.dab_board_cd)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .semantics { contentDescription = boardCd }
+                        .gamePanel(RoundedCornerShape(24.dp))
+                        .padding(12.dp),
+                ) {
+                    DabBoard(state, myTurn, myMark[0], onLine, Modifier.fillMaxSize())
+                }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    GameButton(stringResource(R.string.game_new_game), { sheet = true }, Modifier.fillMaxWidth(0.7f), candy = if (over) CandyCrimson else CandyWine)
+                }
+                Spacer(Modifier.height(12.dp))
             }
         }
+    }
+    if (sheet) {
+        GameOptionsSheet("dab", inProgress = state != null && !over, onStart = { sheet = false; newGame() }, onDismiss = { sheet = false })
     }
 }
 
@@ -255,29 +265,31 @@ private fun DabBoard(state: Dab, myTurn: Boolean, myMark: Char, onLine: (Boolean
     val stateNow = rememberUpdatedState(state)
     val turnNow = rememberUpdatedState(myTurn)
     val tap = rememberUpdatedState(onLine)
+    val n = state.n
     Canvas(
         modifier.pointerInput(Unit) {
             detectTapGestures { off ->
                 if (!turnNow.value) return@detectTapGestures
+                val n = stateNow.value.n
                 val pad = size.width * 0.06f
-                val step = (size.width - pad * 2f) / N
+                val step = (size.width - pad * 2f) / n
                 var best = Float.MAX_VALUE
                 var bestH = true
                 var bestIdx = -1
                 val st = stateNow.value
-                for (r in 0..N) for (c in 0 until N) {
-                    if (st.h[r * N + c] != ' ') continue
+                for (r in 0..n) for (c in 0 until n) {
+                    if (st.h[r * n + c] != ' ') continue
                     val mx = pad + (c + 0.5f) * step
                     val my = pad + r * step
                     val d = (off.x - mx) * (off.x - mx) + (off.y - my) * (off.y - my)
-                    if (d < best) { best = d; bestH = true; bestIdx = r * N + c }
+                    if (d < best) { best = d; bestH = true; bestIdx = r * n + c }
                 }
-                for (r in 0 until N) for (c in 0..N) {
-                    if (st.v[r * (N + 1) + c] != ' ') continue
+                for (r in 0 until n) for (c in 0..n) {
+                    if (st.v[r * (n + 1) + c] != ' ') continue
                     val mx = pad + c * step
                     val my = pad + (r + 0.5f) * step
                     val d = (off.x - mx) * (off.x - mx) + (off.y - my) * (off.y - my)
-                    if (d < best) { best = d; bestH = false; bestIdx = r * (N + 1) + c }
+                    if (d < best) { best = d; bestH = false; bestIdx = r * (n + 1) + c }
                 }
                 val limit = step * 0.5f
                 if (bestIdx >= 0 && best <= limit * limit) tap.value(bestH, bestIdx)
@@ -285,11 +297,11 @@ private fun DabBoard(state: Dab, myTurn: Boolean, myMark: Char, onLine: (Boolean
         },
     ) {
         val pad = size.width * 0.06f
-        val step = (size.width - pad * 2f) / N
+        val step = (size.width - pad * 2f) / n
         fun dot(r: Int, c: Int) = Offset(pad + c * step, pad + r * step)
         // Claimed boxes first, so lines sit on top.
-        for (r in 0 until N) for (c in 0 until N) {
-            val owner = state.b[r * N + c]
+        for (r in 0 until n) for (c in 0 until n) {
+            val owner = state.b[r * n + c]
             if (owner == ' ') continue
             val col = markColor(owner)
             val tl = dot(r, c)
@@ -309,9 +321,9 @@ private fun DabBoard(state: Dab, myTurn: Boolean, myMark: Char, onLine: (Boolean
                 drawLine(Color.White.copy(alpha = 0.6f), a, b, step * 0.018f, StrokeCap.Round)
             }
         }
-        for (r in 0..N) for (c in 0 until N) segment(dot(r, c), dot(r, c + 1), state.h[r * N + c])
-        for (r in 0 until N) for (c in 0..N) segment(dot(r, c), dot(r + 1, c), state.v[r * (N + 1) + c])
-        for (r in 0..N) for (c in 0..N) {
+        for (r in 0..n) for (c in 0 until n) segment(dot(r, c), dot(r, c + 1), state.h[r * n + c])
+        for (r in 0 until n) for (c in 0..n) segment(dot(r, c), dot(r + 1, c), state.v[r * (n + 1) + c])
+        for (r in 0..n) for (c in 0..n) {
             drawCircle(Color.White.copy(alpha = 0.18f), step * 0.10f, dot(r, c))
             drawCircle(Color.White.copy(alpha = 0.92f), step * 0.055f, dot(r, c))
         }

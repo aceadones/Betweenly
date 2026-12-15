@@ -20,6 +20,9 @@ object Shared {
     /** Fixed id for the one countdown record, so both phones edit the same row. */
     const val COUNTDOWN_ID = "c0de000000000001"
 
+    /** Records that are games. A move in one of these counts toward today's streak, like a chat line does. ("wd", the removed Daily Word, still decodes but is ignored.) */
+    private val GAME_FEATURES = setOf("xo", "dab", "c4", "hang", "duel", "dg")
+
     fun items(context: Context, feature: String): List<SharedItem> =
         ChatStore.listShared(context).mapNotNull { m ->
             val j = m.json
@@ -58,6 +61,7 @@ object Shared {
             ChatStore.updateJson(context, id, json)
         }
         com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
+        if (del == 0 && feature in GAME_FEATURES) PetStore.record(context, mine = true)
         try {
             // DATA-FLOW: this record, padded and sealed, posted to my relay outbox. The relay stores ciphertext only.
             Outbox.send(context, json, wake)
@@ -78,7 +82,7 @@ object Shared {
             if (json.optInt("del") != 1) {
                 event = when (json.optString("f")) {
                     "cd" -> NotifEvent.CountdownNew
-                    "xo", "dab", "c4", "hang", "duel", "wd" -> NotifEvent.GameStart
+                    in GAME_FEATURES -> NotifEvent.GameStart
                     "letter" -> NotifEvent.Letter
                     else -> null
                 }
@@ -88,15 +92,18 @@ object Shared {
             if (json.optInt("del") != 1) {
                 event = when (json.optString("f")) {
                     "cd" -> NotifEvent.CountdownChanged
-                    "xo", "dab", "c4", "hang", "duel", "wd" -> NotifEvent.GameMove
+                    in GAME_FEATURES -> NotifEvent.GameMove
                     else -> null
                 }
             }
         }
         com.nextlayer.betweenly.ui.WidgetsRefresh.later(context)
+        if (json.optInt("del") != 1 && json.optString("f") in GAME_FEATURES && (existing == null || ts > existing.json.optLong("ts", 0L))) {
+            PetStore.record(context, mine = false)
+        }
         if (event != null) {
             val open = when (json.optString("f")) {
-                "xo", "dab", "c4", "hang", "duel", "wd", "letters", "countdown" -> json.optString("f").let { if (it == "cd") "countdown" else it }
+                in GAME_FEATURES, "letters", "countdown" -> json.optString("f").let { if (it == "cd") "countdown" else it }
                 "letter" -> "letters"
                 "cd" -> "countdown"
                 else -> "activity"

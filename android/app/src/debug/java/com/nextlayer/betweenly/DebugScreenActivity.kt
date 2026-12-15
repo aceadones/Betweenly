@@ -120,6 +120,19 @@ class DebugScreenActivity : ComponentActivity() {
                     }
                     "games" -> com.nextlayer.betweenly.ui.GamesScreen(onBack = { finish() }, onOpen = {})
                     "duel" -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = { finish() })
+                    // Seeded games for screenshots: --es screen xo|xo5|dab|dab6|c4|c48|duelplay|hangwin|hanglose
+                    "xo", "xo5", "dab", "dab6", "c4", "c48", "duelplay", "duelpick", "hanglose" -> {
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { seedGame(which) }
+                        }
+                        when (which) {
+                            "xo", "xo5" -> com.nextlayer.betweenly.ui.GameScreen(onBack = { finish() })
+                            "dab", "dab6" -> com.nextlayer.betweenly.ui.DotsBoxesScreen(onBack = { finish() })
+                            "c4", "c48" -> com.nextlayer.betweenly.ui.ConnectFourScreen(onBack = { finish() })
+                            "hanglose" -> com.nextlayer.betweenly.ui.HangmanScreen(onBack = { finish() })
+                            else -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = { finish() })
+                        }
+                    }
                     "hang", "hangset", "hangwin" -> {
                         androidx.compose.runtime.LaunchedEffect(Unit) {
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -137,6 +150,36 @@ class DebugScreenActivity : ComponentActivity() {
                     }
                     "pets", "pets2" -> com.nextlayer.betweenly.ui.DebugPetStages(intent.getIntExtra("outfit", 0))
                     else -> DrawingStudioScreen(onClose = { finish() })
+                }
+            }
+        }
+    }
+
+    /** Seeds an incoming record from the "partner" so a game screen has something to show. Debug only. */
+    private fun seedGame(which: String) {
+        fun incoming(f: String, d: org.json.JSONObject, id: String = ChatStore.newId()) {
+            val j = org.json.JSONObject().put("t", "sd").put("id", id).put("f", f)
+                .put("ts", System.currentTimeMillis()).put("d", d).put("del", 0)
+            Shared.onIncoming(this, j)
+        }
+        when (which) {
+            "xo" -> incoming("xo", org.json.JSONObject().put("b", "XO  X    ").put("t", "O"))
+            "xo5" -> incoming("xo", org.json.JSONObject().put("n", 5).put("b", "XO  O" + "  X  " + " OX  " + "     " + "X    ").put("t", "O"))
+            "dab" -> incoming("dab", org.json.JSONObject().put("h", "XO  O    X    O    ").put("v", "X  O O   X   O    ").put("b", "                ").put("t", "O"))
+            "dab6" -> {
+                val n = 6
+                incoming("dab", org.json.JSONObject().put("n", n).put("h", "X".repeat(5) + " ".repeat((n + 1) * n - 5))
+                    .put("v", "O".repeat(4) + " ".repeat(n * (n + 1) - 4)).put("b", " ".repeat(n * n)).put("t", "O"))
+            }
+            "c4" -> incoming("c4", org.json.JSONObject().put("b", " ".repeat(35) + "RY" + " ".repeat(0) + "").put("t", "Y"))
+            "c48" -> incoming("c4", org.json.JSONObject().put("c", 8).put("r", 7).put("b", " ".repeat(48) + "RY RR YY ").put("t", "Y"))
+            "hanglose" -> incoming("hang", org.json.JSONObject().put("w", "kitten").put("g", "zxqjvw"))
+            "duelpick" -> { val id = ChatStore.newId(); incoming("duel", org.json.JSONObject().put("r", id).put("w", "crane").put("g", "slate,irate"), id) }
+            "duelplay" -> {
+                val id = ChatStore.newId()
+                incoming("duel", org.json.JSONObject().put("r", id).put("w", "crane").put("g", "slate,irate"), id)
+                kotlinx.coroutines.runBlocking {
+                    Shared.put(this@DebugScreenActivity, "duel", null, org.json.JSONObject().put("r", id).put("w", "piano").put("g", "audio,crown"))
                 }
             }
         }

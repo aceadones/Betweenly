@@ -13,8 +13,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.border
+import com.nextlayer.betweenly.GameRules
+import com.nextlayer.betweenly.GameStats
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -64,42 +69,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-private const val C4_COLS = 7
-private const val C4_ROWS = 6
 private val RedDisc = Color(0xFFFF5C76)
 private val YellowDisc = Color(0xFFFFC857)
 
-/** The four cells of the first line of four, or null. [b] is row-major, row 0 on top. */
-private fun fourInRow(b: String): IntArray? {
-    val dirs = arrayOf(intArrayOf(0, 1), intArrayOf(1, 0), intArrayOf(1, 1), intArrayOf(1, -1))
-    for (r in 0 until C4_ROWS) for (c in 0 until C4_COLS) {
-        val ch = b[r * C4_COLS + c]
-        if (ch == ' ') continue
-        for (d in dirs) {
-            val cells = IntArray(4)
-            var ok = true
-            for (k in 0 until 4) {
-                val rr = r + d[0] * k
-                val cc = c + d[1] * k
-                if (rr !in 0 until C4_ROWS || cc !in 0 until C4_COLS || b[rr * C4_COLS + cc] != ch) {
-                    ok = false
-                    break
-                }
-                cells[k] = rr * C4_COLS + cc
-            }
-            if (ok) return cells
-        }
-    }
-    return null
-}
-
-private class C4Pending(val id: String?, val board: String, val turn: String, val mark: String, val ts: Long)
+private class C4Pending(val id: String?, val board: String, val turn: String, val mark: String, val cols: Int, val rows: Int, val ts: Long)
 
 /**
  * Connect Four with your partner. The one who starts is red. A move syncs as a small sealed record,
- * the same way X and O does, and pings the other phone.
+ * the same way X and O does, and pings the other phone. The board is 7 by 6 unless the record says
+ * otherwise ("c" columns and "r" rows, left out for the old size).
  *
- * DATA-FLOW: the board (42 characters) and whose turn it is, encrypted, to the partner via the relay.
+ * DATA-FLOW: the board (up to 56 characters) and whose turn it is, encrypted, to the partner via the relay.
  */
 @Composable
 fun ConnectFourScreen(onBack: () -> Unit) {
@@ -108,6 +88,7 @@ fun ConnectFourScreen(onBack: () -> Unit) {
     val game = games.maxByOrNull { it.ts }
     val her = Store.partnerName(context).ifBlank { stringResource(R.string.partner_default) }
     var pending by remember { mutableStateOf<C4Pending?>(null) }
+    var sheet by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         GameChat.openKey = "c4"
@@ -118,15 +99,18 @@ fun ConnectFourScreen(onBack: () -> Unit) {
         val mine = game?.mine == true
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GameChat.noteGame(context, "c4", gid, mine, her) }
     }
+    LaunchedEffect(games) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GameStats.scan(context, "c4") } }
 
     val p = pending
     val usePending = p != null && p.ts > (game?.ts ?: 0L)
-    val empty = " ".repeat(C4_COLS * C4_ROWS)
+    val cols = if (usePending) p!!.cols else game?.d?.let { GameRules.c4Cols(it) } ?: 7
+    val rows = if (usePending) p!!.rows else game?.d?.let { GameRules.c4Rows(it) } ?: 6
+    val empty = " ".repeat(cols * rows)
     val board = if (usePending) p!!.board else game?.d?.optString("b", empty)?.padEnd(empty.length, ' ')?.take(empty.length)
     val turn = if (usePending) p!!.turn else game?.d?.optString("t", "R")
     val myMark = if (usePending) p!!.mark else game?.let { if (it.mine) "R" else "Y" }
     val gameId = if (usePending) p!!.id else game?.id
-    val win = board?.let { fourInRow(it) }
+    val win = board?.let { GameRules.lineOf(it, cols, rows, 4) }
     val full = board?.none { it == ' ' } == true
     val over = win != null || full
     val partnerTurn = board != null && !over && turn != null && myMark != null && turn != myMark
@@ -146,111 +130,184 @@ fun ConnectFourScreen(onBack: () -> Unit) {
 
     fun newGame() {
         val now = System.currentTimeMillis()
-        pending = C4Pending(null, empty, "R", "R", now)
-        val d = JSONObject().put("b", empty).put("t", "R")
+        val preset = GameOptions.c4Preset(context)
+        val c = GameOptions.C4_COLS[preset]
+        val r = GameOptions.C4_ROWS[preset]
+        val blank = " ".repeat(c * r)
+        pending = C4Pending(null, blank, "R", "R", c, r, now)
+        val d = JSONObject().put("b", blank).put("t", "R")
+        // Left out for the old 7 by 6, so a partner on an older build still reads the game.
+        if (c != 7 || r != 6) d.put("c", c).put("r", r)
         AppScope.scope.launch { Shared.put(context, "c4", null, d, wake = true) }
     }
 
-    FeatureScaffold(stringResource(R.string.c4_title), onBack) {
+    GameShell("c4", stringResource(R.string.c4_title), onBack, onSettings = { sheet = true }) {
         if (board == null || turn == null || myMark == null) {
             Column(
-                Modifier.fillMaxSize().padding(16.dp),
+                Modifier.fillMaxSize().padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             ) {
                 Text(
                     stringResource(R.string.c4_empty),
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = LdColors.colors.inkMuted,
+                    color = GameInk,
                 )
-                AccentPill(stringResource(R.string.c4_start), { newGame() })
+                GameButton(stringResource(R.string.c4_start), { sheet = true }, Modifier.fillMaxWidth(0.8f), height = 60.dp, fontSize = 20.sp)
             }
-            return@FeatureScaffold
-        }
-        val myTurn = !over && turn == myMark
-        val status = when {
-            win != null -> if (board[win[0]].toString() == myMark) stringResource(R.string.c4_you_won) else stringResource(R.string.c4_they_won, her)
-            full -> stringResource(R.string.c4_draw)
-            myTurn -> stringResource(R.string.c4_your_turn)
-            else -> stringResource(R.string.c4_their_turn, her)
-        }
-        fun drop(col: Int) {
-            if (!myTurn) return
-            var row = -1
-            for (r in C4_ROWS - 1 downTo 0) if (board[r * C4_COLS + col] == ' ') {
-                row = r
-                break
+        } else {
+            val myTurn = !over && turn == myMark
+            val iWon = win != null && board[win[0]].toString() == myMark
+            val status = when {
+                win != null -> if (iWon) stringResource(R.string.c4_you_won) else stringResource(R.string.c4_they_won, her)
+                full -> stringResource(R.string.c4_draw)
+                myTurn -> stringResource(R.string.c4_your_turn)
+                else -> stringResource(R.string.c4_their_turn, her)
             }
-            if (row < 0) return
-            val nb = StringBuilder(board).also { it.setCharAt(row * C4_COLS + col, myMark[0]) }.toString()
-            val next = if (myMark == "R") "Y" else "R"
-            pending = C4Pending(gameId, nb, next, myMark, System.currentTimeMillis())
-            val d = JSONObject().put("b", nb).put("t", next)
-            val id = gameId
-            AppScope.scope.launch { Shared.put(context, "c4", id, d, wake = true) }
-        }
-        Column(Modifier.fillMaxSize().imePadding()) {
-            Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        status,
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = if (myTurn || win != null && board[win[0]].toString() == myMark) LdColors.glow else LdColors.colors.ink,
-                    )
+            val tone = when {
+                over && iWon -> BannerTone.Win
+                over && win != null -> BannerTone.Lose
+                over -> BannerTone.Wait
+                myTurn -> BannerTone.Mine
+                else -> BannerTone.Wait
+            }
+            fun drop(col: Int) {
+                if (!myTurn) return
+                var row = -1
+                for (r in rows - 1 downTo 0) if (board[r * cols + col] == ' ') {
+                    row = r
+                    break
                 }
+                if (row < 0) return
+                val nb = StringBuilder(board).also { it.setCharAt(row * cols + col, myMark[0]) }.toString()
+                val next = if (myMark == "R") "Y" else "R"
+                pending = C4Pending(gameId, nb, next, myMark, cols, rows, System.currentTimeMillis())
+                val d = JSONObject().put("b", nb).put("t", next)
+                if (cols != 7 || rows != 6) d.put("c", cols).put("r", rows)
+                val id = gameId
+                AppScope.scope.launch { Shared.put(context, "c4", id, d, wake = true) }
+            }
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    DiscKey(RedDisc, if (myMark == "R") stringResource(R.string.you) else her, Modifier.weight(1f), active = turn == "R" && !over)
+                    DiscKey(YellowDisc, if (myMark == "Y") stringResource(R.string.you) else her, Modifier.weight(1f), active = turn == "Y" && !over)
+                }
+                GameBanner(status, tone)
                 val cd = stringResource(R.string.c4_board_cd)
                 val wins = win?.toSet() ?: emptySet()
                 Canvas(
                     Modifier
                         .fillMaxWidth()
-                        .aspectRatio(C4_COLS / C4_ROWS.toFloat())
+                        .aspectRatio(cols / rows.toFloat())
                         .semantics { contentDescription = cd }
-                        .clip(RoundedCornerShape(LdRadius.card))
-                        .background(Color(0xFF2A3A8C))
-                        .pointerInput(myTurn, board) {
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF6B1F42))
+                        .pointerInput(myTurn, board, cols) {
                             detectTapGestures { at ->
-                                val col = (at.x / (size.width / C4_COLS.toFloat())).toInt().coerceIn(0, C4_COLS - 1)
+                                val col = (at.x / (size.width / cols.toFloat())).toInt().coerceIn(0, cols - 1)
                                 drop(col)
                             }
                         },
                 ) {
-                    val cell = size.width / C4_COLS
-                    for (r in 0 until C4_ROWS) for (c in 0 until C4_COLS) {
-                        val ch = board[r * C4_COLS + c]
+                    val cell = size.width / cols
+                    for (r in 0 until rows) for (c in 0 until cols) {
+                        val ch = board[r * cols + c]
                         val center = Offset(c * cell + cell / 2f, r * cell + cell / 2f)
                         val color = when (ch) {
                             'R' -> RedDisc
                             'Y' -> YellowDisc
-                            else -> Color(0xFF16205E)
+                            else -> Color(0xFF2A0A18)
                         }
+                        drawCircle(Color(0x44FFFFFF), cell * 0.41f, center + Offset(0f, cell * 0.02f))
                         drawCircle(color, cell * 0.38f, center)
-                        if ((r * C4_COLS + c) in wins) {
+                        if (ch != ' ') drawCircle(Color.White.copy(alpha = 0.28f), cell * 0.2f, center + Offset(-cell * 0.09f, -cell * 0.1f))
+                        if ((r * cols + c) in wins) {
                             drawCircle(Color.White, cell * 0.38f, center, style = Stroke(width = cell * 0.08f))
                         }
                     }
                 }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    if (over) AccentPill(stringResource(R.string.c4_again), { newGame() })
-                    else RestartGameButton({ newGame() })
+                    GameButton(stringResource(R.string.game_new_game), { sheet = true }, Modifier.fillMaxWidth(0.7f), candy = if (over) CandyCrimson else CandyWine)
                 }
+                Spacer(Modifier.height(12.dp))
             }
-            GameChatBox("c4", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp))
+        }
+    }
+    if (sheet) {
+        GameOptionsSheet("c4", inProgress = board != null && !over, onStart = { sheet = false; newGame() }, onDismiss = { sheet = false })
+    }
+}
+
+/** A coloured disc and whose it is, glowing while it is that colour's turn. */
+@Composable
+private fun DiscKey(color: Color, name: String, modifier: Modifier, active: Boolean) {
+    Row(
+        modifier
+            .gamePanel(RoundedCornerShape(16.dp))
+            .border(2.dp, if (active) color else Color.Transparent, RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.size(26.dp).background(color, androidx.compose.foundation.shape.CircleShape))
+        Text(name, color = GameInk, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+private val HANG_MAX = GameRules.HANG_MAX
+
+private class HangPending(val id: String?, val word: String, val guessed: String, val ts: Long)
+
+/** The gallows picture for [stage] misses (0 to 6), or [win]. The bundled illustration when it is in the app, else the old drawn one. It pops when a stage is added. */
+@Composable
+private fun HangPicture(wrong: Int, win: Boolean, modifier: Modifier = Modifier) {
+    val stage = wrong.coerceIn(0, 6)
+    val res = rememberDrawableId(if (win) "hang_win" else "hang_$stage")
+    val pop = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(stage, win) {
+        if (Motion.enabled && (stage > 0 || win)) {
+            pop.snapTo(0.8f)
+            pop.animateTo(1f, spring(dampingRatio = 0.3f, stiffness = 260f))
+        } else {
+            pop.snapTo(1f)
+        }
+    }
+    Box(modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }, contentAlignment = Alignment.Center) {
+        if (res != 0) {
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(res),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Canvas(Modifier.fillMaxHeight().aspectRatio(1f)) {
+                val ink = Color(0xFFD9C3CC)
+                val w = size.width
+                val sw = 5.dp.toPx()
+                drawLine(ink, Offset(w * 0.1f, w * 0.95f), Offset(w * 0.9f, w * 0.95f), sw, StrokeCap.Round)
+                drawLine(ink, Offset(w * 0.25f, w * 0.95f), Offset(w * 0.25f, w * 0.05f), sw, StrokeCap.Round)
+                drawLine(ink, Offset(w * 0.25f, w * 0.05f), Offset(w * 0.65f, w * 0.05f), sw, StrokeCap.Round)
+                drawLine(ink, Offset(w * 0.65f, w * 0.05f), Offset(w * 0.65f, w * 0.17f), sw, StrokeCap.Round)
+                val body = if (win) YellowDisc else RedDisc
+                val m = if (win) 6 else wrong
+                if (m >= 1) drawCircle(body, w * 0.07f, Offset(w * 0.65f, w * 0.24f), style = Stroke(sw))
+                if (m >= 2) drawLine(body, Offset(w * 0.65f, w * 0.31f), Offset(w * 0.65f, w * 0.55f), sw, StrokeCap.Round)
+                if (m >= 3) drawLine(body, Offset(w * 0.65f, w * 0.37f), Offset(w * 0.54f, w * 0.48f), sw, StrokeCap.Round)
+                if (m >= 4) drawLine(body, Offset(w * 0.65f, w * 0.37f), Offset(w * 0.76f, w * 0.48f), sw, StrokeCap.Round)
+                if (m >= 5) drawLine(body, Offset(w * 0.65f, w * 0.55f), Offset(w * 0.55f, w * 0.72f), sw, StrokeCap.Round)
+                if (m >= 6) drawLine(body, Offset(w * 0.65f, w * 0.55f), Offset(w * 0.75f, w * 0.72f), sw, StrokeCap.Round)
+            }
         }
     }
 }
 
-private const val HANG_MAX = 7
-
-private class HangPending(val id: String?, val word: String, val guessed: String, val ts: Long)
-
 /**
  * Hangman with your partner. The one who starts picks a secret word, the other guesses letters.
- * Either of you can start a new round by picking a word.
+ * Either of you can start a new round by picking a word. Six wrong guesses lose.
  *
  * DATA-FLOW: the secret word and the letters guessed so far, encrypted, to the partner via the relay.
  */
@@ -262,6 +319,7 @@ fun HangmanScreen(onBack: () -> Unit) {
     val her = Store.partnerName(context).ifBlank { stringResource(R.string.partner_default) }
     var pending by remember { mutableStateOf<HangPending?>(null) }
     var typing by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
 
     DisposableEffect(Unit) {
@@ -273,6 +331,7 @@ fun HangmanScreen(onBack: () -> Unit) {
         val mine = game?.mine == true
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GameChat.noteGame(context, "hang", gid, mine, her) }
     }
+    LaunchedEffect(games) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GameStats.scan(context, "hang") } }
 
     val p = pending
     val usePending = p != null && p.ts > (game?.ts ?: 0L)
@@ -334,32 +393,32 @@ fun HangmanScreen(onBack: () -> Unit) {
         AppScope.scope.launch { Shared.put(context, "hang", id, d, wake = true) }
     }
 
-    FeatureScaffold(stringResource(R.string.hang_title), onBack) {
+    GameShell("hang", stringResource(R.string.hang_title), onBack, onSettings = { sheet = true }) {
         if (word.isEmpty() || typing) {
             Column(
-                Modifier.fillMaxSize().padding(16.dp).imePadding(),
+                Modifier.fillMaxSize().padding(20.dp).imePadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             ) {
                 Text(
                     stringResource(R.string.hang_empty),
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = LdColors.colors.inkMuted,
+                    color = GameInk,
                 )
                 if (typing || word.isEmpty()) {
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .ldGlass(RoundedCornerShape(LdRadius.card))
-                            .padding(16.dp),
+                            .gamePanel(RoundedCornerShape(20.dp))
+                            .padding(18.dp),
                     ) {
                         BasicTextField(
                             value = draft,
                             onValueChange = { draft = it.lowercase().filter { c -> c in 'a'..'z' }.take(16) },
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.headlineSmall.copy(color = LdColors.colors.ink, textAlign = TextAlign.Center),
-                            cursorBrush = SolidColor(LdColors.primary),
+                            textStyle = MaterialTheme.typography.headlineSmall.copy(color = GameInk, textAlign = TextAlign.Center, letterSpacing = 4.sp),
+                            cursorBrush = SolidColor(Color(0xFFFFC857)),
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -367,19 +426,19 @@ fun HangmanScreen(onBack: () -> Unit) {
                             Text(
                                 stringResource(R.string.hang_word_hint),
                                 modifier = Modifier.align(Alignment.Center),
-                                color = LdColors.colors.inkMuted,
+                                color = GameInkMuted,
                             )
                         }
                     }
-                    AccentPill(stringResource(R.string.hang_set), { sendWord(draft) }, enabled = draft.length >= 2)
+                    GameButton(stringResource(R.string.hang_set), { sendWord(draft) }, Modifier.fillMaxWidth(), enabled = draft.length >= 2, height = 58.dp)
                     if (word.isNotEmpty()) {
-                        TextButton(onClick = { typing = false; draft = "" }) { Text(stringResource(R.string.game_restart_no)) }
+                        TextButton(onClick = { typing = false; draft = "" }) { Text(stringResource(R.string.game_restart_no), color = GameInk) }
                     }
                 } else {
-                    AccentPill(stringResource(R.string.hang_start), { typing = true })
+                    GameButton(stringResource(R.string.hang_start), { typing = true }, Modifier.fillMaxWidth(0.8f), height = 60.dp, fontSize = 20.sp)
                 }
             }
-            return@FeatureScaffold
+            return@GameShell
         }
         val tried = guessed.filter { it in 'a'..'z' }.toList().distinct()
         val last = tried.lastOrNull()
@@ -391,59 +450,66 @@ fun HangmanScreen(onBack: () -> Unit) {
             iSet -> stringResource(R.string.hang_they_guess, her)
             else -> stringResource(R.string.hang_you_guess)
         }
+        val tone = when {
+            solved -> if (iSet) BannerTone.Lose else BannerTone.Win
+            lost -> if (iSet) BannerTone.Win else BannerTone.Lose
+            myGuessTurn -> BannerTone.Mine
+            else -> BannerTone.Wait
+        }
+        val sub = when {
+            over -> null
+            iSet -> stringResource(R.string.hang_you_set, her)
+            else -> stringResource(R.string.hang_you_pick, her)
+        }
         Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().imePadding()) {
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+            Column(
+                Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                GameBanner(status, tone, sub = sub)
+                Box(
+                    Modifier.fillMaxWidth().height(230.dp).gamePanel(RoundedCornerShape(24.dp)).padding(8.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        status,
-                        modifier = Modifier.padding(top = 8.dp),
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = if (myGuessTurn || solved || (iSet && last != null && !over)) LdColors.glow else LdColors.colors.ink,
-                    )
-                Canvas(Modifier.size(150.dp)) {
-                    val ink = Color(0xFFB9B6C9)
-                    val w = size.width
-                    val sw = 5.dp.toPx()
-                    drawLine(ink, Offset(w * 0.1f, w * 0.95f), Offset(w * 0.9f, w * 0.95f), sw, StrokeCap.Round)
-                    drawLine(ink, Offset(w * 0.25f, w * 0.95f), Offset(w * 0.25f, w * 0.05f), sw, StrokeCap.Round)
-                    drawLine(ink, Offset(w * 0.25f, w * 0.05f), Offset(w * 0.65f, w * 0.05f), sw, StrokeCap.Round)
-                    drawLine(ink, Offset(w * 0.65f, w * 0.05f), Offset(w * 0.65f, w * 0.17f), sw, StrokeCap.Round)
-                    val body = RedDisc
-                    if (wrong >= 1) drawCircle(body, w * 0.07f, Offset(w * 0.65f, w * 0.24f), style = Stroke(sw))
-                    if (wrong >= 2) drawLine(body, Offset(w * 0.65f, w * 0.31f), Offset(w * 0.65f, w * 0.55f), sw, StrokeCap.Round)
-                    if (wrong >= 3) drawLine(body, Offset(w * 0.65f, w * 0.37f), Offset(w * 0.54f, w * 0.48f), sw, StrokeCap.Round)
-                    if (wrong >= 4) drawLine(body, Offset(w * 0.65f, w * 0.37f), Offset(w * 0.76f, w * 0.48f), sw, StrokeCap.Round)
-                    if (wrong >= 5) drawLine(body, Offset(w * 0.65f, w * 0.55f), Offset(w * 0.55f, w * 0.72f), sw, StrokeCap.Round)
-                    if (wrong >= 6) drawLine(body, Offset(w * 0.65f, w * 0.55f), Offset(w * 0.75f, w * 0.72f), sw, StrokeCap.Round)
-                    if (wrong >= 7) {
-                        drawLine(body, Offset(w * 0.61f, w * 0.22f), Offset(w * 0.64f, w * 0.25f), sw)
-                        drawLine(body, Offset(w * 0.66f, w * 0.22f), Offset(w * 0.69f, w * 0.25f), sw)
+                    HangPicture(wrong, win = solved && !iSet, modifier = Modifier.fillMaxSize())
+                    Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        for (i in 1..HANG_MAX) {
+                            Box(Modifier.size(9.dp).background(if (i <= wrong) RedDisc else Color(0x44FFFFFF), androidx.compose.foundation.shape.CircleShape))
+                        }
                     }
                 }
-                    HangWord(word, guessed, showAll = iSet || over, over = over, solved = solved)
-                    Text(
-                        stringResource(R.string.hang_wrong, wrong, HANG_MAX),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = LdColors.colors.inkMuted,
-                    )
-                    if (iSet || over) TriedStrip(tried, word)
-                    if (!iSet && !over) {
-                        val marks = tried.associateWith { if (it in word) KEY_HIT else KEY_MISS }
-                        GameKeyboard(marks, enabled = myGuessTurn, onKey = { guess(it) }, lockUsed = true, missRed = true)
-                    }
-                    if (over) AccentPill(stringResource(R.string.hang_again), { typing = true })
-                    else RestartGameButton({ typing = true })
-                    Box(Modifier.height(4.dp))
+                Text(
+                    if (iSet) stringResource(R.string.hang_your_word_label) else stringResource(R.string.hang_their_word_label),
+                    color = GameInkMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 2.sp,
+                )
+                HangWord(word, guessed, showAll = iSet || over, over = over, solved = solved)
+                Text(
+                    stringResource(R.string.hang_wrong, wrong, HANG_MAX),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GameInkMuted,
+                )
+                if (iSet || over) TriedStrip(tried, word)
+                if (!iSet && !over) {
+                    val marks = tried.associateWith { if (it in word) KEY_HIT else KEY_MISS }
+                    GameKeyboard(marks, enabled = myGuessTurn, onKey = { guess(it) }, lockUsed = true, missRed = true)
                 }
-                GameChatBox("hang", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp))
+                GameButton(
+                    stringResource(if (over) R.string.hang_again else R.string.game_new_game),
+                    { sheet = true },
+                    Modifier.fillMaxWidth(0.7f),
+                    candy = if (over) CandyCrimson else CandyWine,
+                )
+                Box(Modifier.height(12.dp))
             }
             if (party) PartyBurst(Modifier.fillMaxSize(), seed = gameId.hashCode())
         }
+    }
+    if (sheet) {
+        GameOptionsSheet("hang", inProgress = word.isNotEmpty() && !over, onStart = { sheet = false; typing = true }, onDismiss = { sheet = false })
     }
 }
 
@@ -469,7 +535,7 @@ internal fun HangWord(word: String, guessed: String, showAll: Boolean, over: Boo
                         contentAlignment = Alignment.Center,
                     ) {
                         if (showAll) {
-                            Text(ch.uppercaseChar().toString(), color = LdColors.colors.inkMuted, fontWeight = FontWeight.Bold, fontSize = fs)
+                            Text(ch.uppercaseChar().toString(), color = GameInkMuted, fontWeight = FontWeight.Bold, fontSize = fs)
                         }
                     }
                 }
@@ -483,7 +549,7 @@ internal fun HangWord(word: String, guessed: String, showAll: Boolean, over: Boo
 internal fun TriedStrip(tried: List<Char>, word: String) {
     if (tried.isEmpty()) return
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(stringResource(R.string.hang_tried), style = MaterialTheme.typography.labelLarge, color = LdColors.colors.inkMuted)
+        Text(stringResource(R.string.hang_tried), style = MaterialTheme.typography.labelLarge, color = GameInkMuted)
         for (line in tried.chunked(8)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (ch in line) CandyLetter(ch, if (ch in word) CandyGreen else CandyRed, Modifier.size(36.dp))

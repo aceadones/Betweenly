@@ -36,6 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nextlayer.betweenly.GameStats
 import com.nextlayer.betweenly.AppScope
 import com.nextlayer.betweenly.ChatStore
 import com.nextlayer.betweenly.GameChat
@@ -48,24 +50,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import java.time.LocalDate
 
-/*
- * Two word games with the same green and yellow letters.
- *
+/**
  * Word Duel ("duel"): each person picks a secret five-letter word, then you take turns guessing the
  * other's word. First to guess it wins. Each phone only ever writes its own record, so the two phones
  * can never overwrite each other. The record whose id equals its round id "r" started the round.
- *
- * Daily Word ("wd"): the same word for both of you each day, six tries each. You see the other's
- * colours, never their letters.
+ * (Daily Word, "wd", was removed. Old "wd" records are simply ignored.)
  *
  * DATA-FLOW: the words and guesses, encrypted, to the partner via the relay, like the other games.
  */
 
 private const val WORD_LEN = 5
 private const val DUEL_MAX = 10
-private const val DAILY_MAX = 6
 
 private val Green = Color(0xFF3DBE6B)
 private val Yellow = Color(0xFFE8B931)
@@ -174,6 +170,7 @@ fun WordDuelScreen(onBack: () -> Unit) {
     var local by remember { mutableStateOf<Local?>(null) }
     var draft by remember { mutableStateOf("") }
     var note by remember { mutableStateOf<String?>(null) }
+    var sheet by remember { mutableStateOf(false) }
     // Set when I choose "New game" in the middle of a round: I pick a fresh word and start a new round.
     var restarting by remember { mutableStateOf(false) }
 
@@ -181,6 +178,7 @@ fun WordDuelScreen(onBack: () -> Unit) {
         GameChat.openKey = "duel"
         onDispose { GameChat.openKey = null }
     }
+    LaunchedEffect(items) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GameStats.scan(context, "duel") } }
 
     // Records as seen now, with my newest local write in place of its synced copy.
     val records: List<Pair<SharedItem, JSONObject>> = remember(items, local) {
@@ -245,7 +243,7 @@ fun WordDuelScreen(onBack: () -> Unit) {
     }
 
     val needWord = restarting || round == null || over || (mine == null && !iStarted)
-    FeatureScaffold(stringResource(R.string.duel_title), onBack) {
+    GameShell("duel", stringResource(R.string.duel_title), onBack, onSettings = { sheet = true }) {
         Column(Modifier.fillMaxSize()) {
             Column(
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
@@ -262,33 +260,57 @@ fun WordDuelScreen(onBack: () -> Unit) {
                     myTurn -> stringResource(R.string.duel_your_turn)
                     else -> stringResource(R.string.duel_their_turn, her)
                 }
-                Text(
-                    status,
-                    modifier = Modifier.padding(top = 8.dp),
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (myTurn || (needWord && round != null && !over)) LdColors.glow else LdColors.colors.ink,
-                )
-                if (myWord.length == WORD_LEN && !over) {
-                    Text(stringResource(R.string.duel_your_word, myWord.uppercase()), color = LdColors.colors.inkMuted, style = MaterialTheme.typography.bodyMedium)
+                val tone = when {
+                    iWon -> BannerTone.Win
+                    theyWon -> BannerTone.Lose
+                    outOfTries -> BannerTone.Wait
+                    myTurn || (needWord && round != null && !over) -> BannerTone.Mine
+                    else -> BannerTone.Wait
+                }
+                if (round != null && !restarting || over) {
+                    GameBanner(status, tone)
+                } else {
+                    Text(status, color = GameInk, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp))
                 }
                 if (needWord) {
-                    Text(stringResource(R.string.duel_pick), color = LdColors.colors.inkMuted, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                    WordRow(draft, null)
+                    if (!over) {
+                        WordPanel(stringResource(R.string.duel_label_yours)) {
+                            Text(stringResource(R.string.duel_pick), color = GameInkMuted, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                            WordRow(draft, null, 48.dp)
+                        }
+                    }
                 } else if (playing) {
-                    Text(stringResource(R.string.duel_your_guesses), color = LdColors.colors.inkMuted, style = MaterialTheme.typography.labelLarge)
-                    for (g in myGuesses) WordRow(g, wordScore(g, theirWord), 40.dp)
-                    if (myTurn) WordRow(draft, null, 40.dp)
-                    if (theirGuesses.isNotEmpty()) {
-                        Text(stringResource(R.string.duel_their_guesses, her), color = LdColors.colors.inkMuted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
-                        for (g in theirGuesses) WordRow(g, wordScore(g, myWord), 30.dp)
+                    // Their word: hidden until the round ends. My guesses at it, with colours.
+                    WordPanel(stringResource(R.string.duel_label_theirs), accent = true) {
+                        Text(
+                            if (over) theirWord.uppercase() else stringResource(R.string.duel_hidden),
+                            color = GameInkMuted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(stringResource(R.string.duel_your_guesses), color = GameInkMuted, style = MaterialTheme.typography.labelLarge)
+                        for (g in myGuesses) WordRow(g, wordScore(g, theirWord), 40.dp)
+                        if (myTurn) WordRow(draft, null, 40.dp)
+                    }
+                    // My word, always visible to me, and how close they are to it.
+                    WordPanel(stringResource(R.string.duel_label_yours)) {
+                        WordRow(myWord, IntArray(WORD_LEN) { 3 }, 40.dp)
+                        if (theirGuesses.isNotEmpty()) {
+                            Text(stringResource(R.string.duel_their_guesses, her), color = GameInkMuted, style = MaterialTheme.typography.labelLarge)
+                            for (g in theirGuesses) WordRow(g, wordScore(g, myWord), 30.dp)
+                        } else if (!over) {
+                            Text(stringResource(R.string.duel_their_turn, her), color = GameInkMuted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                } else if (myWord.length == WORD_LEN) {
+                    WordPanel(stringResource(R.string.duel_label_yours)) {
+                        WordRow(myWord, IntArray(WORD_LEN) { 3 }, 44.dp)
                     }
                 }
-                note?.let { Text(it, color = LdColors.colors.inkMuted, style = MaterialTheme.typography.bodySmall) }
+                note?.let { Text(it, color = GameInkMuted, style = MaterialTheme.typography.bodySmall) }
                 if (restarting) {
-                    TextButton(onClick = { restarting = false; draft = "" }) { Text(stringResource(R.string.game_restart_no)) }
-                } else if (round != null && !over) {
-                    RestartGameButton({ restarting = true; draft = "" })
+                    TextButton(onClick = { restarting = false; draft = "" }) { Text(stringResource(R.string.game_restart_no), color = GameInk) }
+                } else if (round != null) {
+                    GameButton(stringResource(R.string.game_new_game), { sheet = true }, Modifier.fillMaxWidth(0.7f), candy = if (over) CandyCrimson else CandyWine)
                 }
                 Box(Modifier.height(4.dp))
             }
@@ -302,156 +324,33 @@ fun WordDuelScreen(onBack: () -> Unit) {
                     onEnter = { if (needWord) setWord() else guess() },
                 )
             }
-            GameChatBox("duel", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp))
         }
+    }
+    if (sheet) {
+        GameOptionsSheet(
+            "duel",
+            inProgress = round != null && !over,
+            onStart = { sheet = false; restarting = true; draft = "" },
+            onDismiss = { sheet = false },
+        )
     }
 }
 
-// ---------------------------------------------------------------- Daily Word
-
-/** Today's word, the same on both phones: one per local calendar day, in a fixed order. */
-internal fun dailyAnswer(day: LocalDate): String {
-    val n = DAILY_WORDS.size
-    val i = ((day.toEpochDay() * 37L) % n + n) % n
-    return DAILY_WORDS[i.toInt()]
-}
-
+/** A dark panel with a small label on top: "YOUR WORD" or "THEIR WORD". */
 @Composable
-fun DailyWordScreen(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val items by rememberShared("wd")
-    val her = Store.partnerName(context).ifBlank { stringResource(R.string.partner_default) }
-    val today = remember { LocalDate.now() }
-    val day = today.toString()
-    val answer = remember(today) { dailyAnswer(today) }
-    var local by remember { mutableStateOf<Local?>(null) }
-    var draft by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf<String?>(null) }
-
-    val mineItem = items.firstOrNull { it.mine && it.d.optString("day") == day }
-    val myD = when {
-        local != null && (mineItem == null || local!!.ts > mineItem.ts) -> local!!.d
-        else -> mineItem?.d
-    }
-    val myId = mineItem?.id ?: local?.id
-    val myGuesses = guessList(myD)
-    val theirGuesses = guessList(items.firstOrNull { !it.mine && it.d.optString("day") == day }?.d)
-    val solved = answer in myGuesses
-    val done = solved || myGuesses.size >= DAILY_MAX
-    val theySolved = answer in theirGuesses
-    val theyDone = theySolved || theirGuesses.size >= DAILY_MAX
-    FastInbox(waiting = false)
-
-    fun enter() {
-        val g = cleanWord(draft)
-        if (done || g.length != WORD_LEN) return
-        if (g in myGuesses) {
-            note = context.getString(R.string.word_already)
-            return
-        }
-        val id = myId ?: ChatStore.newId()
-        val d = JSONObject().put("day", day).put("g", (myGuesses + g).joinToString(","))
-        local = Local(id, d, System.currentTimeMillis())
-        // Only a finished puzzle pings the other phone, so every guess does not buzz it.
-        val finished = g == answer || myGuesses.size + 1 >= DAILY_MAX
-        AppScope.scope.launch { Shared.put(context, "wd", id, d, wake = finished) }
-        draft = ""
-        note = null
-    }
-
-    FeatureScaffold(stringResource(R.string.daily_title), onBack) {
-        Column(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val status = when {
-                    solved -> stringResource(R.string.daily_solved, myGuesses.size)
-                    done -> stringResource(R.string.daily_failed, answer.uppercase())
-                    else -> stringResource(R.string.daily_hint)
-                }
-                Text(status, modifier = Modifier.padding(top = 8.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, color = LdColors.colors.ink)
-                for (i in 0 until DAILY_MAX) {
-                    val g = myGuesses.getOrNull(i)
-                    when {
-                        g != null -> WordRow(g, wordScore(g, answer), 44.dp)
-                        i == myGuesses.size && !done -> WordRow(draft, null, 44.dp)
-                        else -> WordRow("", null, 44.dp)
-                    }
-                }
-                Text(
-                    when {
-                        theySolved -> stringResource(R.string.daily_they_solved, her, theirGuesses.size)
-                        theyDone -> stringResource(R.string.daily_they_failed, her)
-                        theirGuesses.isNotEmpty() -> stringResource(R.string.daily_they_playing, her, theirGuesses.size)
-                        else -> stringResource(R.string.daily_they_not_yet, her)
-                    },
-                    color = LdColors.colors.inkMuted,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                // Their colours only. Their letters stay hidden until I have finished too.
-                for (g in theirGuesses) WordRow(g, wordScore(g, answer), 22.dp, hideLetters = !done)
-                note?.let { Text(it, color = LdColors.colors.inkMuted, style = MaterialTheme.typography.bodySmall) }
-                Box(Modifier.height(4.dp))
-            }
-            if (!done) {
-                WordKeyboard(
-                    scored = myGuesses.map { it to wordScore(it, answer) },
-                    enabled = true,
-                    onKey = { if (draft.length < WORD_LEN) draft += it },
-                    onDelete = { draft = draft.dropLast(1) },
-                    onEnter = { enter() },
-                )
-                Box(Modifier.height(12.dp))
-            } else {
-                Text(
-                    stringResource(R.string.daily_tomorrow),
-                    color = LdColors.colors.inkMuted,
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                )
-            }
-        }
+private fun WordPanel(label: String, accent: Boolean = false, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().gamePanel(RoundedCornerShape(20.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            label,
+            color = if (accent) Color(0xFFFFC857) else GameInkMuted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 2.sp,
+        )
+        content()
     }
 }
-
-/** Everyday five-letter words. Today's word is picked from these. */
-private val DAILY_WORDS = arrayOf(
-    "about", "above", "actor", "adore", "after", "again", "agree", "alarm", "alive", "angel",
-    "anger", "apple", "april", "arrow", "aside", "awake", "award", "baker", "beach", "beard",
-    "beast", "begin", "being", "belly", "berry", "birth", "black", "blank", "blaze", "bless",
-    "blind", "block", "bloom", "blush", "board", "boost", "brain", "brave", "bread", "break",
-    "brick", "bride", "brief", "bring", "broad", "brown", "brush", "build", "bunny", "cabin",
-    "cable", "candy", "carry", "catch", "chain", "chair", "charm", "chart", "chase", "cheap",
-    "cheek", "cheer", "chess", "chest", "chill", "civic", "claim", "class", "clean", "clear",
-    "climb", "clock", "close", "cloud", "coach", "coast", "cocoa", "color", "comet", "coral",
-    "couch", "count", "cover", "craft", "crane", "crazy", "cream", "crisp", "crowd", "crown",
-    "curly", "cycle", "daily", "dance", "dairy", "dream", "dress", "drink", "drive", "eager",
-    "early", "earth", "eight", "elbow", "empty", "enjoy", "equal", "event", "every", "faith",
-    "false", "fancy", "feast", "fence", "field", "fight", "final", "flame", "flash", "float",
-    "flour", "fluff", "focus", "force", "forty", "frame", "fresh", "front", "frost", "fruit",
-    "funny", "giant", "gift", "given", "glass", "globe", "glory", "glove", "grace", "grain",
-    "grand", "grape", "grass", "great", "green", "greet", "guess", "guest", "guide", "happy",
-    "harsh", "heart", "heavy", "hello", "honey", "horse", "hotel", "house", "human", "humor",
-    "ideal", "image", "jelly", "jewel", "joint", "juice", "kiss", "knife", "laugh", "layer",
-    "lemon", "level", "light", "lilac", "limit", "lucky", "lunch", "magic", "major", "mango",
-    "maple", "march", "match", "maybe", "medal", "melon", "mercy", "metal", "minor", "mirth",
-    "model", "money", "month", "moral", "mouse", "mouth", "movie", "music", "night", "noble",
-    "noise", "north", "novel", "nurse", "ocean", "offer", "olive", "onion", "orbit", "order",
-    "other", "owner", "paint", "panda", "paper", "party", "peace", "peach", "pearl", "phone",
-    "photo", "piano", "pilot", "pizza", "place", "plain", "plane", "plant", "plate", "plaza",
-    "plush", "poems", "point", "polar", "power", "press", "price", "pride", "prize", "proud",
-    "puppy", "queen", "quiet", "quilt", "radio", "raise", "rally", "reach", "ready", "relax",
-    "river", "roast", "robin", "rough", "round", "royal", "salad", "sauce", "scarf", "scene",
-    "scent", "share", "sheep", "shell", "shine", "shirt", "shore", "short", "shout", "silly",
-    "sleep", "slice", "smile", "smoke", "snack", "snake", "solar", "sorry", "sound", "south",
-    "space", "spark", "spice", "spoon", "sport", "stage", "stair", "stamp", "stand", "start",
-    "steam", "stone", "storm", "story", "sugar", "sunny", "sweet", "swing", "table", "taste",
-    "teach", "thank", "think", "tiger", "toast", "today", "tooth", "topic", "touch", "tower",
-    "toast", "trace", "train", "treat", "trend", "trust", "truth", "tulip", "uncle", "unity",
-    "value", "video", "voice", "waltz", "watch", "water", "whale", "wheat", "while", "white",
-    "whole", "woman", "world", "worry", "write", "young", "youth", "zebra",
-).filter { it.length == WORD_LEN }.distinct().toTypedArray()

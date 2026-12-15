@@ -47,7 +47,7 @@ object LoveRecap {
     const val GAME = "game"
     const val LETTER = "letter"
     private val CATS = listOf(MSG, TOUCH, KISS, DRAW, GAME, LETTER)
-    private val GAMES = setOf("xo", "dab", "c4", "hang", "duel", "wd")
+    private val GAMES = setOf("xo", "dab", "c4", "hang", "duel", "dg", "wd")
 
     /** The week to show in the lightbox, or -1. Set when the recap is due and the app is open. */
     val show = MutableStateFlow(-1L)
