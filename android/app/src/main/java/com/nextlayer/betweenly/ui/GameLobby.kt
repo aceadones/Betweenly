@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -126,6 +127,13 @@ private fun LobbyCard(t: LobbyTile, modifier: Modifier) {
                 Image(painterResource(bg), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else {
                 t.media()
+            }
+            val icon = rememberDrawableId("ic_game_${t.id}")
+            if (icon != 0) {
+                Image(
+                    painterResource(icon), null, contentScale = ContentScale.Fit,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp).size(104.dp),
+                )
             }
             Box(
                 Modifier.fillMaxSize().background(
