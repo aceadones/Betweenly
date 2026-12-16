@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -110,7 +111,7 @@ import org.json.JSONObject
  * Draw & Guess ("dg"). Two of you take turns: one draws a secret word, the other guesses it.
  *
  * Records (feature "dg", each written by ONE phone only, so two phones never overwrite each other):
- *   drawing record, written by the drawer: {"k":"d","r":round,"w":word,"lim":minutes,"st":start ms,"ep":game id,"s":strokes}
+ *   drawing record, written by the drawer: {"k":"d","r":round,"w":word,"lim":minutes,"tr":tries 5..10,"st":start ms,"ep":game id,"s":strokes}
  *   guess record, written by the guesser:   {"k":"g","di":drawing id,"r":round,"ep":game id,"gs":[guesses],"win":"g"|"d"}
  * "win" is the winner field of a finished round: "g" = the guesser got it in time, "d" = they did not
  * (out of tries, or time up). It is absent while the round is being played.
@@ -122,19 +123,37 @@ import org.json.JSONObject
  * round, to the partner via the relay, like every other game. No new permission and no other network use.
  */
 
-private const val DG_TRIES = 5
+private const val DG_TRIES = 5 // the default; each round carries its own count, 5 to 10
+private const val DG_TRIES_MAX = 10
+private const val DG_COLOR_MAX = 62 // the colour index shares one byte with the brush, so it must stay under 63
 private const val DG_CAP_POINTS = 200
 private const val DG_MAX_POINTS = 255
 private const val DG_MAX_BYTES = 6000 // about 8000 characters of base64
 private const val DG_ERASER = 10
 private val DgBrushes = floatArrayOf(5f, 10f, 20f) // widths on the 256 grid
 
-/** Eight rose and wine colours, then black and white. Index 10 is the eraser. */
-private val DgPalette = listOf(
-    Color(0xFFD62448), Color(0xFFFF5C76), Color(0xFFFF9AAE), Color(0xFFFFC9D3),
-    Color(0xFFA31230), Color(0xFF8A4560), Color(0xFF6B2D5C), Color(0xFFC98BA3),
-    Color(0xFF1A0A12), Color(0xFFFFFFFF),
+/**
+ * Colour index to colour. 0..9 are the original rose and wine set (kept, so saved drawings never change),
+ * 10 is the eraser, 11 and up are the full-range colours added later.
+ */
+private val DgColorMap: Map<Int, Color> = mapOf(
+    0 to Color(0xFFD62448), 1 to Color(0xFFFF5C76), 2 to Color(0xFFFF9AAE), 3 to Color(0xFFFFC9D3),
+    4 to Color(0xFFA31230), 5 to Color(0xFF8A4560), 6 to Color(0xFF6B2D5C), 7 to Color(0xFFC98BA3),
+    8 to Color(0xFF1A0A12), 9 to Color(0xFFFFFFFF),
+    11 to Color(0xFFFF7A3D), 12 to Color(0xFFFFB020), 13 to Color(0xFFFFE14D), 14 to Color(0xFFB8E04A),
+    15 to Color(0xFF4CC26A), 16 to Color(0xFF1F8F55), 17 to Color(0xFF2FC4B2), 18 to Color(0xFF5BC8F5),
+    19 to Color(0xFF2F7DE1), 20 to Color(0xFF1B3F9E), 21 to Color(0xFF8F5BEA), 22 to Color(0xFFC45BEA),
+    23 to Color(0xFFFF4FA8), 24 to Color(0xFF8B5A3C), 25 to Color(0xFFD9A877), 26 to Color(0xFF808080),
+    27 to Color(0xFFC9C9C9), 28 to Color(0xFFFFC2A0), 29 to Color(0xFFA8EBC9), 30 to Color(0xFFCDB8FF),
+    31 to Color(0xFFB5DCFF),
 )
+
+/** The order the swatches are shown in: black, white and greys, then around the colour wheel, then the soft tints. */
+private val DgPaletteOrder = listOf(
+    8, 9, 26, 27, 0, 4, 1, 23, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 6, 5, 24, 25, 2, 3, 7, 28, 29, 30, 31,
+)
+
+private fun dgColorOf(i: Int): Color = DgColorMap[i] ?: DgColorMap.getValue(0)
 
 // ---------------------------------------------------------------- strokes
 
@@ -167,7 +186,7 @@ private fun buildPath(pts: IntArray, k: Int, scale: Float): Path {
 
 private fun DrawScope.drawDg(s: DgStroke, scale: Float, progress: Float = 1f) {
     val eraser = s.color == DG_ERASER
-    val color = if (eraser) Color.White else DgPalette[s.color.coerceIn(0, DgPalette.lastIndex)]
+    val color = if (eraser) Color.White else dgColorOf(s.color)
     val w = DgBrushes[s.brush.coerceIn(0, 2)] * scale * (if (eraser) 2.2f else 1f)
     val n = s.count
     if (n < 1) return
@@ -209,7 +228,7 @@ internal object DgCodec {
         val out = ByteArrayOutputStream()
         for (s in strokes) {
             val n = s.count.coerceIn(1, DG_MAX_POINTS)
-            out.write((s.color.coerceIn(0, DG_ERASER) shl 2) or s.brush.coerceIn(0, 2))
+            out.write((s.color.coerceIn(0, DG_COLOR_MAX) shl 2) or s.brush.coerceIn(0, 2))
             out.write(n)
             out.write(s.pts[0].coerceIn(0, 255)); out.write(s.pts[1].coerceIn(0, 255))
             for (i in 1 until n) {
@@ -242,7 +261,7 @@ internal object DgCodec {
                 pts[k * 2 + 1] = (pts[k * 2 - 1] + raw[i + 1].toInt()).coerceIn(0, 255)
                 i += 2
             }
-            out.add(DgStroke((h shr 2).coerceAtMost(DG_ERASER), (h and 3).coerceAtMost(2), pts))
+            out.add(DgStroke((h shr 2).coerceAtMost(DG_COLOR_MAX), (h and 3).coerceAtMost(2), pts))
         }
         return out
     }
@@ -320,6 +339,7 @@ private class DgRound(
     val st: Long,
     val ep: Long,
     val s: String,
+    val tr: Int = DG_TRIES,
 )
 
 private class DgGuess(val ts: Long, val di: String, val gs: List<String>, val win: String, val ep: Long)
@@ -327,12 +347,13 @@ private class DgGuess(val ts: Long, val di: String, val gs: List<String>, val wi
 private fun SharedItem.toRound() = DgRound(
     id, mine, ts, d.optInt("r", 1), d.optString("w").lowercase(), d.optInt("lim", 0).coerceIn(0, 3),
     d.optLong("st", ts), d.optLong("ep", 0L), d.optString("s"),
+    d.optInt("tr", DG_TRIES).coerceIn(DG_TRIES, DG_TRIES_MAX),
 )
 
 private fun SharedItem.toGuess(): DgGuess {
     val a = d.optJSONArray("gs")
     val list = ArrayList<String>()
-    if (a != null) for (i in 0 until minOf(a.length(), DG_TRIES)) list.add(a.optString(i).take(32))
+    if (a != null) for (i in 0 until minOf(a.length(), DG_TRIES_MAX)) list.add(a.optString(i).take(32))
     return DgGuess(ts, d.optString("di"), list, d.optString("win"), d.optLong("ep", 0L))
 }
 
@@ -354,6 +375,7 @@ private fun isDgGuess(it: SharedItem) = it.d.optString("k") == "g"
  *
  * DATA-FLOW: one sealed record per finished stroke, per guess and per new round, to the partner via the relay.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DrawGuessScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -361,6 +383,7 @@ fun DrawGuessScreen(onBack: () -> Unit) {
     val her = Store.partnerName(context).ifBlank { stringResource(R.string.partner_default) }
     val prefs = remember { context.getSharedPreferences("dg_ui", Context.MODE_PRIVATE) }
     var lim by remember { mutableIntStateOf(prefs.getInt("lim", 0).coerceIn(0, 3)) }
+    var tries by remember { mutableIntStateOf(prefs.getInt("tries", DG_TRIES).coerceIn(DG_TRIES, DG_TRIES_MAX)) }
     var settings by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var pickRestart by remember { mutableStateOf(false) }
@@ -384,7 +407,7 @@ fun DrawGuessScreen(onBack: () -> Unit) {
         if (pg != null && pg.first == round?.id && pg.second.size >= stored.size) pg.second else stored
     }
     val solved = round != null && guesses.any { DrawGuessWords.matches(round.word, it) }
-    val failed = round != null && !solved && guesses.size >= DG_TRIES
+    val failed = round != null && !solved && guesses.size >= round.tr
 
     // The round clock. It ticks only while this screen is on show, and only while a timed round is open.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -435,16 +458,16 @@ fun DrawGuessScreen(onBack: () -> Unit) {
         val ep = if (fresh) now else round!!.ep
         val r = if (fresh) 1 else round!!.r + 1
         val id = ChatStore.newId()
-        pendRound = DgRound(id, true, now, r, word, lim, now, ep, "")
+        pendRound = DgRound(id, true, now, r, word, lim, now, ep, "", tries)
         pendGuess = null
         picking = false
-        val d = JSONObject().put("k", "d").put("r", r).put("w", word).put("lim", lim).put("st", now).put("ep", ep).put("s", "")
+        val d = JSONObject().put("k", "d").put("r", r).put("w", word).put("lim", lim).put("st", now).put("ep", ep).put("s", "").put("tr", tries)
         // DATA-FLOW: the new round (word, round number, timer), encrypted, to the partner, with a wake ping.
         AppScope.scope.launch { Shared.put(context, "dg", id, d, wake = true) }
     }
 
     fun saveDrawing(r: DgRound, encoded: String) {
-        val d = JSONObject().put("k", "d").put("r", r.r).put("w", r.word).put("lim", r.lim).put("st", r.st).put("ep", r.ep).put("s", encoded)
+        val d = JSONObject().put("k", "d").put("r", r.r).put("w", r.word).put("lim", r.lim).put("st", r.st).put("ep", r.ep).put("s", encoded).put("tr", r.tr)
         // DATA-FLOW: the strokes so far (at most about 8 KB), encrypted, to the partner. No wake ping.
         AppScope.scope.launch { Shared.put(context, "dg", r.id, d, wake = false) }
     }
@@ -464,7 +487,7 @@ fun DrawGuessScreen(onBack: () -> Unit) {
         val next = guesses + t
         pendGuess = r.id to next
         val ok = DrawGuessWords.matches(r.word, t)
-        val win = if (ok) "g" else if (next.size >= DG_TRIES) "d" else ""
+        val win = if (ok) "g" else if (next.size >= r.tr) "d" else ""
         writeGuess(r, next, win)
     }
 
@@ -566,6 +589,26 @@ fun DrawGuessScreen(onBack: () -> Unit) {
                         }
                     }
                     Text(stringResource(R.string.dg_timer_note), style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.dg_tries_setting), style = MaterialTheme.typography.titleSmall, color = LdColors.onGlass)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (n in DG_TRIES..DG_TRIES_MAX) {
+                            val on = tries == n
+                            Box(
+                                Modifier
+                                    .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (on) LdColors.primary else LdColors.primary.copy(alpha = 0.16f))
+                                    .clickable {
+                                        tries = n
+                                        prefs.edit().putInt("tries", n).apply()
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(n.toString(), style = MaterialTheme.typography.labelLarge, color = if (on) Color.White else LdColors.onGlass, maxLines = 1)
+                            }
+                        }
+                    }
                     RestartGameButton({ settings = false; openPicker(true) })
                 }
             },
@@ -711,7 +754,7 @@ private fun DgRoundView(
                 reveal = if (solved) 1 else if (failed || timeUp) 2 else 0,
                 showAll = iDraw,
             )
-            if (!over) DgTries(DG_TRIES - guesses.size)
+            if (!over) DgTries(round.tr - guesses.size, round.tr)
             DgGuessChips(guesses, round.word)
             if (!iDraw && !over) {
                 GameKeyboard(
@@ -891,25 +934,26 @@ private fun DgTools(
         Modifier.fillMaxWidth().ldGlass(RoundedCornerShape(22.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val gap = 4.dp
-            val sw = minOf(36.dp, (maxWidth - gap * (DgPalette.size - 1)) / DgPalette.size)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                for ((i, c) in DgPalette.withIndex()) {
-                    val on = color == i
-                    val scale by animateFloatAsState(if (on) 1.2f else 1f, Motion.spring<Float>(0.5f, 500f), label = "dgSwatch")
-                    val desc = stringResource(R.string.dg_color_cd, i + 1)
-                    Box(
-                        Modifier
-                            .size(sw)
-                            .graphicsLayer { scaleX = scale; scaleY = scale }
-                            .semantics { contentDescription = desc }
-                            .clip(CircleShape)
-                            .background(c)
-                            .border(if (on) 3.dp else 1.dp, if (on) LdColors.onGlass else Color.Black.copy(alpha = 0.25f), CircleShape)
-                            .clickable { onColor(i) },
-                    )
-                }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for ((n, i) in DgPaletteOrder.withIndex()) {
+                val on = color == i
+                val scale by animateFloatAsState(if (on) 1.2f else 1f, Motion.spring<Float>(0.5f, 500f), label = "dgSwatch")
+                val desc = stringResource(R.string.dg_color_cd, n + 1)
+                Box(
+                    Modifier
+                        .padding(vertical = 3.dp)
+                        .size(34.dp)
+                        .graphicsLayer { scaleX = scale; scaleY = scale }
+                        .semantics { contentDescription = desc }
+                        .clip(CircleShape)
+                        .background(dgColorOf(i))
+                        .border(if (on) 3.dp else 1.dp, if (on) LdColors.onGlass else Color.Black.copy(alpha = 0.25f), CircleShape)
+                        .clickable { onColor(i) },
+                )
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1009,10 +1053,10 @@ private fun DgSlots(word: String, typed: String, reveal: Int, showAll: Boolean) 
 }
 
 @Composable
-private fun DgTries(left: Int) {
+private fun DgTries(left: Int, total: Int) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (i in 0 until DG_TRIES) {
+            for (i in 0 until total) {
                 Box(
                     Modifier
                         .size(12.dp)
@@ -1022,7 +1066,7 @@ private fun DgTries(left: Int) {
             }
         }
         Text(
-            stringResource(R.string.dg_tries_left, left.coerceAtLeast(0), DG_TRIES),
+            stringResource(R.string.dg_tries_left, left.coerceAtLeast(0), total),
             style = MaterialTheme.typography.labelMedium,
             color = LdColors.onGlass,
             modifier = Modifier.ldGlass(RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 3.dp),

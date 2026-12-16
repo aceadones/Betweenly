@@ -28,6 +28,7 @@
     <string name="dg_your_turn_draw">Your turn to draw</string>
     <string name="dg_next_they_draw">%1$s draws next</string>
 
+    <string name="dg_tries_setting">Tries per round (applies to rounds you draw)</string>
     <string name="dg_timer">Timer</string>
     <string name="dg_timer_off">Off</string>
     <string name="dg_timer_min">%1$d min</string>
