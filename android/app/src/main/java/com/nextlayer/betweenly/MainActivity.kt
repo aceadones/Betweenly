@@ -433,6 +433,7 @@ private fun Root(startOpen: String?) {
             onClose = { LoveRecap.dismiss(context) },
         )
     }
+    if (screen == Screen.Main || screen == Screen.Letters) com.nextlayer.betweenly.ui.NewYearLetterGate()
     val pending = offer
     if (showUpdate && pending != null) {
         UpdateAvailableDialog(

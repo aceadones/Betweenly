@@ -118,6 +118,17 @@ class DebugScreenActivity : ComponentActivity() {
                         }
                         com.nextlayer.betweenly.ui.PartyBurst(androidx.compose.ui.Modifier.fillMaxSize(), seed = 5)
                     }
+                    "lettersown" -> {
+                        if (!Store.isPaired(this)) Store.setSession(this, ByteArray(Core.SESSION_LEN) { 7 })
+                        com.nextlayer.betweenly.ui.LettersScreen(onBack = { finish() })
+                    }
+                    "newyear", "letters" -> {
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { seedGame("newyear") }
+                        }
+                        if (which == "letters") com.nextlayer.betweenly.ui.LettersScreen(onBack = { finish() })
+                        else com.nextlayer.betweenly.ui.NewYearLetterGate()
+                    }
                     "games" -> com.nextlayer.betweenly.ui.GamesScreen(onBack = { finish() }, onOpen = {})
                     "duel" -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = { finish() })
                     "dg" -> com.nextlayer.betweenly.ui.DrawGuessScreen(onBack = { finish() })
@@ -166,6 +177,11 @@ class DebugScreenActivity : ComponentActivity() {
             Shared.onIncoming(this, j)
         }
         when (which) {
+            "newyear" -> if (Shared.items(this, "letter").isEmpty()) {
+                Store.setPartnerName(this, "Amal")
+                incoming("letter", org.json.JSONObject().put("sp", 1).put("on", java.time.LocalDate.now().toString()).put("title", "Happy New Year")
+                    .put("body", intent.getStringExtra("body64")?.let { String(android.util.Base64.decode(it, 0)) } ?: "This is a sample letter, only here to check how it looks.\n\nYour own words will go in this space, with the same line breaks you type. A long letter scrolls, and the comments sit under it.\n\nThis is the last sample paragraph."))
+            }
             "xo" -> incoming("xo", org.json.JSONObject().put("b", "XO  X    ").put("t", "O"))
             "xo5" -> incoming("xo", org.json.JSONObject().put("n", 5).put("b", "XO  O" + "  X  " + " OX  " + "     " + "X    ").put("t", "O"))
             "dab" -> incoming("dab", org.json.JSONObject().put("h", "XO  O    X    O    ").put("v", "X  O O   X   O    ").put("b", "                ").put("t", "O"))

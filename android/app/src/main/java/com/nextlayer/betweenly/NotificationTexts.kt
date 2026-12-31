@@ -47,6 +47,7 @@ enum class NotifEvent {
     Speed,
     SpeedAsk,
     DrawGuess,
+    LetterComment,
 }
 
 /** Title and body for one local notification. Either string may be blank. */
@@ -120,6 +121,7 @@ fun notificationText(
         NotifEvent.GameMove -> context.getString(R.string.notif_k_game_move)
         NotifEvent.DrawGuess -> context.getString(R.string.notif_dg)
         NotifEvent.Letter -> context.getString(R.string.notif_k_letter)
+        NotifEvent.LetterComment -> context.getString(R.string.notif_letter_comment)
         NotifEvent.Touch -> context.getString(R.string.notif_k_touch)
         NotifEvent.Speed -> context.getString(R.string.notif_speed, detail.ifBlank { "?" })
         NotifEvent.SpeedAsk -> context.getString(R.string.notif_speed_ask)

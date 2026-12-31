@@ -86,6 +86,7 @@ object Shared {
                     "dg" -> if (json.optJSONObject("d")?.optString("k") == "d") NotifEvent.DrawGuess else null
                     in GAME_FEATURES -> NotifEvent.GameStart
                     "letter" -> NotifEvent.Letter
+                    "lcom" -> NotifEvent.LetterComment
                     else -> null
                 }
             }
@@ -108,7 +109,7 @@ object Shared {
         if (event != null) {
             val open = when (json.optString("f")) {
                 in GAME_FEATURES, "letters", "countdown" -> json.optString("f").let { if (it == "cd") "countdown" else it }
-                "letter" -> "letters"
+                "letter", "lcom" -> "letters"
                 "cd" -> "countdown"
                 else -> "activity"
             }

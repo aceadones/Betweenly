@@ -6,7 +6,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nextlayer.betweenly.AppScope
@@ -58,12 +64,16 @@ import org.json.JSONObject
  *
  * DATA-FLOW: the title, text and open date of a letter, encrypted, to the partner via the relay.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LettersScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val letters by rememberShared("letter")
     val today = LocalDate.now()
     var writing by rememberSaveable { mutableStateOf(false) }
+    var special by rememberSaveable { mutableStateOf(false) }
+    // Holding + writes a New Year letter. Whoever sends the first one owns it: the other phone cannot.
+    val maySpecial = letters.none { it.isSpecialLetter() && !it.mine }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     val opened = letters.firstOrNull { it.id == openId }
     val partner = Store.partnerName(context).ifBlank { stringResource(R.string.partner_default) }
@@ -74,13 +84,20 @@ fun LettersScreen(onBack: () -> Unit) {
         onBack = { if (opened != null) openId = null else if (writing) writing = false else onBack() },
         trailing = {
             if (!writing && opened == null) {
-                GlassIconButton({ writing = true }, Lu.Plus, stringResource(R.string.letters_write))
+                Box(
+                    Modifier.size(48.dp).ldGlass(androidx.compose.foundation.shape.CircleShape, strong = true).clip(androidx.compose.foundation.shape.CircleShape)
+                        .combinedClickable(
+                            onLongClick = if (maySpecial) ({ special = true; writing = true }) else null,
+                            onClick = { special = false; writing = true },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) { LuIcon(Lu.Plus, contentDescription = stringResource(R.string.letters_write), tint = LdColors.onGlass) }
             }
         },
     ) {
         when {
-            writing -> Writer(onDone = { writing = false })
-            opened != null -> Reader(opened, if (opened.mine) me else partner)
+            writing -> Writer(special, onDone = { writing = false })
+            opened != null && !opened.isSpecialLetter() -> Reader(opened, if (opened.mine) me else partner)
             letters.isEmpty() -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.letters_empty), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.bodyLarge, color = LdColors.colors.inkMuted)
             }
@@ -102,10 +119,14 @@ fun LettersScreen(onBack: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            LuIcon(if (locked) Lu.Lock else Lu.Heart, null, tint = LdColors.primary, size = 30.dp)
+                            if (letter.isSpecialLetter()) {
+                                Image(painterResource(R.drawable.ny_letter), null, Modifier.width(76.dp))
+                            } else {
+                                LuIcon(if (locked) Lu.Lock else Lu.Heart, null, tint = LdColors.primary, size = 30.dp)
+                            }
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    if (locked) stringResource(R.string.letters_sealed) else letter.d.optString("title").ifBlank { stringResource(R.string.letters_untitled) },
+                                    if (locked) stringResource(R.string.letters_sealed) else letter.d.optString("title").ifBlank { stringResource(if (letter.isSpecialLetter()) R.string.ny_card else R.string.letters_untitled) },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = LdColors.onGlass,
                                 )
@@ -121,14 +142,15 @@ fun LettersScreen(onBack: () -> Unit) {
             }
         }
     }
+    if (opened != null && opened.isSpecialLetter()) SpecialLetterView(opened) { openId = null }
 }
 
 @Composable
-private fun Writer(onDone: () -> Unit) {
+private fun Writer(special: Boolean, onDone: () -> Unit) {
     val context = LocalContext.current
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
-    var on by remember { mutableStateOf(LocalDate.now().plusDays(30)) }
+    var on by remember { mutableStateOf(if (special) LocalDate.now() else LocalDate.now().plusDays(30)) }
     Column(
         Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -147,7 +169,7 @@ private fun Writer(onDone: () -> Unit) {
         )
         BasicTextField(
             value = body,
-            onValueChange = { body = it.take(4000) },
+            onValueChange = { body = it.take(if (special) 12000 else 4000) },
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = LdColors.onGlass),
             cursorBrush = SolidColor(LdColors.onGlass),
             modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp).ldGlass(RoundedCornerShape(LdRadius.card)).padding(16.dp),
@@ -156,7 +178,7 @@ private fun Writer(onDone: () -> Unit) {
                 inner()
             },
         )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!special) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.letters_opens_on), style = MaterialTheme.typography.bodyLarge, color = LdColors.colors.ink)
             Box(
                 modifier = Modifier
@@ -174,12 +196,13 @@ private fun Writer(onDone: () -> Unit) {
                 )
             }
         }
-        Text(stringResource(R.string.letters_note), style = MaterialTheme.typography.bodySmall, color = LdColors.colors.inkMuted)
+        Text(stringResource(if (special) R.string.ny_note else R.string.letters_note), style = MaterialTheme.typography.bodySmall, color = LdColors.colors.inkMuted)
         AccentPill(
-            stringResource(R.string.letters_seal),
+            stringResource(if (special) R.string.ny_send else R.string.letters_seal),
             {
                 if (body.isNotBlank()) {
                     val d = JSONObject().put("title", title.trim()).put("body", body.trim()).put("on", on.toString())
+                    if (special) d.put("sp", 1)
                     AppScope.scope.launch { Shared.put(context, "letter", null, d, wake = true) }
                     onDone()
                 }
