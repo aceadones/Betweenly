@@ -76,7 +76,7 @@ pub extern "system" fn Java_com_nextlayer_betweenly_ArcadeCore_practice<'l>(_e: 
 #[no_mangle]
 pub extern "system" fn Java_com_nextlayer_betweenly_ArcadeCore_hangout<'l>(env: JNIEnv<'l>, _c: JClass<'l>, look: JIntArray<'l>, place: jint) {
     let (looks, _) = looks(&env, &look);
-    let g = Arcade::hangout(looks[0], place.clamp(0, 2) as u8);
+    let g = Arcade::hangout(looks[0], place.clamp(0, 3) as u8);
     let mut s = stage();
     s.kind = crate::arcade::HOME;
     s.game = Some(g);

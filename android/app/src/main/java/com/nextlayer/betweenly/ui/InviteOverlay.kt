@@ -75,7 +75,7 @@ fun InviteOverlay() {
     val o = open ?: return
     val game = ChatInvites.game(o.key) ?: return
     // Already in there, for example waiting in the Hangout for the one who was invited.
-    val there = link != ArcadeLink.State.Off && ArcadeLink.kind == (if (o.key == "hangout") ArcadeCore.HANGOUT else ArcadeCore.IDS.indexOf(o.key))
+    val there = link != ArcadeLink.State.Off && ArcadeLink.kind == (if (o.key == "hangout") ArcadeCore.HANGOUT else ArcadeCore.kindOf(o.key))
     LaunchedEffect(o.ts, o.key, o.ready, there) {
         if (there) {
             if (o.ready || link == ArcadeLink.State.Playing) GameInvite.done(context)

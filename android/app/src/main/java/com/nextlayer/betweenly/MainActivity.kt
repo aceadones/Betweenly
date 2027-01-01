@@ -228,6 +228,9 @@ private enum class Screen {
     Snow,
     Tanks,
     Tower,
+    Sumo,
+    Puck,
+    Treat,
     Hangout,
     Letters,
     Touch,
@@ -235,7 +238,7 @@ private enum class Screen {
 }
 
 /** The arcade games by their short id. */
-private val ARCADE = mapOf("kart" to Screen.Kart, "hop" to Screen.Hop, "snow" to Screen.Snow, "tanks" to Screen.Tanks, "tower" to Screen.Tower)
+private val ARCADE = mapOf("kart" to Screen.Kart, "hop" to Screen.Hop, "snow" to Screen.Snow, "tanks" to Screen.Tanks, "tower" to Screen.Tower, "sumo" to Screen.Sumo, "puck" to Screen.Puck, "treat" to Screen.Treat)
 
 private enum class Tab { Activity, Chat, Reels, Moments, Location, Profile }
 
@@ -300,7 +303,7 @@ private fun Root(startOpen: String?) {
             // Daily Word was removed. An old notice for it opens the Games page.
             "wd" -> openFeature(Screen.Games)
             "dg" -> openFeature(Screen.DrawGuess)
-            "kart", "hop", "snow", "tanks", "tower" -> openFeature(ARCADE.getValue(activity.route.orEmpty()))
+            in ARCADE -> openFeature(ARCADE.getValue(activity.route.orEmpty()))
             "hangout" -> openFeature(Screen.Hangout)
             "letters" -> openFeature(Screen.Letters)
             "countdown" -> openFeature(Screen.Countdown)
@@ -402,7 +405,7 @@ private fun Root(startOpen: String?) {
             Screen.Hangman -> com.nextlayer.betweenly.ui.HangmanScreen(onBack = backFromGame)
             Screen.WordDuel -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = backFromGame)
             Screen.DrawGuess -> com.nextlayer.betweenly.ui.DrawGuessScreen(onBack = backFromGame)
-            Screen.Kart, Screen.Hop, Screen.Snow, Screen.Tanks, Screen.Tower -> androidx.compose.runtime.key(gameNow) {
+            Screen.Kart, Screen.Hop, Screen.Snow, Screen.Tanks, Screen.Tower, Screen.Sumo, Screen.Puck, Screen.Treat -> androidx.compose.runtime.key(gameNow) {
                 com.nextlayer.betweenly.ui.ArcadeScreen(ARCADE.entries.first { it.value == current }.key, now = gameNow, onBack = {
                     if (fromHangout) {
                         Voice.keep()
@@ -725,7 +728,7 @@ private fun startRoute(context: android.content.Context, open: String?): Start {
     val tab = when (open) {
         "chat" -> Tab.Chat
         "reels" -> if (Store.reelsTab(context)) Tab.Reels else Tab.Chat
-        "activity", "draw", "pet", "xo", "dab", "c4", "hang", "duel", "wd", "dg", "kart", "hop", "snow", "tanks", "tower", "letters", "countdown", "touch" -> Tab.Activity
+        "activity", "draw", "pet", "xo", "dab", "c4", "hang", "duel", "wd", "dg", "kart", "hop", "snow", "tanks", "tower", "sumo", "puck", "treat", "letters", "countdown", "touch" -> Tab.Activity
         "settings" -> Tab.Profile
         else -> Tab.Location
     }
@@ -740,7 +743,7 @@ private fun startRoute(context: android.content.Context, open: String?): Start {
         "duel" -> Screen.WordDuel
         "wd" -> Screen.Games
         "dg" -> Screen.DrawGuess
-        "kart", "hop", "snow", "tanks", "tower" -> ARCADE.getValue(open)
+        in ARCADE -> ARCADE.getValue(open.orEmpty())
         "hangout" -> Screen.Hangout
         "letters" -> Screen.Letters
         "countdown" -> Screen.Countdown
@@ -755,7 +758,7 @@ private fun screenForward(from: Screen, to: Screen): Boolean {
         Screen.Onboarding -> 0
         Screen.Pair -> 1
         Screen.Main -> 2
-        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Games, Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DrawGuess, Screen.Kart, Screen.Hop, Screen.Snow, Screen.Tanks, Screen.Tower, Screen.Hangout, Screen.Letters, Screen.Touch, Screen.Settings -> 3
+        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Games, Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DrawGuess, Screen.Kart, Screen.Hop, Screen.Snow, Screen.Tanks, Screen.Tower, Screen.Sumo, Screen.Puck, Screen.Treat, Screen.Hangout, Screen.Letters, Screen.Touch, Screen.Settings -> 3
     }
     return depth(to) >= depth(from)
 }

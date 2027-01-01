@@ -13,8 +13,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -97,7 +99,7 @@ private class Around {
     var away by mutableStateOf(false)
     /** The place my partner is at. */
     var herPlace by mutableIntStateOf(0)
-    /** 0 on foot, 1 the car, 2 the motorbike, and whether I ride along. */
+    /** 0 on foot, 1 the car, 2 the motorbike, 3 the helicopter, and whether I ride along. */
     var ride by mutableIntStateOf(0)
     var along by mutableStateOf(false)
     /** My partner sits with me. */
@@ -116,12 +118,29 @@ private class Around {
     /** The arcade game each of us would like to play, plus one. */
     var want by mutableIntStateOf(0)
     var herWant by mutableIntStateOf(0)
+    /** The lift's floor I am on (0..4 our tower, 5 and 6 the jump tower), or -1. */
+    var floor by mutableIntStateOf(-1)
+    /** What is switched at home: 1 lights off, 2 curtains closed, 4 door closed. */
+    var room by mutableIntStateOf(0)
+    var chute by mutableStateOf(false)
+    /** Where food comes from here (1 the café, 2 the shop, 3 a fridge), what I have, and whether there is something to eat. */
+    var menu by mutableIntStateOf(0)
+    var food by mutableIntStateOf(0)
+    var share by mutableStateOf(false)
+    var plate by mutableStateOf(false)
+    var bed by mutableStateOf(false)
+    /** How high I am in the helicopter, in metres. */
+    val height = mutableIntStateOf(0)
+    /** Under the roof of one of our homes, where there are lights, curtains and a door. */
+    var home by mutableStateOf(false)
+    val kidX = mutableFloatStateOf(9f)
+    val kidY = mutableFloatStateOf(9f)
     val tagX = mutableFloatStateOf(9f)
     val tagY = mutableFloatStateOf(9f)
 }
 
 /**
- * Hangout: a house by the sea, a rooftop over a city or the city itself, where both pets can walk, sit, swing, swim and
+ * Hangout: one world with a city to drive in, our tower with a penthouse and a garden on its roof, and a house by the sea, where both pets can walk, sit, swing, swim and
  * hug. It opens at once, alone or together. The rooftop also has a basketball ring, fireworks and the arcade games
  * ([onPlay]). In the city there is a car and a motorbike to drive, alone or together.
  * The place, the moves and the picture are made in the Rust core.
@@ -154,6 +173,9 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
     var hint by remember { mutableStateOf(false) }
     var swingHint by remember { mutableStateOf(false) }
     var places by remember { mutableStateOf(false) }
+    /** The reactions are open, and the less used buttons. */
+    var faces by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
     val ticket = remember { IntArray(1) }
     val first = remember { context.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("hangout_place", 0) }
     fun go(place: Int) {
@@ -161,6 +183,17 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
         scope.launch(Dispatchers.Default) {
             ArcadeCore.ask(10, place.toFloat(), 0f)
             context.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putInt("hangout_place", place).apply()
+        }
+    }
+    // The lift: the doors close, it goes dark for a moment, and they open on the other floor.
+    val dark = remember { androidx.compose.animation.core.Animatable(0f) }
+    fun lift(to: Int) {
+        if (dark.isRunning) return
+        scope.launch {
+            dark.animateTo(1f, Motion.tween(260))
+            ArcadeCore.ask(24, to.toFloat(), 0f)
+            delay(220L)
+            dark.animateTo(0f, Motion.tween(360))
         }
     }
     // I came because of an invite: go to where my partner is, once.
@@ -204,6 +237,23 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
             ArcadeLink.close(ticket[0])
         }
     }
+    val kid by com.nextlayer.betweenly.Kid.state.collectAsState()
+    var kidPanel by remember { mutableStateOf(false) }
+    var welcome by remember { mutableStateOf(false) }
+    val kidWas = remember { arrayOf<Boolean?>(null) }
+    LaunchedEffect(ready) { if (ready) withContext(Dispatchers.IO) { com.nextlayer.betweenly.Kid.load(context) }.also { kidWas[0] = com.nextlayer.betweenly.Kid.state.value.born; ArcadeCore.ask(31, if (kidWas[0] == true) 1f else 0f, 0f) } }
+    LaunchedEffect(kid) {
+        val was = kidWas[0] ?: return@LaunchedEffect
+        if (kid.born && !was) {
+            // Both said yes: here it is.
+            kidWas[0] = true
+            kidPanel = false
+            ArcadeCore.ask(31, 1f, 1f)
+            welcome = true
+            delay(5_000L)
+            welcome = false
+        } else if (kid.asked) kidPanel = true
+    }
     LaunchedEffect(ready) {
         if (!ready) return@LaunchedEffect
         val h = FloatArray(12)
@@ -213,7 +263,16 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
             if (!ArcadeCore.hud(h)) continue
             around.tagX.floatValue = h[2]
             around.tagY.floatValue = h[3]
-            around.action = h[4].toInt()
+            val a = h[4].toInt()
+            around.action = a and 31
+            around.floor = (a shr 5 and 15).let { if (it == 15) -1 else it }
+            around.room = a shr 9 and 7
+            around.chute = a shr 12 and 1 != 0
+            around.bed = a shr 13 and 1 != 0
+            around.menu = a shr 14 and 3
+            around.food = a shr 16 and 15
+            around.share = a shr 20 and 1 != 0
+            around.plate = a shr 21 and 1 != 0
             val b = h[5].toInt()
             around.here = b and 1 != 0
             around.near = b and 2 != 0
@@ -227,20 +286,26 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
             val c = h[6].toInt()
             around.sky = c and 3
             around.place = c shr 2 and 3
-            around.want = c shr 4 and 7
-            around.herWant = c shr 7 and 7
+            around.want = (c shr 4 and 7) or (a shr 22 and 1 shl 3)
+            around.herWant = (c shr 7 and 7) or (a shr 23 and 1 shl 3)
             around.ride = c shr 10 and 3
             around.along = c shr 12 and 1 != 0
             around.inside = c shr 13 and 1 != 0
-            around.speed.intValue = c shr 14 and 255
+            // The dial changes a few times a second: redrawing it every frame would cost more than the car itself.
+            if (beat % 8 == 0) around.speed.intValue = c shr 14 and 255
             around.cuddle = c shr 22 and 1 != 0
             around.lost = c shr 23 and 1 != 0
             around.beside = b shr 21 and 1 != 0
             around.herPlace = b shr 22 and 3
+            if (around.ride == 3 && beat % 8 == 0) around.height.intValue = ArcadeCore.ask(30, 0f, 0f)
+            val k = ArcadeCore.ask(32, 0f, 0f)
+            around.kidX.floatValue = if (k > 0) ((k shr 16) - 2000) / 1000f else 9f
+            around.kidY.floatValue = if (k > 0) ((k and 0xFFFF) - 2000) / 1000f else 9f
+            if (beat % 12 == 0) around.home = ArcadeCore.ask(34, 0f, 0f) == 1
             val fx = h[8].toInt()
             sounds[0]?.let {
                 it.happened(ArcadeCore.ask(15, 0f, 0f))
-                if (around.place == 2 && beat % 3 == 0) it.engine(ArcadeCore.ask(21, 0f, 0f))
+                if (beat % 3 == 0) it.engine(ArcadeCore.ask(21, 0f, 0f))
                 if (beat++ % 30 == 0) it.around(ArcadeCore.ask(16, 0f, 0f))
             }
             when {
@@ -286,6 +351,7 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
         }
     }
 
+    val deaf by com.nextlayer.betweenly.Voice.theyAreDeaf.collectAsState()
     Box(Modifier.fillMaxSize().background(Color(0xFF2A3A66))) {
         if (ready) AndroidView(factory = { c -> ArcadeSurface(c, 3) { view.post { drawn = true } }.also { surface[0] = it } }, modifier = Modifier.fillMaxSize().padding(bottom = room))
         // A picture of the place until the real one is ready.
@@ -295,11 +361,29 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
         if (social.open) {
             Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null) { social.open = false })
         } else if (ready) {
-            HangoutPads(around, onTap = { x, y ->
-                val hit = ArcadeCore.ask(2, x, y) == 1
-                if (hit) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            val a = around.action
+            val (icon, name) = padAction(a)
+            HangoutPads(
+                when { around.ride == 0 -> PadMode.Walk; around.along -> PadMode.Along; around.ride == 3 -> PadMode.Fly; around.ride == 2 -> PadMode.Bike; else -> PadMode.Car },
+                icon, stringResource(name), caption = a > 0, power = around.power, shift = if (wide) 78f else 0f, onTap = { x, y ->
+                val got = ArcadeCore.ask(2, x, y)
+                val hit = got == 1
+                if (got > 0) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 menu = hit
-            })
+            },
+            )
+        }
+        if (kid.born && !social.open) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                kid.name,
+                Modifier.graphicsLayer {
+                    val (x, y) = around.kidX.floatValue to around.kidY.floatValue
+                    alpha = if (x in -1.1f..1.1f && y in -1.1f..1.1f) 1f else 0f
+                    translationX = x * view.width / 2f
+                    translationY = -y * view.height / 2f - size.height / 2f
+                }.background(Color(0x66140810), CircleShape).padding(horizontal = 8.dp, vertical = 2.dp),
+                color = Color(0xFFFFE3C9), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            )
         }
         // My partner's name over their pet, or the hug menu in its place.
         if (around.here && !social.open) {
@@ -322,25 +406,11 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
                 }
             }
         }
-        val extras: @Composable () -> Unit = {
-            SoundButton()
-            GameIconButton(Lu.MapPin, stringResource(R.string.hangout_places), { places = !places })
-            if (around.lost) GameButton(stringResource(R.string.hangout_bring), { ArcadeCore.ask(20, 0f, 0f) }, Modifier.width(140.dp), candy = CandyRose, height = 44.dp, fontSize = 15.sp)
-            if (around.court || around.won > 0) Text(
-                when (around.won) {
-                    1 -> stringResource(R.string.hangout_you_won)
-                    2 -> stringResource(R.string.hangout_they_won, her)
-                    else -> if (around.here) stringResource(R.string.hangout_score, around.mine, her, around.theirs) else stringResource(R.string.hangout_score_alone, around.mine)
-                },
-                Modifier.gamePanel(RoundedCornerShape(20.dp)).padding(horizontal = 14.dp, vertical = 9.dp),
-                color = GameInk, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-            )
-        }
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GameIconButton(Lu.ArrowLeft, stringResource(R.string.back), onBack)
                 Row(
-                    Modifier.weight(1f).gamePanel(RoundedCornerShape(24.dp)).padding(start = 16.dp, end = 6.dp).heightIn(min = 48.dp),
+                    (if (wide) Modifier.width(300.dp) else Modifier.weight(1f)).gamePanel(RoundedCornerShape(24.dp)).padding(start = 14.dp, end = 6.dp).heightIn(min = 44.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(Modifier.size(9.dp).background(if (around.here) Color(0xFF7BE0A0) else Color(0xFFFFC857), CircleShape))
@@ -348,7 +418,8 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
                         when {
                             skyName > 0 -> stringResource(listOf(R.string.hangout_sky_0, R.string.hangout_sky_1, R.string.hangout_sky_2, R.string.hangout_sky_3)[(skyName - 1) and 3])
                             around.away && around.old -> stringResource(R.string.hangout_old, her)
-                            around.away -> stringResource(listOf(R.string.hangout_at_house, R.string.hangout_on_roof, R.string.hangout_in_city)[around.herPlace.coerceAtMost(2)])
+                            around.away -> stringResource(listOf(R.string.hangout_at_house, R.string.hangout_on_roof, R.string.hangout_in_city, R.string.hangout_at_home)[around.herPlace and 3])
+                            around.here && deaf -> stringResource(R.string.voice_they_deaf, her)
                             around.here -> stringResource(R.string.hangout_here, her)
                             link == ArcadeLink.State.Connecting -> stringResource(R.string.hangout_offline)
                             link == ArcadeLink.State.Unavailable -> stringResource(R.string.hangout_solo)
@@ -366,24 +437,57 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
                         )
                     }
                 }
-                if (wide && ready && !social.open) extras()
+                if (wide) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                 VoiceButton(her, link)
-                GameIconButton(listOf(Lu.Sun, Lu.Sun, Lu.Sun, Lu.Moon)[around.sky and 3], stringResource(R.string.hangout_sky), { skyName = ArcadeCore.ask(4, 0f, 0f) + 1 })
             }
-            if (!social.open) GameSocialBar("hangout", social, if (wide) Modifier.widthIn(max = 420.dp) else Modifier.padding(top = 2.dp))
-            if (!social.open && ready && !wide) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { extras() }
-            // In the car: the view, the horn, a cuddle and the door.
-            if (around.ride > 0 && !social.open) Row(Modifier.padding(top = 8.dp).align(if (wide) Alignment.End else Alignment.Start), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GameIconButton(Lu.LogOut, stringResource(R.string.hangout_get_out), { ArcadeCore.ask(17, 0f, 0f) })
-                GameIconButton(Lu.Eye, stringResource(if (around.inside) R.string.hangout_view_out else R.string.hangout_view_in), { ArcadeCore.ask(18, 0f, 0f) }, candy = if (around.inside) CandyCrimson else CandyRose)
-                GameIconButton(Lu.Megaphone, stringResource(R.string.hangout_horn), { ArcadeCore.ask(19, 0f, 0f) })
-                if (around.beside) GameIconButton(Lu.Heart, stringResource(R.string.hangout_cuddle), { ArcadeCore.ask(3, 0f, 0f) }, candy = if (around.cuddle) CandyCrimson else CandyRose)
-                Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        stringResource(R.string.hangout_speed, around.speed.intValue),
-                        Modifier.widthIn(min = 92.dp).background(Color(0x99140810), CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
-                        color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 1,
+            if (ready && !social.open) Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                // Left: what I am in, or what this room has.
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (around.ride > 0) SpeedDial({ around.speed.intValue }, if (around.ride == 3) ({ around.height.intValue }) else null)
+                    else if (around.home && around.floor < 0) {
+                        val off = around.room and 1 != 0
+                        GameIconButton(Lu.Lamp, stringResource(if (off) R.string.hangout_lights_on else R.string.hangout_lights_off), { ArcadeCore.ask(25, 1f, 0f) }, candy = if (off) CandyWine else CandyYellow)
+                        val shut = around.room and 2 != 0
+                        GameIconButton(Lu.Blinds, stringResource(if (shut) R.string.hangout_curtains_open else R.string.hangout_curtains_close), { ArcadeCore.ask(25, 2f, 0f) }, candy = if (shut) CandyCrimson else CandyWine)
+                        val closed = around.room and 4 != 0
+                        GameIconButton(Lu.DoorClosed, stringResource(if (closed) R.string.hangout_door_open else R.string.hangout_door_close), { ArcadeCore.ask(25, 4f, 0f) }, candy = if (closed) CandyCrimson else CandyWine)
+                    }
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (faces) GameSocialBar("hangout", social, Modifier.widthIn(max = 420.dp))
+                    if (around.court || around.won > 0) Text(
+                        when (around.won) {
+                            1 -> stringResource(R.string.hangout_you_won)
+                            2 -> stringResource(R.string.hangout_they_won, her)
+                            else -> if (around.here) stringResource(R.string.hangout_score, around.mine, her, around.theirs) else stringResource(R.string.hangout_score_alone, around.mine)
+                        },
+                        Modifier.gamePanel(RoundedCornerShape(20.dp)).padding(horizontal = 14.dp, vertical = 9.dp),
+                        color = GameInk, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                     )
+                }
+                // Right: one column of what I can do. The rest opens next to it.
+                val riding = around.ride > 0
+                val rest: @Composable () -> Unit = {
+                    Box {
+                        GameIconButton(Lu.Smile, stringResource(R.string.game_comment_open), { faces = !faces }, candy = if (faces) CandyCrimson else CandyWine)
+                    }
+                    GameIconButton(Lu.MapPin, stringResource(R.string.hangout_places), { places = !places })
+                    GameIconButton(Lu.Baby, if (kid.born) kid.name else stringResource(R.string.kid_title), { kidPanel = !kidPanel }, candy = if (kid.asked) CandyCrimson else CandyWine)
+                }
+                if (more) Column(Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (riding) rest()
+                    SoundButton()
+                    GameIconButton(listOf(Lu.Sun, Lu.Sun, Lu.Sun, Lu.Moon)[around.sky and 3], stringResource(R.string.hangout_sky), { skyName = ArcadeCore.ask(4, 0f, 0f) + 1 })
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (riding) {
+                        GameIconButton(Lu.LogOut, stringResource(R.string.hangout_get_out), { ArcadeCore.ask(17, 0f, 0f) }, candy = CandyCrimson)
+                        GameIconButton(Lu.Eye, stringResource(if (around.inside) R.string.hangout_view_out else R.string.hangout_view_in), { ArcadeCore.ask(18, 0f, 0f) }, candy = if (around.inside) CandyRose else CandyWine)
+                        if (around.ride != 3) GameIconButton(Lu.Megaphone, stringResource(R.string.hangout_horn), { ArcadeCore.ask(19, 0f, 0f) })
+                        if (around.beside) GameIconButton(Lu.Heart, stringResource(R.string.hangout_cuddle), { ArcadeCore.ask(3, 0f, 0f) }, candy = if (around.cuddle) CandyCrimson else CandyRose)
+                    } else rest()
+                    if (around.lost) GameIconButton(Lu.Car, stringResource(R.string.hangout_bring), { ArcadeCore.ask(20, 0f, 0f) }, candy = CandyRose)
+                    GameIconButton(if (more) Lu.X else Lu.Ellipsis, stringResource(R.string.hangout_more), { more = !more })
                 }
             }
             GameCommentToast("hangout", social, Modifier.padding(top = 6.dp))
@@ -407,11 +511,41 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
                 }
             }
         }
+        // Standing in a lift: its floors.
+        if (around.floor >= 0 && !social.open && !places) {
+            val floors = if (around.floor < 5) listOf(4 to R.string.floor_roof, 3 to R.string.floor_play, 2 to R.string.floor_bed, 1 to R.string.floor_hall, 0 to R.string.floor_street)
+            else listOf(6 to R.string.floor_top, 5 to R.string.floor_street_only)
+            Column(
+                Modifier.align(Alignment.Center).padding(24.dp).width(250.dp).gamePanel(RoundedCornerShape(28.dp)).background(Color(0x99280A18)).padding(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for ((i, name) in floors) GameButton(
+                    stringResource(name), { lift(i) }, Modifier.fillMaxWidth(), candy = if (i == around.floor) CandyWine else CandyRose, enabled = i != around.floor, height = if (wide) 40.dp else 48.dp, fontSize = 15.sp,
+                )
+            }
+        }
+        if (kidPanel && !social.open) KidPanel(kid, her, { ArcadeCore.ask(33, 0f, 0f); kidPanel = false }) { kidPanel = false }
+        AnimatedVisibility(welcome, Modifier.align(Alignment.Center), enter = fadeIn(Motion.tween(300)), exit = fadeOut(Motion.tween(500))) {
+            Text(
+                stringResource(R.string.kid_born, kid.name),
+                Modifier.padding(bottom = 260.dp).background(Color(0x99140810), RoundedCornerShape(24.dp)).padding(horizontal = 22.dp, vertical = 12.dp),
+                color = Color(0xFFFFE3C9), fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
+            )
+        }
+        if (around.bed && !social.open) {
+            val night = around.room == 7
+            GameButton(
+                stringResource(if (night) R.string.hangout_morning else R.string.hangout_sleep), { ArcadeCore.ask(25, 0f, if (night) 2f else 1f) },
+                Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = if (wide) 24.dp else 210.dp).width(160.dp), candy = CandyCrimson, height = 48.dp, fontSize = 16.sp,
+            )
+        }
+        HangoutFood(around, her, wide && !social.open, social.open)
+        if (dark.value > 0f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = dark.value }.background(Color(0xFF14080F)))
         if (places) {
             Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null) { places = false }, contentAlignment = Alignment.Center) {
                 val list: @Composable (Modifier) -> Unit = { shape ->
-                    for ((i, pic, name) in listOf(Triple(0, R.drawable.act_hangout, R.string.hangout_house), Triple(1, R.drawable.hangout_roof, R.string.hangout_roof), Triple(2, R.drawable.hangout_city, R.string.hangout_city))) {
-                        Box(shape.height(150.dp).clip(RoundedCornerShape(20.dp)).clickable { go(i) }, contentAlignment = Alignment.BottomStart) {
+                    for ((i, pic, name) in listOf(Triple(3, R.drawable.hangout_roof, R.string.hangout_penthouse), Triple(0, R.drawable.act_hangout, R.string.hangout_house), Triple(1, R.drawable.hangout_roof, R.string.hangout_roof), Triple(2, R.drawable.hangout_city, R.string.hangout_city))) {
+                        Box(shape.height(if (wide) 150.dp else 118.dp).clip(RoundedCornerShape(20.dp)).clickable { go(i) }, contentAlignment = Alignment.BottomStart) {
                             Image(painterResource(pic), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             Row(Modifier.fillMaxWidth().background(Color(0x99140810)).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(stringResource(name), Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -446,127 +580,118 @@ fun HangoutScreen(onBack: () -> Unit, onPlay: (String, Boolean) -> Unit) {
     }
 }
 
-/** Left thumb: a stick that appears where it lands. Right thumb: look around, two fingers there: closer and further away. A short tap asks what was tapped. */
+/** Our little one: agree on a name, change it, or call it over. */
 @Composable
-private fun HangoutPads(around: Around, onTap: (Float, Float) -> Unit) {
-    var base by remember { mutableStateOf<Offset?>(null) }
-    var knob by remember { mutableStateOf(Offset.Zero) }
-    var down by remember { mutableIntStateOf(0) }
-    DisposableEffect(Unit) { onDispose { ArcadeCore.input(0f, 0f, 0) } }
+private fun KidPanel(kid: com.nextlayer.betweenly.Kid.State, her: String, onCall: () -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var draft by remember { mutableStateOf("") }
+    fun suggest(name: String) {
+        if (name.isBlank()) return
+        com.nextlayer.betweenly.Kid.suggest(context, name)
+        draft = ""
+    }
     Box(
-        Modifier.fillMaxSize().pointerInput(Unit) {
-            val reach = 58.dp.toPx()
-            // The pedals: gas, brake and hand brake, by number of the finger on them.
-            val pedals = HashMap<PointerId, Int>()
-            fun pedal(p: Offset): Int = PEDALS.minByOrNull { (p - it.at(this.size.width.toFloat(), this.size.height.toFloat(), density)).getDistance() / it.r }
-                ?.takeIf { (p - it.at(this.size.width.toFloat(), this.size.height.toFloat(), density)).getDistance() < (it.r + 16f) * density }?.bit ?: 0
-            val slop = 10.dp.toPx()
-            val turn = 2.6f / 360.dp.toPx()
-            var stick: PointerId? = null
-            var eye: PointerId? = null
-            var second: PointerId? = null
-            var gap = 0f
-            var button: PointerId? = null
-            // Where and when each finger came down, and whether it has moved since.
-            val start = HashMap<PointerId, Pair<Offset, Long>>()
-            val moved = HashSet<PointerId>()
-            awaitPointerEventScope {
-                while (true) {
-                    val e = awaitPointerEvent()
-                    for (c in e.changes) {
-                        if (c.pressed && !c.previousPressed && !c.isConsumed) {
-                            start[c.id] = c.position to c.uptimeMillis
-                            val onButton = (c.position - Offset(size.width - 80.dp.toPx(), size.height - 108.dp.toPx())).getDistance() < 62.dp.toPx()
-                            val driving = around.ride > 0 && !around.along
-                            val foot = if (driving) pedal(c.position) else 0
-                            when {
-                                foot != 0 -> { pedals[c.id] = foot; moved += c.id }
-                                onButton && !driving && button == null -> { button = c.id; moved += c.id }
-                                c.position.x < size.width * 0.45f && c.position.y > size.height * 0.35f && stick == null && !around.along -> { stick = c.id; base = c.position; knob = Offset.Zero }
-                                eye == null -> eye = c.id
-                                second == null -> { second = c.id; gap = 0f; moved += c.id; eye?.let { moved += it } }
-                            }
-                        } else if (!c.pressed) {
-                            val s = start.remove(c.id)
-                            if (s != null && !moved.remove(c.id) && c.uptimeMillis - s.second < 260L) {
-                                onTap(c.position.x / size.width * 2f - 1f, 1f - c.position.y / size.height * 2f)
-                            }
-                            if (c.id == stick) { stick = null; base = null; knob = Offset.Zero }
-                            if (c.id == second) second = null
-                            if (c.id == eye) { eye = second; second = null }
-                            if (c.id == button) button = null
-                            pedals.remove(c.id)
-                        } else {
-                            start[c.id]?.let { if ((c.position - it.first).getDistance() > slop) moved += c.id }
-                            // A thumb can slide from one pedal to the next.
-                            if (c.id in pedals) pedal(c.position).let { if (it != 0) pedals[c.id] = it }
-                            if (c.id == stick) {
-                                val d = c.position - (base ?: c.position)
-                                val l = hypot(d.x, d.y)
-                                if (l > reach) base = c.position - d * (reach / l)
-                                knob = if (l > reach) d * (reach / l) else d
-                            } else if (c.id == eye && second == null) {
-                                val d = c.position - c.previousPosition
-                                ArcadeCore.ask(1, d.x * turn, d.y * turn * 0.8f)
-                            }
-                        }
-                        c.consume()
-                    }
-                    // Two fingers on the looking side: how much further apart they are than a moment ago.
-                    val a = e.changes.firstOrNull { it.id == eye && it.pressed }?.position
-                    val b = e.changes.firstOrNull { it.id == second && it.pressed }?.position
-                    if (a != null && b != null) {
-                        val far = (a - b).getDistance().coerceAtLeast(40.dp.toPx())
-                        if (gap > 0f && far != gap) ArcadeCore.ask(14, far / gap, 0f)
-                        gap = far
-                    }
-                    down = if (around.ride > 0 && !around.along) pedals.values.fold(0) { x, y -> x or y } else if (button != null) ArcadeCore.STICK_BUTTON_A else 0
-                    ArcadeCore.input(knob.x / reach, -knob.y / reach, down)
-                }
-            }
-        },
+        Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null) { onClose() }.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+        contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val b = base ?: Offset(92.dp.toPx(), size.height - 120.dp.toPx())
-            if (!around.along) {
-                drawCircle(Color(0x26FFFFFF), 58.dp.toPx(), b)
-                drawCircle(Color(0x59FFFFFF), 58.dp.toPx(), b, style = Stroke(2.dp.toPx()))
-                drawCircle(Color(0xCCFFFFFF), 24.dp.toPx(), b + if (around.ride > 0) Offset(knob.x, 0f) else knob)
+        Column(
+            Modifier.padding(20.dp).widthIn(max = 340.dp).gamePanel(RoundedCornerShape(28.dp)).background(Color(0xCC280A18))
+                .clickable(remember { MutableInteractionSource() }, indication = null) { }.padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(if (kid.born) kid.name else stringResource(R.string.kid_title), color = GameInk, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            when {
+                kid.asked -> {
+                    Text(stringResource(R.string.kid_asks, her, kid.theirs), color = GameInk, fontSize = 16.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
+                    GameButton(stringResource(R.string.kid_yes, kid.theirs), { suggest(kid.theirs) }, Modifier.fillMaxWidth(), height = 50.dp, fontSize = 17.sp)
+                }
+                kid.waiting -> Text(stringResource(R.string.kid_waiting, kid.mine, her), color = GameInk, fontSize = 16.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
+                kid.born -> GameButton(stringResource(R.string.kid_call), onCall, Modifier.fillMaxWidth(), height = 50.dp, fontSize = 17.sp)
+                else -> Text(stringResource(R.string.kid_intro), color = GameInk, fontSize = 15.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
             }
-            // How hard the ball will fly: let go while the bar is in the green part.
-            if (around.power > 0) {
-                val c = Offset(size.width - 80.dp.toPx(), size.height - 108.dp.toPx())
-                val r = 66.dp.toPx()
-                val at = Offset(c.x - r, c.y - r)
-                val box = androidx.compose.ui.geometry.Size(r * 2, r * 2)
-                fun arc(from: Float, to: Float, color: Color, wide: Float) =
-                    drawArc(color, 150f + 240f * from, 240f * (to - from), false, at, box, style = Stroke(wide, cap = androidx.compose.ui.graphics.StrokeCap.Round))
-                arc(0f, 1f, Color(0x80140810), 13.dp.toPx())
-                arc(0.64f, 0.80f, Color(0xFF7BE0A0), 13.dp.toPx())
-                val k = (around.power - 1) / 14f
-                arc(0f, k.coerceAtLeast(0.01f), Color.White, 5.dp.toPx())
+            if (kid.asked || kid.waiting || kid.born) Text(stringResource(R.string.kid_other), color = GameInkMuted, fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(Color(0x26FFFFFF)).padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
+                    if (draft.isEmpty()) Text(stringResource(R.string.kid_hint), color = GameInkMuted, fontSize = 16.sp)
+                    androidx.compose.foundation.text.BasicTextField(
+                        draft, { draft = it.replace("\n", "").take(16) }, Modifier.fillMaxWidth(), singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(color = GameInk, fontSize = 16.sp), cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFFFFC857)),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { suggest(draft) }),
+                    )
+                }
+                GameButton(stringResource(R.string.kid_suggest), { suggest(draft) }, Modifier.width(112.dp), candy = CandyRose, enabled = draft.isNotBlank(), height = 48.dp, fontSize = 14.sp)
             }
         }
-        if (around.ride > 0 && !around.along) {
-            for (p in PEDALS) PadButton(
-                stringResource(p.label), down and p.bit != 0, p.candy,
-                Modifier.align(Alignment.BottomEnd).padding(end = (p.x - p.r).dp, bottom = (p.y - p.r).dp).size((p.r * 2).dp), small = p.r < 44f,
-            )
-        } else PadButton(
-            stringResource(when (around.action) { 1 -> R.string.hangout_sit; 2 -> R.string.hangout_swing; 3 -> R.string.hangout_stand; 4 -> R.string.hangout_throw; 5 -> R.string.hangout_fire; in 6..10 -> R.string.hangout_play; 11 -> R.string.hangout_drive; 12 -> R.string.hangout_get_in; 13 -> R.string.hangout_get_out; else -> R.string.hangout_jump }),
-            down != 0, if (around.action in 1..2 || around.action >= 4) CandyCrimson else CandyRose,
-            Modifier.align(Alignment.BottomEnd).padding(end = 34.dp, bottom = 62.dp).size(92.dp),
-        )
     }
 }
 
-/** A pedal: its middle from the lower right corner and its size in dp, and the bit the core knows it by. */
-private class Pedal(val bit: Int, val label: Int, val candy: Candy, val x: Float, val y: Float, val r: Float) {
-    fun at(w: Float, h: Float, density: Float) = Offset(w - x * density, h - y * density)
+/** The dishes, as numbered in core/src/arcade/shops.rs, and where each can be had: 1 the café, 2 the shop, 4 a fridge. */
+private class Dish(val id: Int, val name: Int, val look: String, val at: Int)
+
+private val DISHES = listOf(
+    Dish(1, R.string.food_cake, "\uD83C\uDF70", 5), Dish(2, R.string.food_pizza, "\uD83C\uDF55", 5), Dish(3, R.string.food_burger, "\uD83C\uDF54", 1),
+    Dish(4, R.string.food_pasta, "\uD83C\uDF5D", 1), Dish(5, R.string.food_sundae, "\uD83C\uDF68", 5), Dish(6, R.string.food_cocoa, "\u2615", 5),
+    Dish(7, R.string.food_boba, "\uD83E\uDDCB", 3), Dish(8, R.string.food_fries, "\uD83C\uDF5F", 3), Dish(9, R.string.food_donut, "\uD83C\uDF69", 2),
+    Dish(10, R.string.food_sushi, "\uD83C\uDF63", 1), Dish(11, R.string.food_biryani, "\uD83C\uDF5B", 5), Dish(12, R.string.food_dosa, "\uD83E\uDD5E", 4),
+    Dish(13, R.string.food_melon, "\uD83C\uDF49", 6), Dish(14, R.string.food_apple, "\uD83C\uDF4E", 6), Dish(15, R.string.food_milk, "\uD83C\uDF6A", 6),
+)
+
+/** The menu of the place you are at, and a small bar to eat, share and put away what you have. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BoxScope.HangoutFood(around: Around, her: String, wide: Boolean, hidden: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    // At the café's table the menu is there as soon as you sit down.
+    LaunchedEffect(around.menu) { open = around.menu == 1 && around.food == 0 && !around.plate }
+    if (hidden || around.ride > 0) return
+    Row(
+        Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = if (wide) 18.dp else 190.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (around.plate) GameButton(stringResource(R.string.food_eat), { ArcadeCore.ask(28, 0f, 0f) }, Modifier.width(92.dp), height = 46.dp, fontSize = 15.sp)
+        if (around.food > 0) {
+            GameButton(stringResource(if (around.share) R.string.food_shared else R.string.food_share), { ArcadeCore.ask(29, 1f, 0f) }, Modifier.width(104.dp), candy = if (around.share) CandyCrimson else CandyRose, height = 46.dp, fontSize = 15.sp)
+            GameIconButton(Lu.X, stringResource(R.string.food_away), { ArcadeCore.ask(29, 0f, 0f) }, candy = CandyWine)
+        } else if (around.menu > 0 && !open) GameButton(
+            stringResource(listOf(R.string.food_menu, R.string.food_shelf, R.string.food_fridge)[around.menu - 1]), { open = true }, Modifier.width(150.dp), candy = CandyCrimson, height = 46.dp, fontSize = 15.sp,
+        )
+    }
+    if (open && around.menu > 0) Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null) { open = false }, contentAlignment = Alignment.Center) {
+        var both by remember { mutableStateOf(true) }
+        Column(
+            Modifier.padding(20.dp).widthIn(max = if (wide) 620.dp else 360.dp).gamePanel(RoundedCornerShape(28.dp)).background(Color(0xCC280A18)).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(listOf(R.string.food_title_cafe, R.string.food_title_shop, R.string.food_title_fridge)[around.menu - 1]), color = GameInk, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (d in DISHES) if (d.at and (1 shl (around.menu - 1)) != 0) Column(
+                    Modifier.size(98.dp, 82.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x33FFFFFF)).clickable { ArcadeCore.ask(27, d.id.toFloat(), if (both) 1f else 0f); open = false },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(d.look, fontSize = 28.sp)
+                    Text(stringResource(d.name), color = Color.White, fontSize = 12.sp, lineHeight = 14.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            GameButton(stringResource(if (both) R.string.food_for_both else R.string.food_for_me, her), { both = !both }, Modifier.fillMaxWidth(), candy = if (both) CandyCrimson else CandyWine, height = 46.dp, fontSize = 15.sp)
+        }
+    }
 }
 
-private val PEDALS = listOf(
-    Pedal(1, R.string.hangout_gas, CandyCrimson, 74f, 104f, 48f),
-    Pedal(2, R.string.hangout_brake, CandyRose, 176f, 78f, 38f),
-    Pedal(4, R.string.hangout_hand, CandyWine, 158f, 168f, 36f),
-)
+/** The picture and the word on the big button for each of the core's actions. */
+private fun padAction(a: Int): Pair<androidx.compose.ui.graphics.vector.ImageVector, Int> = when (a) {
+    1 -> Lu.Seat to R.string.hangout_sit
+    2 -> Lu.Swing to R.string.hangout_swing
+    3 -> Lu.Stand to R.string.hangout_stand
+    4 -> Lu.Ball to R.string.hangout_throw
+    5 -> Lu.Rocket to R.string.hangout_fire
+    in 6..10, in 18..20 -> Lu.Gamepad to R.string.hangout_play
+    11 -> Lu.Wheel to R.string.hangout_drive
+    12 -> Lu.Car to R.string.hangout_get_in
+    13 -> Lu.LogOut to R.string.hangout_get_out
+    14, 15 -> Lu.Lift to R.string.hangout_lift
+    16 -> Lu.Chute to R.string.hangout_leap
+    17 -> Lu.Bed to R.string.hangout_lie
+    21 -> Lu.Lantern to R.string.hangout_wish
+    else -> Lu.Jump to R.string.hangout_jump
+}

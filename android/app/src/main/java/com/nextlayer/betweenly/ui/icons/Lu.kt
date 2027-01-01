@@ -397,6 +397,34 @@ object Lu {
             "m19.07 4.93-1.41 1.41",
         )
     }
+    val Lamp: ImageVector by lazy { icon("M8 2h8l4 10H4L8 2Z", "M12 12v6", "M8 22v-2a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2H8Z") }
+    val Baby: ImageVector by lazy {
+        icon("M9 12h.01", "M15 12h.01", "M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5", "M19 6.3a9 9 0 0 1 1.8 3.9 2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1")
+    }
+    val Jump: ImageVector by lazy { icon("m17 11-5-5-5 5", "m17 18-5-5-5 5") }
+    val Seat: ImageVector by lazy {
+        icon("M19 9V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v3", "M3 16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0z", "M5 18v2", "M19 18v2")
+    }
+    val Swing: ImageVector by lazy { icon("M4 3h16", "M8 3v13", "M16 3v13", "M5 16h14") }
+    val Stand: ImageVector by lazy { icon(circle(12f, 4f, 2f), "M12 8v7", "m7 12 5-3 5 3", "m8 22 4-7 4 7") }
+    val Ball: ImageVector by lazy { icon(circle(12f, 12f, 10f), "M2 12h20", "M12 2v20", "M5 5c3.5 4 3.5 10 0 14", "M19 5c-3.5 4-3.5 10 0 14") }
+    val Rocket: ImageVector by lazy {
+        icon("M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z", "m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z", "M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0", "M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5")
+    }
+    val Gamepad: ImageVector by lazy { icon("M6 11h4", "M8 9v4", "M15 12h.01", "M18 10h.01", rrect(2f, 5f, 20f, 14f, 6f)) }
+    val Wheel: ImageVector by lazy { icon(circle(12f, 12f, 10f), circle(12f, 12f, 2.2f), "M2.4 9.6 9.9 11.4", "M21.6 9.6 14.1 11.4", "M12 14.2V22") }
+    val Bike: ImageVector by lazy { icon(circle(5.5f, 17f, 3.5f), circle(18.5f, 17f, 3.5f), "M5.5 17l4-6h6l3 6", "M8 8h3l4.5 9", "M14 7h3l1.5 10") }
+    val Lift: ImageVector by lazy { icon(rrect(3f, 2f, 18f, 20f, 2f), "m8 10 4-4 4 4", "m8 14 4 4 4-4") }
+    val Chute: ImageVector by lazy { icon("M2 11a10 9 0 0 1 20 0z", "M2 11l10 11 10-11", "M8.5 11 12 22l3.5-11") }
+    val Bed: ImageVector by lazy { icon("M2 20v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8", "M4 10V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4", "M12 4v6", "M2 18h20") }
+    val Lantern: ImageVector by lazy { icon("M8 4h8", "M8 4c-3 4-3 8 0 12h8c3-4 3-8 0-12", "M10 16v4h4v-4", "M12 8v4") }
+    val HandBrake: ImageVector by lazy { icon(circle(12f, 12f, 7f), "M10.5 15.5v-7h2a2 2 0 0 1 0 4h-2", "M4.5 5a10 10 0 0 0 0 14", "M19.5 5a10 10 0 0 1 0 14") }
+    val Wheelie: ImageVector by lazy { icon(circle(6f, 17f, 4f), circle(18f, 8f, 3.5f), "m6 17 6-6 6-3", "M9 9h4l-1 2", "M15 20h6") }
+    val Wind: ImageVector by lazy { icon("M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2", "M9.6 4.6A2 2 0 1 1 11 8H2", "M12.6 19.4A2 2 0 1 0 14 16H2") }
+    val Toss: ImageVector by lazy { icon(circle(15f, 9f, 6f), "m2 22 6-6", "m2 16 3-3", "m8 22 3-3") }
+    val Drop: ImageVector by lazy { icon("M12 16V3", "m6 10 6 6 6-6", "M19 21H5") }
+    val Blinds: ImageVector by lazy { icon("M3 3h18", "M20 7H8", "M20 11H8", "M10 19h10", "M8 15h12", "M4 3v14", circle(4f, 19f, 2f)) }
+    val DoorClosed: ImageVector by lazy { icon("M18 20V6a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v14", "M2 20h20", "M14 12v.01") }
     val Moon: ImageVector by lazy { icon("M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z") }
     val Lock: ImageVector by lazy {
         icon(rrect(3f, 11f, 18f, 11f, 2f), "M7 11V7a5 5 0 0 1 10 0v4")

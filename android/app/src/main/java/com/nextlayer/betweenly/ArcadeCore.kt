@@ -12,7 +12,10 @@ object ArcadeCore {
     const val STICK_BUTTON_B = 2
 
     /** The games in the order the core knows them. */
-    val IDS = listOf("kart", "hop", "snow", "tanks", "tower")
+    val IDS = listOf("kart", "hop", "snow", "tanks", "tower", "sumo", "puck", "treat")
+
+    /** The number of a game in the core. 5 is the Hangout, so the games after it count one further. */
+    fun kindOf(id: String): Int = IDS.indexOf(id).let { if (it < HANGOUT) it else it + 1 }
 
     external fun practice(kind: Int, seed: Int, level: Float)
     /** The Hangout's number in the core. It is a place, not a game, so it is not in [IDS]. */

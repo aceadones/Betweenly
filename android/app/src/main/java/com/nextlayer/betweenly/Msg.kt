@@ -335,6 +335,7 @@ object Inbox {
                 "spdans" -> SpeedGuard.onAnswer(context, json)
                 "gc" -> GameChat.onIncoming(context, json)
                 "inv" -> GameInvite.onIncoming(context, json)
+                "kid" -> Kid.onIncoming(context, json)
                 "typing" -> {
                     Typing.onIncoming(json)
                     ChatNotifications.onTyping(context, json.optBoolean("on", false))

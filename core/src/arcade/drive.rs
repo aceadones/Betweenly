@@ -5,7 +5,7 @@
 use super::draw::{rgb, Col};
 use super::math::*;
 use super::mesh::{Mesh, Tf};
-use super::world::{Block, World, DECK};
+use super::world::{Block, World, DECK, LANE, YARD};
 use core::f32::consts::{PI, TAU};
 
 pub const GAS: u8 = 1;
@@ -18,7 +18,19 @@ pub const HALF: f32 = 112.0;
 pub const WIDE: f32 = 9.5;
 const RAIL: f32 = 11.5;
 
-/// 0 is the car, 1 the motorbike.
+/// Two cars and two motorbikes, where the even ones are cars, and last the helicopter.
+pub const RIDES: usize = 5;
+pub fn is_bike(i: usize) -> bool {
+    i % 2 == 1
+}
+/// What each one is painted.
+pub const PAINT: [Col; RIDES] = [rgb(0xE8476B), rgb(0x8C1F33), rgb(0x3F7FC4), rgb(0x2C5A4A), rgb(0xE0607E)];
+/// From the front axle to the rear one.
+const BASE: f32 = 2.55;
+/// How far the front wheels may turn at this speed: never more than the tyres can hold.
+fn most(vf: f32, bike: bool) -> f32 {
+    (BASE * if bike { 9.0 } else { 10.0 } / (vf * vf).max(1.0)).atan().min(0.58)
+}
 #[derive(Clone, Copy, Default)]
 pub struct Ride {
     pub p: V3,
@@ -27,6 +39,12 @@ pub struct Ride {
     /// How fast it turns.
     pub r: f32,
     pub steer: f32,
+    /// How far the steering wheel or the handlebar is turned, -1 to 1.
+    pub wheel: f32,
+    /// How loose the rear is after the hand brake, 0 to 1.
+    pub loose: f32,
+    /// How high the front wheel of a motorbike is, as an angle.
+    pub lift: f32,
     pub gas: f32,
     pub brake: bool,
     pub hand: bool,
@@ -46,78 +64,86 @@ impl Ride {
         self.v.dot(dir(self.yaw))
     }
     pub fn tf(&self, bike: bool) -> Tf {
-        let k = if bike { -1.0 } else { 1.0 };
-        Tf::new(self.p, self.yaw, self.lean.z, self.lean.x * k)
+        if !bike {
+            return Tf::new(self.p, self.yaw, self.lean.z, self.lean.x);
+        }
+        // A motorbike leans on its tyres, and stands up on the rear one.
+        let rear = v(0.0, 0.0, 0.86);
+        let t = Tf::new(self.p, self.yaw, 0.0, -self.lean.x).then(&Tf::new(rear, 0.0, self.lift + self.lean.z, 0.0));
+        t.then(&Tf::new(-rear, 0.0, 0.0, 0.0))
     }
-    /// One moment of driving. Rear wheels push, the handbrake lets the rear go, and the nose finds its way back.
+    /// One moment of driving. The tyres hold the road; only the hand brake lets the rear of a car slide. On a
+    /// motorbike that button, with gas, lifts the front wheel.
     pub fn step(&mut self, dt: f32, x: f32, buttons: u8, bike: bool, soft: bool) {
-        let n = 4;
-        let h = dt / n as f32;
         let gas = (buttons & GAS != 0) as u8 as f32;
         self.gas = lerp(self.gas, gas, ease(7.0, dt));
         (self.brake, self.hand) = (buttons & BRAKE != 0, buttons & HAND != 0);
         let was = self.forward();
+        let slide = self.hand && !bike;
+        // Small moves of the thumb steer finely. Letting go straightens quicker than turning in.
+        let x = x.clamp(-1.0, 1.0);
+        let goal = x * (0.5 + 0.5 * x.abs());
+        self.wheel += (goal - self.wheel) * ease(if goal.abs() < self.wheel.abs() { 11.0 } else { 6.5 }, dt);
+        let n = 4;
+        let h = dt / n as f32;
         for _ in 0..n {
             let f = dir(self.yaw);
-            let s = v(-f.z, 0.0, f.x);
-            let (mut vf, mut vl) = (self.v.dot(f), self.v.dot(s));
-            let speed = self.v.flat();
+            let (mut vf, mut vl) = (self.v.dot(f), self.v.dot(v(-f.z, 0.0, f.x)));
+            let go = vf.abs();
+            self.steer = self.wheel * most(vf, bike) * (1.0 - self.lift * 0.8);
+            let to = if slide && vf > 6.0 && self.wheel.abs() > 0.15 { 1.0 } else { 0.0 };
+            self.loose += (to - self.loose) * ease(if to > 0.0 { 9.0 } else { 2.6 }, h);
+            // Turning: where the front wheels point, and further round while the rear is loose, up to a good angle.
             let beta = if vf > 3.0 { vl.atan2(vf) } else { 0.0 };
-            let most = 0.60 / (1.0 + vf.abs() * 0.05);
-            // Thumbs are slower than hands: the front wheels look where the car is going by themselves.
-            let goal = (x * most + beta * 0.72).clamp(-0.68, 0.68);
-            self.steer += (goal - self.steer) * ease(11.0, h);
-            let (a, b) = (1.25, 1.30);
-            let base = vf.abs().max(2.5);
-            let af = (vl + self.r * a).atan2(base) - self.steer * vf.signum();
-            let ar = (vl - self.r * b).atan2(base);
-            let tyre = |q: f32| -(1.45 * (7.5 * q).atan()).sin();
-            let grip = if soft { 0.62 } else { 1.0 } * if bike { 1.08 } else { 1.0 };
-            let push = self.gas * lerp(0.80, 0.50, (vf / 30.0).clamp(0.0, 1.0));
-            let rear = (1.0 - push * push).sqrt() * if self.hand { 0.48 } else { 1.0 };
-            let ff = tyre(af) * 6.6 * grip;
-            let fr = tyre(ar) * 7.4 * grip * rear;
-            let top = if bike { 43.0 } else { 38.0 };
-            let mut al = self.gas * if bike { 10.0 } else { 8.6 } * (1.0 - vf / top).clamp(0.0, 1.0);
-            if self.brake {
-                al += if vf > 0.4 { -12.5 } else { -4.5 * (1.0 + vf / 8.0).clamp(0.0, 1.0) };
+            let more = 1.0 + 1.5 * self.loose * (1.0 - beta.abs() / 0.62).clamp(-0.5, 1.0);
+            let turn = (vf * self.steer.tan() / BASE * more * if soft { 0.85 } else { 1.0 }).clamp(-2.6, 2.6);
+            self.r += (turn - self.r) * ease(12.0, h);
+            // Engine, brakes, air.
+            let (push, top) = if bike { (9.5, 43.0) } else { (8.2, 38.0) };
+            let mut al = self.gas * push * (1.0 - (vf / top).powi(2)).clamp(0.0, 1.0);
+            if self.brake || self.hand && bike && gas == 0.0 {
+                al += if vf > 0.4 { -13.0 } else if self.brake { -4.5 * (1.0 + vf / 8.0).clamp(0.0, 1.0) } else { -vf * 8.0 };
             }
-            if self.hand {
-                al -= 5.0 * (vf / 1.5).clamp(-1.0, 1.0);
+            if slide {
+                al -= 5.5 * (vf / 1.5).clamp(-1.0, 1.0);
             }
-            al -= vf * (0.06 + if soft { 0.42 } else { 0.0 }) + if gas == 0.0 && !self.brake { 0.9 * (vf / 0.8).clamp(-1.0, 1.0) } else { 0.0 };
-            al -= ff * self.steer.sin();
-            let r0 = self.r;
-            vf += (al + vl * r0) * h;
-            vl += (ff * self.steer.cos() + fr - vf * r0) * h;
-            self.r += (a * ff * self.steer.cos() - b * fr) / 1.9 * h;
-            // Past a good angle the nose is held, so a slide is a drift and not a spin.
-            let wild = (beta.abs() - 0.55).max(0.0) * (self.r * beta < 0.0) as u8 as f32;
-            self.r *= (-(0.9 + wild * 16.0) * h).exp();
-            // At walking pace the wheels simply roll.
-            let k = ((speed - 2.0) / 3.0).clamp(0.0, 1.0);
-            let roll = vf * self.steer.tan() / (a + b);
-            self.r = lerp(roll, self.r, k).clamp(-3.2, 3.2);
-            vl = lerp(roll * b, vl, k);
-            self.v = f * vf + s * vl;
+            al -= vf * (0.02 + if soft { 0.42 } else { 0.0 }) + if gas == 0.0 && !self.brake { 1.6 * (vf / 0.8).clamp(-1.0, 1.0) } else { 0.0 };
+            // Seen from the vehicle the road turns away under it, and the tyres pull it back in line.
+            let (v0, hold) = (vf, lerp(if soft { 6.0 } else { 15.0 }, 1.2, self.loose));
+            vf += (al + vl * self.r) * h;
+            vl = (vl - v0 * self.r * h) * (-hold * h).exp();
+            if go < 3.0 {
+                vl *= (-20.0 * h).exp();
+            }
+            // `vf` and `vl` already count the turn, so they belong to the new heading.
             self.yaw += self.r * h;
+            let f = dir(self.yaw);
+            self.v = f * vf + v(-f.z, 0.0, f.x) * vl;
             self.p = self.p + self.v * h;
-            let slide = if speed > 4.0 { ((vl.abs() - 1.6) / 4.0).clamp(0.0, 1.0) } else { 0.0 };
-            self.slip = lerp(self.slip, if self.hand && speed > 5.0 { slide.max(0.35) } else { slide }, ease(12.0, h));
+            let off = ((vl.abs() - 1.8) / 4.0).clamp(0.0, 1.0);
+            self.slip = lerp(self.slip, if slide && go > 5.0 { off.max(0.35) } else { off * self.loose.sqrt() }, ease(12.0, h));
         }
         self.yaw = turn(0.0, self.yaw);
         self.dress(dt, (self.forward() - was) / dt, bike);
     }
-    /// What only shows: turning wheels and the body leaning.
+    /// What only shows: turning wheels, the body leaning, and the front wheel in the air.
     pub fn dress(&mut self, dt: f32, push: f32, bike: bool) {
-        self.spin = (self.spin + self.forward() / 0.36 * dt).rem_euclid(TAU * 5.0);
-        let side = (self.r * self.forward()).clamp(-14.0, 14.0);
-        let to = if bike { v(side * 0.045, 0.0, push.clamp(-9.0, 9.0) * 0.006) } else { v(side * 0.007, 0.0, push.clamp(-12.0, 12.0) * 0.005) };
-        self.lean = self.lean.lerp(to, ease(7.0, dt));
+        let vf = self.forward();
+        self.spin = (self.spin + vf / if bike { 0.40 } else { 0.36 } * dt).rem_euclid(TAU * 5.0);
+        let side = (self.r * vf).clamp(-14.0, 14.0);
+        let to = if bike {
+            v((side / 9.8).atan().clamp(-0.72, 0.72), 0.0, push.clamp(-9.0, 9.0) * 0.004)
+        } else {
+            v(side * 0.006, 0.0, push.clamp(-12.0, 12.0) * 0.004)
+        };
+        self.lean = self.lean.lerp(to, ease(if bike { 8.0 } else { 6.0 }, dt));
+        let up = bike && self.hand && self.gas > 0.3 && vf > 2.5;
+        let sway = (self.spin * 0.4).sin() * 0.035;
+        self.lift = if up { lerp(self.lift, 0.62 + sway, ease(3.2, dt)) } else { (self.lift - (0.5 + (0.62 - self.lift).max(0.0) * 4.0) * dt).max(0.0) };
     }
     /// The circles it is solid in: two centres and their size.
     pub fn round(&self, bike: bool) -> ([V3; 2], f32) {
-        let (l, r) = if bike { (0.62, 0.48) } else { (1.15, 1.05) };
+        let (l, r) = if bike { (0.72, 0.50) } else { (1.15, 1.05) };
         ([self.p + dir(self.yaw) * l, self.p - dir(self.yaw) * l], r)
     }
     /// Pushed along `n`, which points away from what was hit. Returns how hard it was.
@@ -138,11 +164,11 @@ impl Ride {
         for i in 0..2 {
             let (c, r) = self.round(bike);
             let c = c[i];
-            for b in &w.blocks {
+            for b in w.near(c) {
                 let near = v(c.x.clamp(b.a.x, b.b.x), c.y, c.z.clamp(b.a.z, b.b.z));
                 let d = v(c.x - near.x, 0.0, c.z - near.z);
                 let l = d.flat();
-                if l < r && b.b.y > DECK + 0.3 {
+                if l < r && b.b.y > DECK + 0.3 && b.a.y < DECK + 1.7 {
                     let n = if l > 1e-3 { d * (1.0 / l) } else { (c - (b.a + b.b) * 0.5).norm() };
                     hard = hard.max(self.knock(v(n.x, 0.0, n.z).norm(), r - l, near, V3::default()));
                 }
@@ -154,10 +180,8 @@ impl Ride {
                     hard = hard.max(self.knock(d * (1.0 / l), r + size - l, *q, *v0));
                 }
             }
-            let (_, out, n) = w.beside(c);
-            let most = rail(c) - r;
-            if out > most {
-                hard = hard.max(self.knock(-n, out - most, c, V3::default()));
+            if let Some((n, deep)) = w.keep(c, r, false) {
+                hard = hard.max(self.knock(n, deep, c, V3::default()));
             }
         }
         hard
@@ -193,6 +217,7 @@ pub fn cabs(w: &World) -> Vec<Cab> {
         let (kind, col) = match k {
             0 => (1, rgb(0xF6C445)),
             1 | 2 => (2, cols[(r.next() % 7) as usize]),
+            3 | 4 => (3, cols[(r.next() % 7) as usize]),
             _ => (0, cols[(r.next() % 7) as usize]),
         };
         out.push(Cab { block, way, lane, base, speed, kind, col, lag: 0.0, now: speed, p: V3::default(), yaw: 0.0 });
@@ -266,11 +291,17 @@ impl Cab {
     }
     pub fn round(&self) -> [(V3, f32, V3); 2] {
         let f = dir(self.yaw);
+        if self.kind == 3 {
+            return [(self.p + f * 0.72, 0.55, self.vel()), (self.p - f * 0.72, 0.55, self.vel())];
+        }
         [(self.p + f * 1.15, 1.05, self.vel()), (self.p - f * 1.15, 1.05, self.vel())]
     }
     pub fn draw(&self, m: &mut Mesh, clock: f64, near: bool) {
         let t = Tf::new(self.p, self.yaw, 0.0, 0.0);
         let (c, glass) = (self.col, rgb(0x20242F));
+        if self.kind == 3 {
+            return self.pod(m, near);
+        }
         let tall = self.kind == 2;
         let roof = if tall { 1.95 } else { 1.45 };
         loft(m, &t, &[(-2.15, 0.82, 0.74, 0.34, 0.62), (-1.9, 0.96, 0.88, 0.26, 0.76), (-0.9, 1.0, 0.93, 0.25, 0.88), (1.5, 1.0, 0.93, 0.25, 0.92), (1.95, 0.96, 0.86, 0.28, 0.88), (2.15, 0.84, 0.76, 0.36, 0.70)], c);
@@ -289,6 +320,26 @@ impl Cab {
         }
         wheels(m, &t, 0.0, (clock * self.speed as f64 / 0.36 % TAU as f64) as f32 * (self.now > 0.3) as u8 as f32, 8);
         lights(m, &t, self.now < self.speed * 0.6);
+    }
+}
+impl Cab {
+    /// A motorbike with a closed dark hood over its seat. It leans into the corners.
+    fn pod(&self, m: &mut Mesh, near: bool) {
+        let bend = self.block.is_some() && (self.yaw / (PI / 2.0)).fract().abs() > 0.02 && (self.yaw / (PI / 2.0)).fract().abs() < 0.98;
+        let t = Tf::new(self.p, self.yaw, 0.0, if bend { -0.28 * (self.now / 8.5).min(1.0) } else { 0.0 });
+        let n = if near { 14 } else { 7 };
+        for z in [-0.78f32, 0.78] {
+            m.rod(&t, v(-0.10, 0.34, z), v(0.10, 0.34, z), 0.34, 0.34, n, rgb(0x1D1C22));
+            m.rod(&t, v(-0.11, 0.34, z), v(0.11, 0.34, z), 0.19, 0.19, n, rgb(0xB9B4C0));
+        }
+        loft(m, &t, &[(-1.02, 0.12, 0.10, 0.52, 0.78), (-0.72, 0.24, 0.20, 0.34, 0.98), (-0.1, 0.27, 0.22, 0.26, 0.80), (0.5, 0.27, 0.22, 0.28, 0.84), (1.12, 0.14, 0.10, 0.60, 0.92)], self.col);
+        loft(m, &t, &[(-0.66, 0.20, 0.15, 0.90, 1.02), (-0.28, 0.25, 0.17, 0.78, 1.52), (0.34, 0.25, 0.17, 0.80, 1.62), (0.86, 0.17, 0.12, 0.84, 1.10)], rgb(0x20242F));
+        m.rod(&t, v(-0.36, 0.98, -0.52), v(0.36, 0.98, -0.52), 0.022, 0.022, 4, rgb(0xB9B4C0));
+        m.glow = 1.0;
+        m.egg(&t, v(0.0, 0.74, -1.0), v(0.11, 0.10, 0.07), 6, 0.0, rgb(0xFFF3D6));
+        m.glow = if self.now < self.speed * 0.6 { 1.0 } else { 0.35 };
+        m.cube(&t, v(-0.09, 0.74, 1.10), v(0.09, 0.84, 1.15), rgb(0xFF2F3E));
+        m.glow = 0.0;
     }
 }
 fn lights(m: &mut Mesh, t: &Tf, brake: bool) {
@@ -329,9 +380,9 @@ fn loft(m: &mut Mesh, t: &Tf, s: &[(f32, f32, f32, f32, f32)], col: Col) {
     }
 }
 /// Our car: open at the top, so both of us can be seen, with a steering wheel that turns.
-pub fn car(m: &mut Mesh, r: &Ride, on: bool) {
+pub fn car(m: &mut Mesh, r: &Ride, on: bool, c: Col) {
     let t = r.tf(false);
-    let (c, cream, dark) = (rgb(0xE8476B), rgb(0xF3DDCB), rgb(0x2B222B));
+    let (cream, dark) = (rgb(0xF3DDCB), rgb(0x2B222B));
     loft(m, &t, &[(-2.2, 0.80, 0.72, 0.34, 0.60), (-1.95, 0.98, 0.88, 0.26, 0.74), (-0.72, 1.04, 0.97, 0.25, 0.90)], c);
     loft(m, &t, &[(1.10, 1.04, 0.97, 0.25, 0.94), (1.85, 1.00, 0.90, 0.28, 0.90), (2.2, 0.86, 0.78, 0.38, 0.72)], c);
     for k in [-1.0f32, 1.0] {
@@ -356,14 +407,14 @@ pub fn car(m: &mut Mesh, r: &Ride, on: bool) {
     let a = lerp(2.3, -2.3, (r.speed() / 40.0).clamp(0.0, 1.0));
     m.rod(&t, v(-0.48, 0.79, -0.482), v(-0.48 - a.sin() * 0.08, 0.79 + a.cos() * 0.08, -0.482), 0.008, 0.004, 4, rgb(0xFFD08A));
     m.glow = 0.0;
-    let w = t.then(&Tf::new(v(-0.48, 0.99, -0.36), 0.0, -0.45, 0.0)).then(&Tf::new(V3::default(), 0.0, 0.0, -r.steer * 4.2));
-    ring(m, &w, 0.20, 0.024, 12, dark);
+    let w = t.then(&Tf::new(v(-0.48, 0.93, -0.36), 0.0, -0.42, 0.0)).then(&Tf::new(V3::default(), 0.0, 0.0, -r.wheel * 2.3));
+    ring(m, &w, 0.19, 0.020, 28, dark);
     for a in [PI * 1.5, PI * 0.06, PI * 0.94] {
-        m.rod(&w, V3::default(), v(a.cos() * 0.19, a.sin() * 0.19, 0.0), 0.018, 0.014, 4, cream);
+        m.rod(&w, V3::default(), v(a.cos() * 0.18, a.sin() * 0.18, 0.0), 0.016, 0.012, 8, cream);
     }
-    m.egg(&w, V3::default(), v(0.05, 0.05, 0.02), 6, 0.0, c);
+    m.egg(&w, V3::default(), v(0.045, 0.045, 0.02), 14, 0.0, c);
     m.cube(&t, v(-0.28, 0.44, 2.17), v(0.28, 0.58, 2.21), cream);
-    wheels(m, &t, r.steer, r.spin, 12);
+    wheels(m, &t, r.wheel * lerp(0.52, 0.16, (r.speed() / 26.0).min(1.0)), r.spin, 12);
     if on {
         lights(m, &t, r.brake || r.hand);
     }
@@ -377,30 +428,94 @@ fn ring(m: &mut Mesh, t: &Tf, r: f32, thick: f32, n: usize, col: Col) {
         m.rod(t, p(i), p(i + 1), thick, thick, 5, col);
     }
 }
-pub fn bike(m: &mut Mesh, r: &Ride, on: bool) {
+/// A big heavy cruiser: fat tyres, a round tank, a V of two cylinders, long pipes and a wide handlebar.
+pub fn bike(m: &mut Mesh, r: &Ride, on: bool, c: Col) {
     let t = r.tf(true);
-    let (c, cream, dark) = (rgb(0x59A6D9), rgb(0xF3DDCB), rgb(0x26242C));
-    for (z, s) in [(-0.82f32, r.steer), (0.80, 0.0)] {
-        let w = t.then(&Tf::new(v(0.0, 0.36, z), s + PI / 2.0, 0.0, 0.0));
-        ring(m, &w, 0.29, 0.075, 12, dark);
-        for a in 0..3 {
-            let (s, k) = (a as f32 * PI / 3.0 - r.spin).sin_cos();
-            m.rod(&w, v(k * 0.26, s * 0.26, 0.0), v(-k * 0.26, -s * 0.26, 0.0), 0.02, 0.02, 3, cream);
+    let (cream, dark, chrome, steel) = (rgb(0xF3DDCB), rgb(0x26242C), rgb(0xD6D1DA), rgb(0x8F8B96));
+    let turn = r.wheel * lerp(0.50, 0.10, (r.speed() / 20.0).min(1.0));
+    // Everything that turns with the handlebar hangs on a raked fork.
+    let h = t.then(&Tf::new(v(0.0, 0.0, -0.98), turn, 0.0, 0.0));
+    let wheel = |m: &mut Mesh, w: &Tf, wide: f32| {
+        m.rod(w, v(-wide, 0.0, 0.0), v(wide, 0.0, 0.0), 0.40, 0.40, 16, dark);
+        for k in [-1.0f32, 1.0] {
+            m.rod(w, v(wide * k, 0.0, 0.0), v((wide + 0.012) * k, 0.0, 0.0), 0.27, 0.25, 14, steel);
+            m.rod(w, v(wide * k, 0.0, 0.0), v((wide + 0.05) * k, 0.0, 0.0), 0.08, 0.06, 8, chrome);
+            for a in 0..4 {
+                let (s, q) = (a as f32 * PI / 4.0).sin_cos();
+                let x = (wide + 0.022) * k;
+                m.rod(w, v(x, s * 0.24, q * 0.24), v(x, -s * 0.24, -q * 0.24), 0.018, 0.018, 3, cream);
+            }
         }
+    };
+    wheel(m, &h.then(&Tf::new(v(0.0, 0.40, 0.0), 0.0, -r.spin, 0.0)), 0.115);
+    wheel(m, &t.then(&Tf::new(v(0.0, 0.40, 0.86), 0.0, -r.spin, 0.0)), 0.16);
+    // Mudguards, as arcs of plates over the tyres.
+    let guard = |m: &mut Mesh, t: &Tf, z: f32, wide: f32, from: f32, to: f32| {
+        let p = |i: usize, x: f32| {
+            let a = lerp(from, to, i as f32 / 7.0);
+            (v(x, 0.40 + a.cos() * 0.475, z + a.sin() * 0.475), v(0.0, a.cos(), a.sin()))
+        };
+        for i in 0..7 {
+            let (a, n) = p(i, -wide);
+            let (b, _) = p(i + 1, -wide);
+            let (a2, b2) = (v(wide, a.y, a.z), v(wide, b.y, b.z));
+            m.quad(t.at(a), t.at(a2), t.at(b2), t.at(b), t.dir(n), c);
+            for k in [-1.0f32, 1.0] {
+                let (q, w) = (v(wide * k, a.y, a.z), v(wide * k, b.y, b.z));
+                m.quad(t.at(q), t.at(w), t.at(w - p(i + 1, 0.0).1 * 0.11), t.at(q - n * 0.11), t.dir(v(k, 0.0, 0.0)), c);
+            }
+        }
+    };
+    guard(m, &h, 0.0, 0.15, -0.7, 1.25);
+    guard(m, &t, 0.86, 0.20, -1.0, 1.35);
+    // Frame, tank and saddle.
+    for k in [-0.13f32, 0.13] {
+        m.rod(&t, v(k, 0.34, -0.42), v(k, 0.34, 0.50), 0.04, 0.04, 6, dark);
+        m.rod(&t, v(k, 0.34, -0.42), v(k * 0.4, 0.92, -0.62), 0.04, 0.04, 6, dark);
+        m.rod(&t, v(k * 1.5, 0.40, 0.86), v(k * 1.5, 0.74, 0.36), 0.035, 0.035, 6, chrome);
     }
-    loft(m, &t, &[(-0.52, 0.13, 0.10, 0.55, 0.80), (-0.25, 0.20, 0.17, 0.40, 0.88), (0.10, 0.18, 0.15, 0.34, 0.74), (0.95, 0.15, 0.13, 0.48, 0.70), (1.12, 0.08, 0.07, 0.62, 0.74)], c);
-    m.cube(&t, v(-0.17, 0.70, 0.02), v(0.17, 0.78, 1.02), dark);
-    m.cube(&t, v(-0.15, 0.24, -0.25), v(0.15, 0.46, 0.28), rgb(0x8F8B96));
-    m.rod(&t, v(0.17, 0.30, 0.1), v(0.19, 0.38, 1.05), 0.05, 0.07, 6, rgb(0xC9C4CC));
-    let h = t.then(&Tf::new(v(0.0, 0.0, -0.58), r.steer, 0.0, 0.0));
-    for k in [-0.09f32, 0.09] {
-        m.rod(&h, v(k, 0.98, 0.06), v(k, 0.36, -0.24), 0.03, 0.03, 5, rgb(0xC9C4CC));
-        m.rod(&h, v(0.0, 1.00, 0.04), v(k * 4.6, 1.08, 0.16), 0.022, 0.022, 5, dark);
+    m.egg(&t, v(0.0, 0.86, -0.24), v(0.25, 0.17, 0.42), 14, 0.0, c);
+    m.egg(&t, v(0.0, 1.02, -0.26), v(0.07, 0.02, 0.07), 8, 0.0, chrome);
+    for k in [-1.0f32, 1.0] {
+        m.egg(&t, v(0.235 * k, 0.88, -0.24), v(0.025, 0.07, 0.15), 8, 0.0, cream);
     }
+    m.egg(&t, v(0.0, 0.73, 0.28), v(0.24, 0.085, 0.34), 12, 0.0, dark);
+    m.egg(&t, v(0.0, 0.84, 0.82), v(0.19, 0.075, 0.28), 12, 0.0, dark);
+    m.rod(&t, v(-0.14, 0.90, 1.10), v(-0.11, 1.22, 1.20), 0.02, 0.02, 5, chrome);
+    m.rod(&t, v(0.14, 0.90, 1.10), v(0.11, 1.22, 1.20), 0.02, 0.02, 5, chrome);
+    m.egg(&t, v(0.0, 1.18, 1.17), v(0.15, 0.10, 0.045), 8, 0.0, dark);
+    // The engine: two finned cylinders in a V, a round cover, and two pipes along the right.
+    m.cube(&t, v(-0.17, 0.27, -0.30), v(0.17, 0.48, 0.30), steel);
+    for (z, a) in [(-0.10f32, -0.38f32), (0.10, 0.38)] {
+        let top = v(0.0, 0.46 + a.cos() * 0.30, z + a.sin() * 0.30);
+        for i in 0..4 {
+            let q = v(0.0, 0.46, z).lerp(top, 0.25 + i as f32 * 0.22);
+            m.rod(&t, q, q + (top - q).norm() * 0.035, 0.13, 0.13, 8, if i % 2 == 0 { chrome } else { steel });
+        }
+        m.rod(&t, v(0.12, top.y - 0.06, top.z), v(0.25, 0.34, z + 0.16), 0.035, 0.035, 6, chrome);
+    }
+    m.rod(&t, v(0.17, 0.42, 0.0), v(0.225, 0.42, 0.0), 0.14, 0.12, 12, chrome);
+    for y in [0.28f32, 0.40] {
+        m.rod(&t, v(0.25, y, 0.10), v(0.27, y + 0.02, 1.15), 0.045, 0.065, 8, chrome);
+    }
+    for k in [-1.0f32, 1.0] {
+        m.cube(&t, v(0.30 * k - 0.10, 0.30, -0.30), v(0.30 * k + 0.10, 0.34, -0.06), dark);
+        // A bag on each side.
+        m.egg(&t, v(0.30 * k, 0.62, 0.90), v(0.10, 0.16, 0.26), 10, 0.0, rgb(0x6E4632));
+        // Fork and handlebar.
+        m.rod(&h, v(0.17 * k, 0.40, 0.0), v(0.13 * k, 1.04, 0.34), 0.035, 0.035, 7, chrome);
+        m.rod(&h, v(0.10 * k, 1.04, 0.34), v(0.20 * k, 1.26, 0.38), 0.022, 0.022, 6, chrome);
+        m.rod(&h, v(0.20 * k, 1.26, 0.38), v(0.44 * k, 1.22, 0.56), 0.022, 0.022, 6, chrome);
+        m.rod(&h, v(0.38 * k, 1.23, 0.51), v(0.50 * k, 1.21, 0.60), 0.034, 0.034, 7, dark);
+        m.rod(&h, v(0.34 * k, 1.24, 0.47), v(0.40 * k, 1.42, 0.42), 0.012, 0.012, 4, chrome);
+        m.egg(&h, v(0.42 * k, 1.44, 0.42), v(0.085, 0.055, 0.02), 8, 0.0, chrome);
+    }
+    m.rod(&h, v(-0.17, 1.02, 0.33), v(0.17, 1.02, 0.33), 0.03, 0.03, 6, chrome);
+    m.egg(&h, v(0.0, 1.00, 0.20), v(0.15, 0.15, 0.15), 12, 0.0, chrome);
     m.glow = if on { 1.0 } else { 0.1 };
-    m.egg(&h, v(0.0, 0.86, -0.10), v(0.12, 0.12, 0.09), 8, 0.0, rgb(0xFFF3D6));
-    m.glow = if !on { 0.1 } else if r.brake || r.hand { 1.0 } else { 0.35 };
-    m.cube(&t, v(-0.09, 0.66, 1.10), v(0.09, 0.74, 1.15), rgb(0xFF2F3E));
+    m.egg(&h, v(0.0, 1.00, 0.09), v(0.125, 0.125, 0.06), 12, 0.0, rgb(0xFFF3D6));
+    m.glow = if !on { 0.1 } else if r.brake { 1.0 } else { 0.35 };
+    m.egg(&t, v(0.0, 0.72, 1.33), v(0.08, 0.06, 0.04), 8, 0.0, rgb(0xFF2F3E));
     m.glow = 0.0;
 }
 /// Where a pet sits. Seat 0 drives.
@@ -408,8 +523,8 @@ pub fn seat(r: &Ride, bike: bool, role: u8) -> Tf {
     let q = match (bike, role) {
         (false, 0) => v(-0.48, 0.44, 0.34),
         (false, _) => v(0.48, 0.44, 0.34),
-        (true, 0) => v(0.0, 0.80, 0.12),
-        (true, _) => v(0.0, 0.82, 0.74),
+        (true, 0) => v(0.0, 0.84, 0.24),
+        (true, _) => v(0.0, 0.93, 0.80),
     };
     r.tf(bike).then(&Tf::new(q, 0.0, 0.0, 0.0))
 }
@@ -468,10 +583,16 @@ impl World {
     /// On asphalt or a pavement, not on grass.
     pub fn paved(&self, p: V3) -> bool {
         let h = HALF + 10.5;
+        if p.x < LANE[0].x && (p.z - LANE[0].z).abs() < YARD {
+            return true;
+        }
         p.x.abs() < h && p.z.abs() < h || p.x.abs() < 7.2 || p.z.abs() < 7.2 || self.beside(p).1.abs() < WIDE + 0.5 || p.z < 0.0 && p.x.abs() < 22.0 && self.beside(p).1 > 0.0
     }
     /// How much light the street lamps throw on this spot, 0 to 1.
     pub fn lamplit(&self, p: V3) -> f32 {
+        if p.y > 12.0 {
+            return 0.0;
+        }
         let mut s = 0.0;
         for q in &self.posts {
             let d = (p.x - q.x).powi(2) + (p.z - q.z).powi(2);
@@ -494,52 +615,82 @@ mod tests {
             assert!(r.p.x.is_finite() && r.r.abs() < 4.0);
         }
     }
+    fn angle(r: &Ride) -> f32 {
+        if r.speed() < 1.0 { 0.0 } else { turn(heading(r.v), r.yaw).abs() }
+    }
     #[test]
-    fn it_drives_brakes_turns_drifts_and_comes_back() {
+    fn it_drives_brakes_and_turns() {
         let mut r = Ride::default();
         go(&mut r, 3.0, 0.0, GAS);
         assert!(r.forward() > 15.0 && r.forward() < 28.0 && r.p.x.abs() < 0.01, "{}", r.forward());
-        go(&mut r, 12.0, 0.0, GAS);
-        assert!(r.forward() > 27.0 && r.forward() < 38.5);
+        go(&mut r, 14.0, 0.0, GAS);
+        assert!(r.forward() > 30.0 && r.forward() < 38.5, "{}", r.forward());
         go(&mut r, 4.0, 0.0, BRAKE);
         assert!(r.forward() < 0.5 && r.forward() > -9.0);
-        // Turning at town speed holds the road, and right is right.
-        let mut r = Ride { v: v(0.0, 0.0, -11.0), ..Ride::default() };
-        go(&mut r, 1.2, 1.0, 0);
-        assert!(r.yaw > 0.5 && r.slip < 0.5, "yaw {} slip {}", r.yaw, r.slip);
-        // The handbrake in a bend lets the rear go...
-        let mut r = Ride { v: v(0.0, 0.0, -19.0), ..Ride::default() };
-        go(&mut r, 0.25, 1.0, GAS);
-        go(&mut r, 0.7, 1.0, HAND);
-        let angle = turn(heading(r.v), r.yaw).abs();
-        assert!(angle > 0.25 && angle < 1.5 && r.slip > 0.4, "angle {angle} slip {}", r.slip);
-        println!("handbrake: {angle:.2} at {:.1}", r.speed());
-        // ...and letting everything go catches it again.
-        go(&mut r, 2.0, 0.0, GAS);
-        let angle = turn(heading(r.v), r.yaw).abs();
-        assert!(angle < 0.15, "still sliding at {angle}");
-        // A long drift on the gas: it stays sideways without turning round.
+        // Right is right, and it goes round a street corner.
+        let mut r = Ride { v: v(0.0, 0.0, -8.0), ..Ride::default() };
+        go(&mut r, 1.6, 1.0, 0);
+        assert!(r.yaw > 1.2, "yaw {}", r.yaw);
+    }
+    /// Gas, brake and steering alone never make it slide, at any speed.
+    #[test]
+    fn it_holds_the_road() {
         for bike in [false, true] {
-            let mut r = Ride { v: v(0.0, 0.0, -18.0), ..Ride::default() };
-            let (mut low, mut high) = (9.0f32, 0.0f32);
-            for k in 0..60 * 5 {
-                let b = if k < 35 { HAND } else { GAS };
-                r.step(1.0 / 60.0, 1.0, b, bike, false);
-                let a = turn(heading(r.v), r.yaw).abs();
-                if k > 70 {
-                    (low, high) = (low.min(a), high.max(a));
+            for speed in [5.0f32, 10.0, 16.0, 24.0, 34.0] {
+                for b in [0, GAS, BRAKE] {
+                    let mut r = Ride { v: v(0.0, 0.0, -speed), ..Ride::default() };
+                    let mut most = 0.0f32;
+                    for k in 0..180 {
+                        r.step(1.0 / 60.0, if k < 90 { 1.0 } else { -1.0 }, b, bike, false);
+                        // The brake ends in reverse, where the nose rightly points the other way.
+                        if r.forward() > 3.0 {
+                            most = most.max(angle(&r));
+                        }
+                        assert!(r.slip < 0.3, "bike {bike} at {speed}: slip {}", r.slip);
+                    }
+                    assert!(most < 0.17, "bike {bike} at {speed} with {b}: {most}");
                 }
             }
-            println!("bike {bike}: drift between {low:.2} and {high:.2}, {:.1} m/s, slip {:.2}", r.speed(), r.slip);
-            assert!(high < 1.3);
         }
     }
     #[test]
+    fn the_hand_brake_slides_and_catches() {
+        let mut r = Ride { v: v(0.0, 0.0, -19.0), ..Ride::default() };
+        go(&mut r, 0.25, 1.0, GAS);
+        go(&mut r, 0.7, 1.0, HAND);
+        let a = angle(&r);
+        println!("hand brake: {a:.2} at {:.1}", r.speed());
+        assert!(a > 0.2 && a < 0.9 && r.slip > 0.3, "angle {a} slip {}", r.slip);
+        go(&mut r, 1.2, 0.0, GAS);
+        assert!(angle(&r) < 0.1, "still sliding at {}", angle(&r));
+    }
+    #[test]
+    fn a_bike_leans_and_lifts_its_wheel() {
+        let mut r = Ride { v: v(0.0, 0.0, -12.0), ..Ride::default() };
+        for _ in 0..60 {
+            r.step(1.0 / 60.0, 1.0, 0, true, false);
+        }
+        assert!(r.lean.x > 0.4, "{}", r.lean.x);
+        // It leans into the bend: the top is further right than the wheels.
+        let side = dir(r.yaw + PI / 2.0);
+        assert!((r.tf(true).at(v(0.0, 1.0, 0.0)) - r.p).dot(side) > 0.3);
+        let mut r = Ride { v: v(0.0, 0.0, -8.0), ..Ride::default() };
+        for _ in 0..90 {
+            r.step(1.0 / 60.0, 0.0, GAS | HAND, true, false);
+        }
+        let t = r.tf(true);
+        assert!(r.lift > 0.5 && t.at(v(0.0, 0.0, -0.98)).y > 0.7 && t.at(v(0.0, 0.0, 0.86)).y.abs() < 0.05);
+        for _ in 0..60 {
+            r.step(1.0 / 60.0, 0.0, GAS, true, false);
+        }
+        assert!(r.lift == 0.0);
+    }
+    #[test]
     fn nothing_leaves_the_city() {
-        let w = World::build(2);
-        assert!(w.solid.v.len() / 3 < 90_000, "{} triangles", w.solid.v.len() / 3);
+        let w = World::build();
+        assert!(w.solid.v.len() / 3 < 300_000, "{} triangles", w.solid.v.len() / 3);
         for i in 0..24 {
-            let mut r = Ride { p: w.start, yaw: i as f32 * TAU / 24.0, ..Ride::default() };
+            let mut r = Ride { p: w.start[2], yaw: i as f32 * TAU / 24.0, ..Ride::default() };
             for k in 0..60 * 40 {
                 let x = ((k as f32 * 0.013 + i as f32).sin() * 1.4).clamp(-1.0, 1.0) * (k > 200) as u8 as f32;
                 r.step(1.0 / 60.0, x, GAS, i % 2 == 0, !w.paved(r.p));
@@ -551,7 +702,7 @@ mod tests {
     }
     #[test]
     fn traffic_keeps_to_its_lane_and_stops_for_us() {
-        let w = World::build(2);
+        let w = World::build();
         let mut all = cabs(&w);
         let (mut t, me) = (1.9e9f64, [(w.along(300.0).0 + v(0.0, 0.0, 0.0), 1.0, V3::default())]);
         for c in &mut all {

@@ -16,6 +16,15 @@
     <string name="arc_tower">Stack Tower</string>
     <string name="arc_tower_sub">Build it together</string>
     <string name="arc_tower_how">Take turns dropping a block. What hangs over is cut off. Miss the tower and you lose.</string>
+    <string name="arc_sumo">Bumper Bears</string>
+    <string name="arc_sumo_sub">Push them off the ice</string>
+    <string name="arc_sumo_how">Slide over the ice and bump the other one into the water. Tap Dash to shoot forward, then wait a moment for the next one. The ice melts at the edge. First to three wins.</string>
+    <string name="arc_puck">Heart Hockey</string>
+    <string name="arc_puck_sub">Fast air hockey</string>
+    <string name="arc_puck_how">Move your paddle and hit the heart into the other goal. Hold Turbo to move faster. First to five wins.</string>
+    <string name="arc_treat">Treat Rain</string>
+    <string name="arc_treat_sub">Catch what falls</string>
+    <string name="arc_treat_how">Run under the falling treats and catch them. Catching many in a row counts more. Stay off the chillies, and jump for the stars. Most points after a minute wins.</string>
     <string name="arc_together">Play with %1$s</string>
     <string name="arc_invite">Invite %1$s in chat</string>
     <string name="arc_invited">Invite sent</string>
@@ -48,8 +57,11 @@
     <string name="arc_second">2nd</string>
     <string name="arc_btn_drift">Drift</string>
     <string name="arc_btn_hop">Hop</string>
+    <string name="arc_btn_dash">Dash</string>
+    <string name="arc_btn_turbo">Turbo</string>
     <string name="arc_btn_drop">Drop</string>
     <string name="arc_btn_throw">Fire</string>
     <string name="arc_btn_boost">Boost</string>
     <string name="arc_btn_heart">Heart</string>
+    <string name="arc_seconds">%1$d s</string>
 </resources>

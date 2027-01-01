@@ -232,7 +232,11 @@ Heart Kart, Sky Hop, Snowball Fight, Tiny Tanks and Stack Tower use one WebSocke
 
 ### Hangout
 
-The Hangout (a shared 3D house, rooftop and city) uses the same link, with the same encryption and the same view for the relay. Its packets hold your pet's position, pose, kind and the four things it wears, which place you are in and, in the city, where the car or motorbike is. About 0.3 MB a minute, measured (sent and received, one phone). Nothing runs once you leave the page. The weather and time of day there are made up by the app; no location is used, and the city is not a real one.
+The Hangout (a shared 3D house, rooftop and city) uses the same link, with the same encryption and the same view for the relay. Its packets hold your pet's position, pose, kind and the four things it wears, which place you are in and, where the car, motorbike or helicopter is, what you are eating, whether the lights, curtains and door are switched, and whether the little one is with you (not its name). About 0.4 to 0.5 MB a minute, measured on an emulator (sent and received, one phone). Nothing runs once you leave the page. The weather and time of day there are made up by the app; no location is used, and the city is not a real one.
+
+### The little one
+
+Suggesting or agreeing to a name sends one small encrypted `kid` message (the name, up to 16 characters, and the time). The name is kept on both phones with the pet, goes into your own backup, and is deleted with the pet. The relay cannot read it.
 
 ### Voice while playing
 
@@ -240,6 +244,7 @@ In the Hangout and in two-player arcade games there is a microphone button. It i
 
 - **What is sent:** your voice, while the button is on and you speak. Silence is not sent. Measured with both phones talking half the time: about 0.7 MB a minute in total (sent and received, one phone).
 - **Encryption:** the same sealed packets on the same live link as the game. The relay passes them on, cannot hear them and stores none. It can see from the number and size of packets that someone is probably talking.
+- **Deafen:** the headphone button stops playing what arrives and rests your own microphone. Your partner's phone is told with a tiny sealed packet about once a second, so it can show that you cannot hear.
 - **Nothing is recorded.** Sound is played and dropped. The microphone closes when you turn it off, leave, or the app goes to the background.
 
 ### Game invites

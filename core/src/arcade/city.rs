@@ -1,5 +1,5 @@
-//! The Hangout's third place: the city itself, down on the street. Four by four blocks, and a highway all the way
-//! round them that never ends, with a tunnel in the south and a lookout over the bay in the north.
+//! The city down on the street. Four by four blocks, and a highway all the way round them that never ends, with a tunnel
+//! in the south, a lookout over the bay in the north, and a road to the house by the sea in the west.
 use super::draw::{mix, rgb, Col};
 use super::drive::{rail, GRID, HALF, WIDE};
 use super::math::*;
@@ -14,8 +14,8 @@ const DARK: Col = rgb(0x26232B);
 const GAP: f32 = 2.5;
 /// The tunnel, in metres along the highway.
 pub const TUNNEL: [f32; 2] = [640.0, 790.0];
-/// Where the car and the motorbike wait.
-pub const PARKED: [V3; 2] = [v(22.0, DECK, 15.6), v(26.6, DECK, 15.2)];
+/// Where the cars and the motorbikes wait: in the garage of our tower.
+pub const PARKED: [V3; 5] = [v(27.2, DECK, 24.0), v(31.2, DECK, 24.0), v(35.2, DECK, 24.0), v(39.2, DECK, 24.0), v(34.5, super::world::TOP + DECK + 0.05, 39.7)];
 
 /// The highway as a closed line with points at even distances, starting in the north and going east.
 fn loop_line() -> Vec<V3> {
@@ -43,20 +43,23 @@ fn loop_line() -> Vec<V3> {
 impl World {
     pub fn city_drive() -> World {
         let mut w = World {
-            solid: Mesh::new(), glass: Mesh::new(), water: Mesh::new(), place: 2, edge: [-260.0, 260.0, -260.0, 260.0], start: v(24.2, DECK, 21.4),
-            path: loop_line(), gap: 1.0, ..Default::default()
+            solid: Mesh::new(), glass: Mesh::new(), water: Mesh::new(), path: loop_line(), gap: 1.0, ..Default::default()
         };
+        w.start[2] = v(18.0, DECK, 9.4);
         let n = w.path.len();
         w.gap = (0..n).map(|i| (w.path[(i + 1) % n] - w.path[i]).len()).sum::<f32>() / n as f32;
-        w.lamps = [[24.0, DECK + 3.2, 24.0, 0.0], [0.0, DECK + 3.4, -226.0, 0.0], [0.0, -900.0, 0.0, -170.0]];
+        w.lamps[2] = vec![[18.0, DECK + 3.6, 24.5, 1.0], [18.0, DECK + 3.4, 36.0, 1.0], [33.0, DECK + 4.2, 23.0, 1.0], [0.0, DECK + 3.4, -226.0, 1.0]];
         w.place_lamps();
         w.streets();
         w.blocks_of_houses();
-        w.home_block();
+        w.tower_block();
+        w.spire();
+        w.shops();
         w.highway();
         w.tunnel();
         w.lookout();
         w.around();
+        w.lane();
         w.posts_drawn();
         w
     }
@@ -100,7 +103,7 @@ impl World {
         self.solid.sway = 0.0;
         self.solid.v.extend([e[0], e[1], e[2], e[0], e[2], e[3]]);
     }
-    fn plate(&mut self, x0: f32, x1: f32, z0: f32, z1: f32, y: f32, col: Col) {
+    pub(super) fn plate(&mut self, x0: f32, x1: f32, z0: f32, z1: f32, y: f32, col: Col) {
         self.ground_quad([v(x0, y, z0), v(x1, y, z0), v(x1, y, z1), v(x0, y, z1)], col);
     }
 
@@ -179,6 +182,10 @@ impl World {
                     let c = mid + v(qx * (17.0 - w), 0.0, qz * (17.0 - d));
                     let h = if r.f() < 0.25 { r.range(34.0, 62.0) } else { r.range(11.0, 28.0) };
                     let col = shades[(r.next() % 6) as usize].map(|k| (k * r.range(0.9, 1.1)).min(1.0));
+                    // Here stand the tower you jump from, the café and the shop.
+                    if (i, j, qx, qz) == (-1, 0, 1.0, -1.0) || (i, j, qz) == (0, -1, 1.0) {
+                        continue;
+                    }
                     self.house_at(c - v(w, 0.0, d), c + v(w, h, d), col);
                     if h > 24.0 {
                         let s = r.range(0.5, 0.75);
@@ -218,8 +225,14 @@ impl World {
                 self.plate(x, x + 3.5, z, z + 3.5, DECK + 0.03, mix(rgb(0x55783A), rgb(0x6E8F45), r.f()));
             }
         }
-        for _ in 0..13 {
-            let p = mid + v(r.range(-15.0, 15.0), 0.0, r.range(-15.0, 15.0));
+        self.square(mid, r);
+        for _ in 0..22 {
+            let p = mid + v(r.range(-16.0, 16.0), 0.0, r.range(-16.0, 16.0));
+            // Not on the paths, and not on the square.
+            let q = p - mid;
+            if q.flat() < 10.6 || q.x.abs() < 2.4 || q.z.abs() < 2.4 {
+                continue;
+            }
             self.city_tree(p, r);
         }
     }
@@ -233,31 +246,6 @@ impl World {
         }
         self.solid.sway = 0.0;
         self.solid_block(p - v(0.2, 0.0, 0.2), p + v(0.2, 3.0, 0.2));
-    }
-    /// Our corner: a small building with a heart on it, and the car and the motorbike in front.
-    fn home_block(&mut self) {
-        self.house_at(v(12.0, DECK, 29.0), v(44.0, DECK + 9.0, 44.5), rgb(0x8A7478));
-        self.solid.glow = 1.0;
-        self.neon(v(24.2, DECK + 6.0, 28.85), 1.5, rgb(0xFF6F91));
-        self.solid.glow = 0.0;
-        for (x, open) in [(18.0f32, rgb(0x3B3540)), (30.4, rgb(0x3B3540))] {
-            self.part(v(x - 2.6, DECK, 28.8), v(x + 2.6, DECK + 2.9, 29.0), open);
-            for k in 0..5 {
-                self.part(v(x - 2.6, DECK + 0.5 + k as f32 * 0.55, 28.74), v(x + 2.6, DECK + 0.55 + k as f32 * 0.55, 28.8), rgb(0x57505E));
-            }
-        }
-        for x in [19.9f32, 24.1, 28.9] {
-            self.plate(x - 0.06, x + 0.06, 12.0, 18.6, DECK + 0.025, LINE);
-        }
-        for x in [14.0f32, 34.0] {
-            let p = v(x, DECK, 21.0);
-            self.solid.rod(&Tf::ID, p, p + v(0.0, 3.6, 0.0), 0.05, 0.05, 5, DARK);
-        }
-        self.string_of_lights(v(14.0, DECK + 3.6, 21.0), v(34.0, DECK + 3.6, 21.0));
-        let mut r = Rng::new(9);
-        for p in [v(12.5, DECK, 24.0), v(36.5, DECK, 24.5), v(41.0, DECK, 16.0)] {
-            self.city_tree(p, &mut r);
-        }
     }
     fn string_of_lights(&mut self, a: V3, b: V3) {
         let n = ((b - a).len() / 0.95) as usize;
@@ -306,7 +294,8 @@ impl World {
             let (q, t) = (self.path[(i + step) % n], (self.path[(i + 1) % n] - p).norm());
             let out = v(t.z, 0.0, -t.x);
             let (wa, wb) = (rail(p) + 0.1, rail(q) + 0.1);
-            if (wa - wb).abs() < 1.0 {
+            let gate = p.x < -150.0 && (p.z - LANE[0].z).abs() < LANE_WIDE + 2.2;
+            if (wa - wb).abs() < 1.0 && !gate {
                 let t2 = (self.path[(i + step + 1) % n] - q).norm();
                 let (a, b) = (p + out * wa, q + v(t2.z, 0.0, -t2.x) * wb);
                 let up = v(0.0, 0.72, 0.0);
@@ -402,15 +391,16 @@ impl World {
     fn around(&mut self) {
         let mut r = Rng::new(12);
         let c = 13.0;
-        for i in 0..50 {
+        for i in 0..58 {
             for j in 0..50 {
-                let (x, z) = (-325.0 + i as f32 * c, -325.0 + j as f32 * c);
+                let (x, z) = (-325.0 - 8.0 * c + i as f32 * c, -325.0 + j as f32 * c);
                 let m = v(x + c / 2.0, 0.0, z + c / 2.0);
                 if m.x.abs() < 115.0 && m.z.abs() < 115.0 {
                     continue;
                 }
                 let (_, out, _) = self.beside(m);
-                if m.z < -60.0 && out > 8.0 {
+                // The bay, and the land of the house by the sea.
+                if out > 8.0 && (m.z < -150.0 || m.x < -214.0 && m.z < -92.0) {
                     continue;
                 }
                 let col = mix(rgb(0x4C6A38), rgb(0x62833F), r.f());
@@ -429,15 +419,20 @@ impl World {
             let d = r.range(286.0, 330.0);
             let (x, z) = (a.cos() * d, a.sin() * d);
             let (w, h) = (r.range(6.0, 11.0), r.range(14.0, 66.0));
+            // Mountains, not houses, on the side of the sea house.
+            if x < -200.0 && z < 70.0 {
+                continue;
+            }
             self.solid.sway = -1.0;
             self.solid.cube(&Tf::ID, v(x - w, DECK - 1.0, z - w), v(x + w, h, z + w), shades[(r.next() % 5) as usize]);
             self.solid.sway = 0.0;
         }
         // The bay and the other side of it.
-        self.sheet(-390.0, 390.0, -392.0, -150.0, -1.6, 13.0, rgb(0x12304E), 1.0);
-        self.part(v(-390.0, -3.0, -412.0), v(390.0, 0.6, -390.0), rgb(0x2C2A36));
-        for i in 0..64 {
-            let x = -300.0 + i as f32 * 9.5 + r.range(-3.0, 3.0);
+        self.sheet(-720.0, 560.0, -392.0, -224.0, SEA, 28.0, rgb(0x12304E), 1.0);
+        self.sheet(-240.0, 560.0, -224.0, -144.0, SEA, 20.0, rgb(0x12304E), 1.0);
+        self.part(v(-720.0, -3.0, -430.0), v(560.0, 0.6, -390.0), rgb(0x2C2A36));
+        for i in 0..100 {
+            let x = -470.0 + i as f32 * 9.5 + r.range(-3.0, 3.0);
             let hill = (-(x / 105.0).powi(2)).exp() * 62.0;
             let h = 12.0 + r.range(0.45, 1.0) * (14.0 + hill);
             let w = r.range(3.2, 5.4);
@@ -451,6 +446,33 @@ impl World {
                 self.solid.glow = 0.0;
             }
         }
+    }
+    /// The road that leaves the highway and ends in front of the house by the sea.
+    fn lane(&mut self) {
+        let ([a, b], w, y) = (LANE, LANE_WIDE, DECK);
+        let n = 20;
+        let step = (b.x - a.x) / n as f32;
+        for i in 0..n {
+            let (x0, x1) = (a.x + (i + 1) as f32 * step, a.x + i as f32 * step);
+            for k in [-1.0f32, 0.0] {
+                self.plate(x0, x1, a.z + k * w, a.z + (k + 1.0) * w, y - 0.005, ROAD);
+            }
+            if i > 2 && i < n - 2 {
+                self.plate(x0, x0 + 1.8, a.z - 0.07, a.z + 0.07, y + 0.02, LINE);
+            }
+            // Low lights along both sides.
+            if i > 3 && i < n - 1 && i % 2 == 0 {
+                for s in [-1.0f32, 1.0] {
+                    let p = v(x0, y, a.z + s * (w + 0.5));
+                    self.solid.rod(&Tf::ID, p - v(0.0, 0.2, 0.0), p + v(0.0, 0.7, 0.0), 0.05, 0.05, 5, DARK);
+                    self.solid.glow = 0.9;
+                    self.solid.egg(&Tf::ID, p + v(0.0, 0.78, 0.0), v(0.11, 0.11, 0.11), 6, 0.0, rgb(0xFFD79A));
+                    self.solid.glow = 0.0;
+                }
+            }
+        }
+        self.solid.rod(&Tf::ID, b - v(0.0, 0.2, 0.0), b + v(0.0, 0.002, 0.0), YARD, YARD, 30, rgb(0x8A7F7C));
+        self.solid.rod(&Tf::ID, b - v(0.0, 0.2, 0.0), b + v(0.0, 0.012, 0.0), 3.0, 3.0, 24, rgb(0xB8A79C));
     }
     fn posts_drawn(&mut self) {
         for i in 0..self.posts.len() {

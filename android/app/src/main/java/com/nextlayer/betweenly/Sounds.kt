@@ -125,6 +125,7 @@ class Sounds(context: Context, effects: List<Int>, private val beds: List<Int>) 
                 R.raw.s_jump, R.raw.s_sit, R.raw.s_splash, R.raw.s_bounce, R.raw.s_rim, R.raw.s_throw, R.raw.s_score, R.raw.s_hug, R.raw.s_rocket,
                 R.raw.s_burst, R.raw.s_sparkle, R.raw.s_good, R.raw.s_win, R.raw.s_lose, R.raw.s_squeak, R.raw.s_meow,
                 R.raw.s_door, R.raw.s_horn, R.raw.s_crash, R.raw.b_engine, R.raw.b_tyres,
+                R.raw.s_bite, R.raw.s_ding, R.raw.s_switch, R.raw.s_curtain, R.raw.b_heli,
             ),
             listOf(R.raw.b_sea, R.raw.b_night, R.raw.b_city, R.raw.b_fire, R.raw.b_rain, R.raw.b_warm),
         )
@@ -165,6 +166,11 @@ class Sounds(context: Context, effects: List<Int>, private val beds: List<Int>) 
         if (has(18)) play(R.raw.s_door, 0.50f)
         if (has(19)) play(R.raw.s_crash, 0.50f)
         if (has(20)) play(R.raw.s_horn, 0.30f, 1.15f)
+        if (has(21)) play(R.raw.s_bite, 0.45f)
+        if (has(22)) play(R.raw.s_ding, 0.40f)
+        if (has(23)) play(R.raw.s_throw, 0.60f, 0.55f)
+        if (has(24)) play(R.raw.s_switch, 0.50f)
+        if (has(25)) play(R.raw.s_curtain, 0.50f)
     }
 
     /** The nearest engine and its tyres: how fast it turns (6 bits), how much they slide (4), which one (2), how near (4). */
@@ -184,7 +190,8 @@ class Sounds(context: Context, effects: List<Int>, private val beds: List<Int>) 
                 s != 0 -> { pool.setVolume(s, v, v); pool.setRate(s, rate) }
             }
         }
-        loop(R.raw.b_engine, 0.34f, (0.55f + (c and 63) / 63f * 1.15f) * if (which == 2) 1.3f else 1f)
+        loop(R.raw.b_engine, if (which == 3) 0f else 0.34f, (0.55f + (c and 63) / 63f * 1.15f) * if (which == 2) 1.3f else 1f)
+        loop(R.raw.b_heli, if (which == 3 && c and 63 > 2) 0.42f else 0f, 0.6f + (c and 63) / 63f * 0.5f)
         loop(R.raw.b_tyres, (c shr 6 and 15) / 15f * 0.30f, 0.95f)
     }
 
@@ -198,13 +205,13 @@ class Sounds(context: Context, effects: List<Int>, private val beds: List<Int>) 
         bed(R.raw.b_fire, if (place == 1) (c shr 8 and 15) / 15f else 0f)
         bed(R.raw.b_sea, if (roof) 0f else 0.9f)
         bed(R.raw.b_night, if (roof) 0f else night * (1f - rain) * 0.45f)
-        bed(R.raw.b_city, if (place == 1) 0.7f else if (place == 2) 0.55f else 0f)
+        bed(R.raw.b_city, when (place) { 1 -> 0.7f; 2 -> 0.55f; 3 -> 0.16f; else -> 0f })
         bed(R.raw.b_warm, if (ownMusic) 0f else 0.22f)
     }
 
     /** An arcade game: vibration bits (1 tap, 2 land, 4 good, 8 hit). */
     fun game(id: String, fx: Int) {
-        if (fx and 1 != 0) play(if (id == "hop") R.raw.s_jump else R.raw.s_throw, 0.40f)
+        if (fx and 1 != 0) play(if (id == "hop" || id == "treat") R.raw.s_jump else R.raw.s_throw, 0.40f)
         if (fx and 2 != 0) play(R.raw.s_hit, if (id == "tower") 0.9f else 0.5f)
         if (fx and 4 != 0) play(R.raw.s_score, 0.45f)
         if (fx and 8 != 0) { play(R.raw.s_hit, 0.9f); play(R.raw.s_squeak, 0.35f) }

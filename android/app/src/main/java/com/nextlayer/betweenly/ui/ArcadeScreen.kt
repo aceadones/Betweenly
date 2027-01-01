@@ -90,6 +90,9 @@ internal fun arcadeTitle(id: String): Int = when (id) {
     "hop" -> R.string.arc_hop
     "snow" -> R.string.arc_snow
     "tanks" -> R.string.arc_tanks
+    "sumo" -> R.string.arc_sumo
+    "puck" -> R.string.arc_puck
+    "treat" -> R.string.arc_treat
     else -> R.string.arc_tower
 }
 
@@ -98,6 +101,9 @@ internal fun arcadeSub(id: String): Int = when (id) {
     "hop" -> R.string.arc_hop_sub
     "snow" -> R.string.arc_snow_sub
     "tanks" -> R.string.arc_tanks_sub
+    "sumo" -> R.string.arc_sumo_sub
+    "puck" -> R.string.arc_puck_sub
+    "treat" -> R.string.arc_treat_sub
     else -> R.string.arc_tower_sub
 }
 
@@ -106,6 +112,9 @@ private fun arcadeHow(id: String): Int = when (id) {
     "hop" -> R.string.arc_hop_how
     "snow" -> R.string.arc_snow_how
     "tanks" -> R.string.arc_tanks_how
+    "sumo" -> R.string.arc_sumo_how
+    "puck" -> R.string.arc_puck_how
+    "treat" -> R.string.arc_treat_how
     else -> R.string.arc_tower_how
 }
 
@@ -131,7 +140,7 @@ internal fun GameArt(id: String, modifier: Modifier = Modifier) {
 fun ArcadeScreen(id: String, now: Boolean = false, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val kind = ArcadeCore.IDS.indexOf(id).coerceAtLeast(0)
+    val kind = ArcadeCore.kindOf(id).coerceAtLeast(0)
     // 0 = start page, 1 = practice, 2 = together
     var mode by remember { mutableIntStateOf(if (now) 2 else 0) }
     val ticket = remember { IntArray(1) }
@@ -316,13 +325,14 @@ private fun ArcadePlay(id: String, together: Boolean, her: String, onLeave: () -
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GameIconButton(Lu.ArrowLeft, stringResource(R.string.back), onLeave)
-                if (hud.on) ScorePill(id, hud.mine, hud.theirs, if (together) her else stringResource(R.string.arc_computer), hud.b, if (wide) Modifier.width(if (id == "kart") 290.dp else 236.dp) else Modifier.weight(1f))
+                if (hud.on) ScorePill(id, hud.mine, hud.theirs, if (together) her else stringResource(R.string.arc_computer), hud.b, hud.a, if (wide) Modifier.width(if (id == "kart") 290.dp else 236.dp) else Modifier.weight(1f))
                 // Lying down, the middle stays free: the far end of the field is there.
                 if (wide) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                 if (wide && together && hud.on && !social.open) GameSocialBar(id, social, Modifier.width(220.dp))
                 if (together) VoiceButton(her, link)
             }
             if (!wide && together && hud.on && !social.open) GameSocialBar(id, social, Modifier.padding(top = 2.dp))
+            if (together) VoiceNote(her, Modifier.padding(top = 6.dp))
             if (together) GameCommentToast(id, social, Modifier.padding(top = 6.dp))
         }
         if (!social.open) when {
@@ -385,7 +395,7 @@ private fun androidx.compose.foundation.layout.BoxScope.Notice(title: String, bo
 
 /** You against them, in the units of the game: laps, height, lives, points or floors. */
 @Composable
-private fun ScorePill(id: String, mine: Int, theirs: Int, her: String, b: Int, modifier: Modifier) {
+private fun ScorePill(id: String, mine: Int, theirs: Int, her: String, b: Int, a: Int, modifier: Modifier) {
     Row(modifier.gamePanel(RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         val unit: @Composable (Int) -> String = { n ->
             when (id) {
@@ -405,6 +415,8 @@ private fun ScorePill(id: String, mine: Int, theirs: Int, her: String, b: Int, m
             Text(unit(mine), color = GameInk, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
         }
         if (id == "kart") Text(stringResource(if (b == 1) R.string.arc_first else R.string.arc_second), color = Color(0xFFFFC857), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+        // Treat Rain runs against the clock.
+        if (id == "treat") Text(stringResource(R.string.arc_seconds, a), color = if (a <= 10) Color(0xFFFF8FA5) else Color(0xFFFFC857), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
             Text(her, color = Color(0xFF9CC7F5), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             Text(unit(theirs), color = GameInk, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
@@ -424,11 +436,22 @@ private fun ArcadePads(id: String, item: Int, enabled: Boolean) {
     val label = stringResource(
         when (id) {
             "kart" -> R.string.arc_btn_drift
-            "hop" -> R.string.arc_btn_hop
+            "hop", "treat" -> R.string.arc_btn_hop
+            "sumo" -> R.string.arc_btn_dash
+            "puck" -> R.string.arc_btn_turbo
             "tower" -> R.string.arc_btn_drop
             else -> R.string.arc_btn_throw
         },
     )
+    val icon = when (id) {
+        "kart" -> Lu.Wind
+        "hop", "treat" -> Lu.Jump
+        "tower" -> Lu.Drop
+        "sumo" -> Lu.Zap
+        "puck" -> Lu.Gauge
+        "tanks" -> Lu.Crosshair
+        else -> Lu.Toss
+    }
     val wide = isWide()
     // Lying down, the buttons sit lower, where the thumbs are.
     val low = if (wide) 26.dp else 56.dp
@@ -478,22 +501,15 @@ private fun ArcadePads(id: String, item: Int, enabled: Boolean) {
             }
         }
         val mine = id != "tower" || item == 1
-        if (mine) PadButton(label, down and 1 != 0, CandyCrimson, if (id == "tower") Modifier.align(if (wide) Alignment.BottomEnd else Alignment.BottomCenter).padding(bottom = low, end = if (wide) 40.dp else 0.dp).size(128.dp) else Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = low).size(104.dp))
+        if (mine) PadIcon(icon, label, true, down and 1 != 0, if (id == "sumo" && item == 1) CandyYellow else CandyCrimson, if (id == "tower") Modifier.align(if (wide) Alignment.BottomEnd else Alignment.BottomCenter).padding(bottom = low, end = if (wide) 40.dp else 0.dp).size(128.dp) else Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = low).size(104.dp))
         if (id == "kart" && item != 0) {
-            PadButton(stringResource(if (item == 1) R.string.arc_btn_boost else R.string.arc_btn_heart), down and 2 != 0, CandyYellow, Modifier.align(Alignment.BottomEnd).padding(end = 40.dp, bottom = low + 120.dp).size(80.dp))
+            PadIcon(if (item == 1) Lu.Zap else Lu.Heart, stringResource(if (item == 1) R.string.arc_btn_boost else R.string.arc_btn_heart), false, down and 2 != 0, CandyYellow, Modifier.align(Alignment.BottomEnd).padding(end = 40.dp, bottom = low + 120.dp).size(80.dp))
         }
         if (id == "snow" || id == "tanks") {
             Row(Modifier.align(Alignment.BottomEnd).padding(end = 44.dp, bottom = low - 22.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 repeat(if (id == "snow") 3 else 4) { Box(Modifier.size(11.dp).clip(CircleShape).background(if (it < item) Color.White else Color(0x44FFFFFF))) }
             }
         }
-    }
-}
-
-@Composable
-internal fun PadButton(label: String, pressed: Boolean, candy: Candy, modifier: Modifier, small: Boolean = false) {
-    CandySurface(candy, modifier, radius = 64.dp, depth = 8.dp, pressed = pressed) {
-        Text(label, color = Color.White, fontSize = if (small) 13.sp else 17.sp, lineHeight = if (small) 15.sp else 20.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
     }
 }
 

@@ -359,6 +359,9 @@ internal fun gameLook(id: String): GameLook = when (id) {
     "snow" -> GameLook(CandyWine, Color(0xFF241B45), Color(0xFF6A5492))
     "tanks" -> GameLook(CandyCrimson, Color(0xFF2A1230), Color(0xFF7B2F54))
     "tower" -> GameLook(CandyRose, Color(0xFF3A1648), Color(0xFFA8485E))
+    "sumo" -> GameLook(CandyCrimson, Color(0xFF172A4A), Color(0xFF3F7FA8))
+    "puck" -> GameLook(CandyRose, Color(0xFF2A1040), Color(0xFF9A3A78))
+    "treat" -> GameLook(CandyCrimson, Color(0xFF3F1A2C), Color(0xFFB8643E))
     else -> GameLook(CandyRose, Color(0xFF3C1022), Color(0xFFA03852))
 }
 

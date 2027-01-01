@@ -336,10 +336,10 @@ internal fun rememberMemoryListState(key: String): androidx.compose.foundation.l
     return state
 }
 
-/** Every game, in the order of the shelf: the five live arcade games, then the turn-based ones. */
+/** Every game, in the order of the shelf: the live arcade games, then the turn-based ones. */
 @Composable
 private fun gameItems(open: (String) -> Unit): List<ActItem> = listOf(
-    "kart" to "Kart", "hop" to "Hop", "snow" to "Snow", "tanks" to "Tanks", "tower" to "Tower",
+    "kart" to "Kart", "hop" to "Hop", "snow" to "Snow", "tanks" to "Tanks", "tower" to "Tower", "sumo" to "Sumo", "puck" to "Puck", "treat" to "Treat",
 ).map { (id, route) ->
     ActItem(id, stringResource(arcadeTitle(id)), stringResource(arcadeSub(id)), { open(route) }) { GameArt(id) }
 } + listOf(

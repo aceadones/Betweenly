@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.nextlayer.betweenly.ArcadeLink
 import com.nextlayer.betweenly.R
 import com.nextlayer.betweenly.Voice
@@ -28,8 +30,8 @@ import com.nextlayer.betweenly.ui.icons.Lu
 import kotlinx.coroutines.delay
 
 /**
- * My microphone, off until tapped. While my partner's is on, a second button next to it shows that, with a green dot
- * while they speak, and turns their sound off and on again for me.
+ * My microphone, off until tapped, and next to it the headphones: a green dot while my partner speaks, and a tap
+ * deafens me, which also rests my mic until I tap again. [VoiceNote] says when my partner is deafened.
  */
 @Composable
 internal fun VoiceButton(her: String, link: ArcadeLink.State) {
@@ -37,21 +39,32 @@ internal fun VoiceButton(her: String, link: ArcadeLink.State) {
     val on by Voice.on.collectAsState()
     val theirs by Voice.theirs.collectAsState()
     val muted by Voice.muted.collectAsState()
+    val deaf by Voice.theyAreDeaf.collectAsState()
     fun turnOn() {
         if (Voice.start(context)) Toast.makeText(context, context.getString(R.string.voice_on, her), Toast.LENGTH_SHORT).show()
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) turnOn() else Toast.makeText(context, R.string.chat_mic_denied, Toast.LENGTH_LONG).show()
     }
-    if (theirs > 0) LaunchedEffect(Unit) {
+    if (muted) LaunchedEffect(Unit) {
+        while (true) {
+            Voice.tellDeaf()
+            delay(1_200)
+        }
+    }
+    if (theirs > 0 || deaf) LaunchedEffect(Unit) {
         while (true) {
             delay(150)
             Voice.tick()
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (theirs > 0) Box {
-            GameIconButton(if (muted) Lu.VolumeX else Lu.Volume2, stringResource(if (muted) R.string.voice_hear else R.string.voice_mute, her), { Voice.mute(!muted) })
+        if (link == ArcadeLink.State.Playing || muted) Box(contentAlignment = Alignment.Center) {
+            GameIconButton(
+                Lu.Headphones, stringResource(if (muted) R.string.voice_hear else R.string.voice_deafen, her), { Voice.deafen(context, !muted) },
+                candy = if (muted) CandyCrimson else CandyWine,
+            )
+            if (muted) Slash()
             if (theirs == 2 && !muted) Box(Modifier.align(Alignment.TopEnd).size(12.dp).background(Color(0xFF7BE0A0), CircleShape))
         }
         if (on || link == ArcadeLink.State.Playing) {
@@ -64,6 +77,22 @@ internal fun VoiceButton(her: String, link: ArcadeLink.State) {
     }
 }
 
+/** "… can't hear right now", under the top row of a game. */
+@Composable
+internal fun VoiceNote(her: String, modifier: Modifier = Modifier) {
+    val deaf by Voice.theyAreDeaf.collectAsState()
+    if (deaf) androidx.compose.material3.Text(
+        stringResource(R.string.voice_they_deaf, her), modifier.background(Color(0x99140810), CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
+        color = Color.White, fontSize = 13.sp, maxLines = 1,
+    )
+}
+
+/** A line through an icon: off. */
+@Composable
+private fun Slash() = androidx.compose.foundation.Canvas(Modifier.size(22.dp)) {
+    drawLine(Color.White, androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, 0f), 2.5.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+}
+
 /** Sound in the Hangout and the arcade games, on or off for me. */
 @Composable
 internal fun SoundButton() {
@@ -71,9 +100,7 @@ internal fun SoundButton() {
     val on by com.nextlayer.betweenly.Sounds.on.collectAsState()
     Box(contentAlignment = Alignment.Center) {
         GameIconButton(Lu.Music, stringResource(if (on) R.string.sound_off else R.string.sound_on), { com.nextlayer.betweenly.Sounds.set(context, !on) }, candy = if (on) CandyRose else CandyWine)
-        if (!on) androidx.compose.foundation.Canvas(Modifier.size(22.dp)) {
-            drawLine(Color.White, androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, 0f), 2.5.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
-        }
+        if (!on) Slash()
     }
 }
 

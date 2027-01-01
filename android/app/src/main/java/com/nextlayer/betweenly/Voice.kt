@@ -51,8 +51,14 @@ object Voice {
     /** My partner's microphone: 0 off, 1 on, 2 speaking right now. */
     val theirs: StateFlow<Int> get() = other
     private val quiet = MutableStateFlow(false)
-    /** I don't want to hear my partner at the moment. */
+    /** I am deafened: I hear nothing, and my own mic waits too. */
     val muted: StateFlow<Boolean> get() = quiet
+    private val deaf = MutableStateFlow(false)
+    /** My partner is deafened and hears nothing of what I say. */
+    val theyAreDeaf: StateFlow<Boolean> get() = deaf
+    @Volatile private var deafAt = 0L
+    /** My mic was on when I deafened myself, so it comes back afterwards. */
+    private var again = false
 
     /** Set while going from the Hangout straight into a game, so the mic stays as it was. */
     @Volatile private var carry = 0L
@@ -69,15 +75,36 @@ object Voice {
 
     fun allowed(context: Context) = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    fun mute(off: Boolean) {
+    /** Hear nothing and say nothing for a moment, or go back to how it was. */
+    fun deafen(context: Context, off: Boolean) {
+        if (quiet.value == off) return
         quiet.value = off
-        if (off) queue.clear()
+        if (off) {
+            again = mine.value
+            stop()
+            queue.clear()
+            tellDeaf()
+        } else {
+            send(byteArrayOf(TAG.toByte(), 0))
+            if (again) start(context)
+            again = false
+        }
+    }
+
+    /** Says that I hear nothing. One byte: 2.1.0 passes over a packet this short. */
+    fun tellDeaf() = send(byteArrayOf(TAG.toByte()))
+
+    /** From the screen's own thread: the network has to wait on another one. */
+    private fun send(b: ByteArray) {
+        thread(name = "voice-say") { ArcadeLink.say(b) }
     }
 
     /** Turns my mic on. False when it is not allowed. */
     @Synchronized
     fun start(context: Context): Boolean {
         if (mine.value) return true
+        // Talking again means listening again.
+        quiet.value = false
         if (!allowed(context) && fake == null) return false
         val app = context.applicationContext
         val me = ++run
@@ -110,16 +137,19 @@ object Voice {
     /** The live link closed. */
     fun linkClosed() {
         other.value = 0
+        deaf.value = false
         queue.clear()
         if (SystemClock.elapsedRealtime() > carry) {
             stop()
             quiet.value = false
+            again = false
         }
     }
 
     /** My partner's phone hung up. */
     fun gone() {
         other.value = 0
+        deaf.value = false
         queue.clear()
     }
 
@@ -127,6 +157,7 @@ object Voice {
     fun away() {
         carry = 0
         stop()
+        again = false
         other.value = 0
         queue.clear()
     }
@@ -256,7 +287,13 @@ object Voice {
 
     /** One voice packet, already opened and proven to be my partner's. Called on the link's thread. */
     fun heard(app: Context, b: ByteArray) {
-        if (b.size < 2) return
+        if (b.size < 2) {
+            deafAt = SystemClock.elapsedRealtime()
+            deaf.value = true
+            other.value = 0
+            return
+        }
+        deaf.value = false
         if (b[1].toInt() == 0) {
             other.value = 0
             return
@@ -294,6 +331,7 @@ object Voice {
         val gone = SystemClock.elapsedRealtime() - heardAt
         if (other.value == 2 && gone > 350) other.value = 1
         if (other.value != 0 && gone > 4_000) other.value = 0
+        if (deaf.value && SystemClock.elapsedRealtime() - deafAt > 4_000) deaf.value = false
     }
 
     /** Runs while there is something to hear, and a few seconds longer. */

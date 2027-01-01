@@ -260,8 +260,12 @@ const HEAD: f32 = 1.27;
 const NECK: f32 = 1.34;
 
 pub fn build(m: &mut Mesh, at: &Tf, look: &Look, p: &Pose, twin: bool) {
-    let bunny = look.skin == 0;
+    // 2 is our little one in the Hangout: a bunny's ears and a kitten's stripes and tail.
+    let (bunny, both) = (look.skin != 1, look.skin == 2);
     let (mut fur, mut belly, mut deep) = if bunny { (rgb(0xFB8E9B), rgb(0xFEDCCB), rgb(0xF0708A)) } else { (rgb(0xFACB9A), rgb(0xFDE6CE), rgb(0xF0994A)) };
+    if both {
+        (fur, belly, deep) = (rgb(0xFBB09A), rgb(0xFFEBDC), rgb(0xEE8256));
+    }
     if look.stage == 3 {
         (fur, belly, deep) = (mix(fur, CREAM, 0.14), mix(belly, CREAM, 0.3), mix(deep, CREAM, 0.15));
     }
@@ -288,7 +292,7 @@ pub fn build(m: &mut Mesh, at: &Tf, look: &Look, p: &Pose, twin: bool) {
         for d in [-0.022, 0.022] {
             skin.patch(m, (k * 0.66 + d, mid - 0.108), (0.0055, 0.018), -0.25, 0.0, mix(blush, rgb(0xE84A66), 0.5), blush, 0.3);
         }
-        if !bunny {
+        if !bunny || both {
             for (y, l) in [(0.115, 0.135), (0.0, 0.115)] {
                 skin.patch(m, (k * 1.27, mid + y), (0.034, l), k * 1.45, -0.45, deep, mix(fur, deep, 0.7), 0.3);
             }
@@ -297,7 +301,7 @@ pub fn build(m: &mut Mesh, at: &Tf, look: &Look, p: &Pose, twin: bool) {
             }
         }
     }
-    if !bunny {
+    if !bunny || both {
         for (x, l) in [(-0.30f32, 0.075), (0.0, 0.105), (0.30, 0.075)] {
             skin.patch(m, (x, mid + 0.345 - x.abs() * 0.10), (0.046, l), -x * 0.35, 0.45, deep, mix(fur, deep, 0.7), 0.3);
         }
@@ -307,7 +311,7 @@ pub fn build(m: &mut Mesh, at: &Tf, look: &Look, p: &Pose, twin: bool) {
     if look.stage == 3 {
         silver(m, &hh, look);
     }
-    if bunny {
+    if bunny && !both {
         m.egg(&w, v(0.0, 0.30 * tall, 0.50 * wide), v(0.15, 0.15, 0.13), 14, 0.0, belly);
     } else {
         let wag = (p.t * if look.sad { 0.8 } else { 2.4 }).sin() * 0.16;
@@ -407,8 +411,9 @@ fn silver(m: &mut Mesh, h: &Tf, look: &Look) {
 
 fn ears(m: &mut Mesh, h: &Tf, look: &Look, p: &Pose, [fur, belly]: [Col; 2]) {
     for (i, k) in [-1.0f32, 1.0].into_iter().enumerate() {
-        let droop = if look.sad { 1.0 } else { 0.0 };
-        if look.skin == 0 {
+        // Our little one has one ear that will not stand up yet.
+        let droop = if look.sad { 1.0 } else if look.skin == 2 && i == 1 { 0.62 } else { 0.0 };
+        if look.skin != 1 {
             let wide = match look.wear[0] {
                 2 | 3 | 10 | 28 | 29 => 0.11,
                 1 => 0.03,

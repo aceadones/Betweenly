@@ -1,14 +1,9 @@
-//! The Hangout's second place: a rooftop garden high over a city by the water.
-//!
-//! The windows, the streets and their cars are painted by the graphics chip (see `home_gl`), so the whole city is only
-//! a few thousand triangles. A shape with `sway` -1 is part of the city.
+//! The garden on the roof of our tower, high over the city and the bay.
 use super::draw::{mix, rgb, Col};
 use super::math::*;
 use super::mesh::{Mesh, Tf};
 use super::world::*;
 
-/// The street, far below.
-pub const STREET: f32 = -62.0;
 /// The middle of the basketball ring.
 pub const HOOP: V3 = v(11.9, DECK + 2.75, 3.4);
 pub const RING: f32 = 0.44;
@@ -19,7 +14,17 @@ pub const COURT: [f32; 4] = [3.6, 11.4, -0.8, 7.6];
 pub const FAR: f32 = 5.4;
 pub const ROCKETS: V3 = v(8.6, DECK, -8.3);
 /// The arcade machines, in the order of the games.
-pub const MACHINES: [V3; 5] = [v(-11.9, DECK, 8.7), v(-10.3, DECK, 8.7), v(-8.7, DECK, 8.7), v(-7.1, DECK, 8.7), v(-5.5, DECK, 8.7)];
+pub const MACHINES: [V3; 8] = [
+    v(-11.9, DECK, 8.7), v(-10.3, DECK, 8.7), v(-8.7, DECK, 8.7), v(-7.1, DECK, 8.7), v(-5.5, DECK, 8.7), v(-10.3, DECK, 5.2), v(-8.7, DECK, 5.2), v(-7.1, DECK, 5.2),
+];
+/// Where you stand to play one: the second row looks at the first.
+pub fn front(i: usize) -> V3 {
+    MACHINES[i] + v(0.0, 0.0, if i < 5 { -0.9 } else { 0.9 })
+}
+/// The trampoline and the basket of sky lanterns.
+pub const BOUNCE: V3 = v(7.6, DECK + 0.42, -4.3);
+pub const BOUNCE_R: f32 = 1.45;
+pub const LANTERNS: V3 = v(3.0, DECK, -8.9);
 pub const EDGE: [f32; 4] = [-12.9, 12.9, -9.7, 9.5];
 pub const FIRE: V3 = v(-8.4, DECK, -1.4);
 
@@ -30,16 +35,17 @@ const ROSE: Col = rgb(0xE88AA2);
 
 impl World {
     pub fn roof() -> World {
-        let mut w = World { solid: Mesh::new(), glass: Mesh::new(), water: Mesh::new(), place: 1, edge: EDGE, start: v(0.6, DECK, 0.6), ..Default::default() };
-        w.swings = [v(-1.25, DECK + 5.05, -6.6), v(1.25, DECK + 5.05, -6.6)];
-        w.lamps = [[FIRE.x, DECK + 2.0, FIRE.z, 0.0], [7.8, DECK + 3.4, 3.4, 0.0], [-7.0, DECK + 3.0, 6.6, 0.0]];
+        let mut w = World { solid: Mesh::new(), glass: Mesh::new(), water: Mesh::new(), ..Default::default() };
+        w.start[1] = v(0.6, DECK, 0.6);
+        w.swings = vec![v(-1.25, DECK + 5.05, -6.6), v(1.25, DECK + 5.05, -6.6)];
+        w.lamps[1] = vec![[FIRE.x, DECK + 2.0, FIRE.z, 1.0], [7.8, DECK + 3.4, 3.4, 1.0], [-7.0, DECK + 3.0, 6.6, 1.0], [-9.0, DECK + 2.6, 15.0, 1.0], [6.5, DECK + 3.2, 15.7, 1.0]];
         w.terrace();
         w.lounge();
         w.swing_frame();
         w.court();
         w.machines();
+        w.fun();
         w.lights();
-        w.city();
         w
     }
 
@@ -59,7 +65,7 @@ impl World {
         }
         self.part(v(-13.0, DECK - 0.5, -10.0), v(13.0, DECK - 0.11, 10.0), rgb(0x5B5560));
         // A low wall with glass above it, all the way round.
-        for (a, b) in [(v(-13.4, DECK - 0.6, -10.4), v(13.4, DECK + 0.3, -10.0)), (v(-13.4, DECK - 0.6, 10.0), v(13.4, DECK + 1.15, 10.4)), (v(-13.4, DECK - 0.6, -10.0), v(-13.0, DECK + 0.3, 10.0)), (v(13.0, DECK - 0.6, -10.0), v(13.4, DECK + 0.3, 10.0))] {
+        for (a, b) in [(v(-13.4, DECK - 0.6, -10.4), v(13.4, DECK + 0.3, -10.0)), (v(-13.4, DECK - 0.6, 10.0), v(-3.4, DECK + 1.15, 10.4)), (v(1.0, DECK - 0.6, 10.0), v(13.4, DECK + 1.15, 10.4)), (v(-13.4, DECK - 0.6, -10.0), v(-13.0, DECK + 0.3, 10.0)), (v(13.0, DECK - 0.6, -10.0), v(13.4, DECK + 0.3, 10.0))] {
             self.wall(a, b, PALE);
         }
         for (a, b) in [(v(-13.2, DECK + 0.3, -10.22), v(13.2, DECK + 1.05, -10.18)), (v(-13.22, DECK + 0.3, -10.2), v(-13.18, DECK + 1.05, 10.0)), (v(13.18, DECK + 0.3, -10.2), v(13.22, DECK + 1.05, 10.0))] {
@@ -74,15 +80,15 @@ impl World {
             self.part(a, b, rgb(0xFFC48A));
         }
         self.solid.glow = 0.0;
-        // The stairs come up in a small house with a neon heart on it.
-        self.wall(v(-3.6, DECK, 7.5), v(1.2, DECK + 3.1, 10.0), rgb(0xC9B7BC));
-        self.part(v(-3.8, DECK + 3.1, 7.3), v(1.4, DECK + 3.3, 10.1), PALE);
-        self.part(v(-3.0, DECK, 7.42), v(-1.7, DECK + 2.25, 7.5), rgb(0x6E3A48));
-        self.part(v(-1.95, DECK + 1.0, 7.36), v(-1.88, DECK + 1.25, 7.42), rgb(0xE8C27A));
+        // A gate with a neon heart leads to the lift and the helipad.
+        for x in [-3.6f32, 0.8] {
+            self.wall(v(x, DECK, 9.7), v(x + 0.4, DECK + 3.3, 10.5), rgb(0xC9B7BC));
+        }
+        self.wall(v(-3.8, DECK + 2.6, 9.6), v(1.4, DECK + 3.9, 10.6), rgb(0xC9B7BC));
+        self.part(v(-3.2, DECK - 0.1, 9.9), v(0.8, DECK, 10.6), PALE);
         self.solid.glow = 1.0;
-        self.neon(v(-0.3, DECK + 1.95, 7.44), 0.62, rgb(0xFF4F7E));
-        self.neon(v(-0.3, DECK + 1.95, 7.44), 0.40, rgb(0xFF9DB8));
-        self.part(v(-3.0, DECK + 2.42, 7.40), v(-1.7, DECK + 2.47, 7.46), rgb(0xFFD79A));
+        self.neon(v(-1.2, DECK + 3.28, 9.54), 0.50, rgb(0xFF4F7E));
+        self.neon(v(-1.2, DECK + 3.28, 9.54), 0.32, rgb(0xFF9DB8));
         self.solid.glow = 0.0;
         // Green boxes along the edges.
         for (i, (x, z, w, d)) in [(-12.3, -8.9, 1.0, 1.5), (-5.2, -9.5, 2.2, 0.7), (5.0, -9.5, 2.2, 0.7), (12.3, -5.6, 1.0, 2.6), (-12.4, 4.6, 0.9, 2.4), (2.4, 9.2, 1.6, 1.0), (12.3, 9.0, 1.0, 1.2)].into_iter().enumerate() {
@@ -166,7 +172,7 @@ impl World {
                 self.solid.glow = 0.0;
             }
         }
-        for (i, p) in self.swings.into_iter().enumerate() {
+        for (i, p) in self.swings.clone().into_iter().enumerate() {
             self.seats.push(Seat { p: p - v(0.0, SWING_LEN, 0.0), yaw: 0.0, rest: Rest::Swing(i), lean: 0.0 });
         }
     }
@@ -239,9 +245,9 @@ impl World {
         }
         self.part(v(-12.9, DECK + 2.82, 7.22), v(-4.4, DECK + 2.95, 7.38), WOOD);
         for (i, p) in MACHINES.into_iter().enumerate() {
-            let col = rgb([0xD93A5E, 0x4C9BD6, 0x7FC7D9, 0x6FA05A, 0xA56CC8][i]);
-            let lit = rgb([0xFF8FA6, 0x9BD4FF, 0xE8FBFF, 0xC6F08E, 0xE0B2FF][i]);
-            let t = Tf::new(p, 0.0, 0.0, 0.0);
+            let col = rgb([0xD93A5E, 0x4C9BD6, 0x7FC7D9, 0x6FA05A, 0xA56CC8, 0x3F7FB8, 0xC9487A, 0xE08A3C][i]);
+            let lit = rgb([0xFF8FA6, 0x9BD4FF, 0xE8FBFF, 0xC6F08E, 0xE0B2FF, 0xBDEBFF, 0xFFB3CF, 0xFFE0A0][i]);
+            let t = Tf::new(p, if i < 5 { 0.0 } else { core::f32::consts::PI }, 0.0, 0.0);
             self.solid.cube(&t, v(-0.5, 0.0, -0.35), v(0.5, 0.95, 0.5), col);
             self.solid.cube(&t, v(-0.5, 0.95, 0.1), v(0.5, 2.05, 0.5), col);
             self.solid.cube(&t, v(-0.5, 1.72, -0.28), v(0.5, 2.05, 0.1), col);
@@ -260,7 +266,7 @@ impl World {
             self.solid.cube(&t, v(-0.42, 1.05, 0.05), v(0.42, 1.68, 0.1), rgb(0x1B1524));
             // A tiny picture of each game, made of glowing blocks.
             self.solid.glow = 0.7;
-            let art: [&str; 5] = [".....|..#..|.###.|#####|.#.#.", "...##|.....|.##..|.....|##...", "..#..|#.#.#|.###.|#.#.#|..#..", "..#..|..#..|#####|#####|#.#.#", "..##.|.##..|..##.|.##..|#####"];
+            let art: [&str; 8] = [".....|..#..|.###.|#####|.#.#.", "...##|.....|.##..|.....|##...", "..#..|#.#.#|.###.|#.#.#|..#..", "..#..|..#..|#####|#####|#.#.#", "..##.|.##..|..##.|.##..|#####", "##.##|##.##|.....|#####|.###.", ".###.|#...#|..#..|#...#|.###.", "..#..|#...#|..#..|#####|.###."];
             for (r, row) in art[i].split('|').enumerate() {
                 for (k, c) in row.bytes().enumerate() {
                     if c == b'#' {
@@ -270,8 +276,42 @@ impl World {
                 }
             }
             self.solid.glow = 0.0;
-            self.blocks.push(Block { a: p - v(0.55, 0.0, 0.42), b: p + v(0.55, 2.1, 0.52), glass: false });
+            let (near, far) = if i < 5 { (0.42, 0.52) } else { (0.52, 0.42) };
+            self.blocks.push(Block { a: p - v(0.55, 0.0, near), b: p + v(0.55, 2.1, far), glass: false });
         }
+    }
+
+    /// A trampoline, and a basket of paper lanterns to let go into the night.
+    fn fun(&mut self) {
+        let (c, r) = (BOUNCE, BOUNCE_R);
+        self.solid.rod(&Tf::ID, c - v(0.0, 0.03, 0.0), c, r * 0.86, r * 0.86, 26, rgb(0x2B2733));
+        self.solid.rod(&Tf::ID, c - v(0.0, 0.01, 0.0), c + v(0.0, 0.006, 0.0), 0.42, 0.42, 18, rgb(0xF0577C));
+        let p = |i: usize, r: f32, y: f32| {
+            let (s, k) = (i as f32 / 26.0 * core::f32::consts::TAU).sin_cos();
+            c + v(k * r, y, s * r)
+        };
+        for i in 0..26 {
+            let col = if i / 2 % 2 == 0 { rgb(0xF0577C) } else { rgb(0xFFE3E8) };
+            self.solid.quad(p(i, r * 0.84, 0.01), p(i + 1, r * 0.84, 0.01), p(i + 1, r * 1.05, 0.03), p(i, r * 1.05, 0.03), v(0.0, 1.0, 0.0), col);
+            self.solid.rod(&Tf::ID, p(i, r * 1.05, 0.0), p(i + 1, r * 1.05, 0.0), 0.045, 0.045, 5, PALE);
+            if i % 4 == 0 {
+                self.solid.rod(&Tf::ID, p(i, r * 1.05, -0.42), p(i, r * 1.05, 0.0), 0.04, 0.04, 6, PALE);
+            }
+        }
+        let k = r * 0.72;
+        for (x, z) in [(r, k * 0.62), (k, k), (k * 0.62, r)] {
+            self.blocks.push(Block { a: c - v(x, 0.42, z), b: c + v(x, 0.0, z), glass: false });
+        }
+        let b = LANTERNS;
+        self.solid.rod(&Tf::ID, b, b + v(0.0, 0.44, 0.0), 0.40, 0.55, 14, rgb(0xB08458));
+        self.solid.rod(&Tf::ID, b + v(0.0, 0.42, 0.0), b + v(0.0, 0.48, 0.0), 0.58, 0.58, 14, rgb(0xD9B07C));
+        self.blocks.push(Block { a: b - v(0.5, 0.0, 0.5), b: b + v(0.5, 0.48, 0.5), glass: false });
+        self.solid.glow = 0.75;
+        for (i, (x, z)) in [(-0.22f32, -0.1f32), (0.2, -0.16), (0.02, 0.22)].into_iter().enumerate() {
+            let q = b + v(x, 0.5, z);
+            self.solid.rod(&Tf::ID, q, q + v(0.0, 0.36, 0.0), 0.13, 0.19, 9, rgb([0xFFB36B, 0xFFD08A, 0xFF9C8A][i]));
+        }
+        self.solid.glow = 0.0;
     }
 
     /// Lights on strings, from pole to pole.
@@ -298,111 +338,6 @@ impl World {
                 }
                 n += 1;
             }
-        }
-    }
-
-    fn tower(&mut self, x: f32, z: f32, w: f32, d: f32, top: f32, col: Col) {
-        self.solid.sway = -1.0;
-        self.solid.cube(&Tf::ID, v(x - w, STREET, z - d), v(x + w, top, z + d), col);
-        self.solid.sway = 0.0;
-    }
-
-    fn city(&mut self) {
-        let mut r = Rng::new(2027);
-        let shades = [rgb(0x564F66), rgb(0x6B5F70), rgb(0x4A5670), rgb(0x75626A), rgb(0x3F4760), rgb(0x8A7478)];
-        let up = v(0.0, 1.0, 0.0);
-        self.solid.sway = -1.0;
-        // The tower we are on, and the streets.
-        self.solid.cube(&Tf::ID, v(-13.4, STREET, -10.4), v(13.4, DECK - 0.6, 10.4), rgb(0x6B5F70));
-        for i in 0..12 {
-            let x = -360.0 + i as f32 * 60.0;
-            for j in 0..8 {
-                let z = -96.0 + j as f32 * 50.0;
-                self.solid.quad(v(x, STREET, z), v(x + 60.0, STREET, z), v(x + 60.0, STREET, z + 50.0), v(x, STREET, z + 50.0), up, rgb(0x2C2A36));
-            }
-        }
-        self.solid.sway = 0.0;
-        // Blocks 26 apart, the same grid the chip paints the streets on.
-        for i in -12i32..=12 {
-            for j in -3i32..=9 {
-                if i.abs() <= 1 && j.abs() <= 1 && (i, j) != (1, -1) && (i, j) != (-1, -1) || (i, j) == (0, 0) {
-                    continue;
-                }
-                let (x, z) = (i as f32 * 26.0, j as f32 * 26.0);
-                let far = (x * x + z * z).sqrt();
-                // Nothing in front stands in the way of the view.
-                let front = z < 20.0 && z.abs() * 1.6 + 30.0 > x.abs();
-                let most = if front { 30.0 } else { 46.0 + (far - 40.0).max(0.0) * 0.22 };
-                let parts = if r.f() < 0.45 { 2 } else { 1 };
-                for k in 0..parts {
-                    let w = if parts == 2 { 3.9 } else { 8.2 };
-                    let q = if parts == 2 { x - 4.2 + k as f32 * 8.4 } else { x };
-                    let h = r.range(0.35, 1.0) * most;
-                    let col = shades[(r.next() % 6) as usize].map(|c| (c * r.range(0.9, 1.1)).min(1.0));
-                    self.tower(q, z, w, r.range(6.0, 8.3), STREET + h, col);
-                    if h > 20.0 && r.f() < 0.6 {
-                        let s = r.range(0.35, 0.6);
-                        self.tower(q, z, w * s, 5.0 * s, STREET + h + r.range(2.0, 7.0), col);
-                    }
-                    if r.f() < 0.12 {
-                        // A few coloured signs.
-                        self.solid.glow = 0.8;
-                        let c = rgb([0xFF5D86, 0x5EC8FF, 0xFFC35E, 0xB78CFF][(r.next() % 4) as usize]);
-                        self.part(v(q - w * 0.6, STREET + h + 0.3, z - 0.2), v(q + w * 0.6, STREET + h + 2.2, z + 0.2), c);
-                        self.solid.glow = 0.0;
-                    }
-                }
-            }
-        }
-        // Across the water: the tall ones.
-        for i in 0..74 {
-            let x = -330.0 + i as f32 * 9.0 + r.range(-3.0, 3.0);
-            let near = i % 2 == 0;
-            let z = if near { -252.0 } else { -278.0 } + r.range(-8.0, 8.0);
-            let hill = (-(x / 115.0).powi(2)).exp() * 62.0 + (-((x - 190.0) / 50.0).powi(2)).exp() * 30.0;
-            let h = 16.0 + r.range(0.45, 1.0) * (16.0 + hill) + if near { 0.0 } else { 10.0 };
-            let w = r.range(3.2, 5.4);
-            let col = shades[(r.next() % 6) as usize];
-            self.tower(x, z, w, 5.0, STREET + h, col);
-            if h > 62.0 {
-                self.tower(x, z, w * 0.55, 2.6, STREET + h + 7.0, col);
-                let tip = v(x, STREET + h + 7.0, z);
-                self.solid.rod(&Tf::ID, tip, tip + v(0.0, 13.0, 0.0), 0.5, 0.1, 5, PALE);
-                self.solid.glow = 1.0;
-                self.solid.egg(&Tf::ID, tip + v(0.0, 13.2, 0.0), v(0.6, 0.6, 0.6), 6, 0.0, rgb(0xFF4F5E));
-                self.solid.glow = 0.0;
-            }
-        }
-        self.part(v(-360.0, STREET - 1.0, -330.0), v(360.0, STREET + 1.6, -240.0), rgb(0x2C2A36));
-        self.sheet(-360.0, 360.0, -240.0, -96.0, STREET + 0.4, 12.0, rgb(0x12304E), 1.0);
-        self.part(v(-360.0, STREET - 0.5, -97.5), v(360.0, STREET + 1.4, -96.0), rgb(0x6B5F70));
-        // The bridge, hung with lights.
-        let (y, z) = (STREET + 15.0, -172.0);
-        self.part(v(-360.0, y - 1.0, z - 2.6), v(360.0, y, z + 2.6), rgb(0x564F66));
-        for x in [-78.0f32, 78.0] {
-            for d in [-2.6f32, 2.6] {
-                self.part(v(x - 1.3, STREET, z + d - 0.9), v(x + 1.3, y + 36.0, z + d + 0.9), rgb(0xA8626E));
-            }
-            for h in [14.0f32, 25.0, 34.5] {
-                self.part(v(x - 1.1, y + h, z - 2.6), v(x + 1.1, y + h + 1.5, z + 2.6), rgb(0xA8626E));
-            }
-            self.solid.glow = 1.0;
-            self.solid.egg(&Tf::ID, v(x, y + 37.0, z), v(0.8, 0.8, 0.8), 6, 0.0, rgb(0xFF4F5E));
-            self.solid.glow = 0.0;
-        }
-        let rope = |x: f32| {
-            let a = x.abs();
-            y + 2.0 + 34.0 * if a < 78.0 { (a / 78.0).powi(2) } else { (1.0 - (a - 78.0) / 120.0).max(0.0).powi(2) }
-        };
-        for i in 0..66 {
-            let x = -198.0 + i as f32 * 6.0;
-            let (p, q) = (v(x, rope(x), z + 2.6), v(x + 6.0, rope(x + 6.0), z + 2.6));
-            self.solid.rod(&Tf::ID, p, q, 0.28, 0.28, 4, rgb(0xC98792));
-            self.solid.rod(&Tf::ID, p, v(x, y, z + 2.6), 0.09, 0.09, 3, rgb(0xC98792));
-            self.solid.glow = 0.9;
-            self.solid.egg(&Tf::ID, p + v(0.0, 0.5, 0.3), v(0.5, 0.5, 0.5), 5, 0.0, rgb(0xFFE0A8));
-            self.solid.egg(&Tf::ID, v(x + 3.0, y + 1.2, z + 2.8), v(0.36, 0.36, 0.36), 5, 0.0, rgb(0xFFB866));
-            self.solid.glow = 0.0;
         }
     }
 }

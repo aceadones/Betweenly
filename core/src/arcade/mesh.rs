@@ -20,6 +20,11 @@ pub struct Tf {
     pub(super) y: V3,
     pub(super) z: V3,
 }
+impl Default for Tf {
+    fn default() -> Tf {
+        Tf::ID
+    }
+}
 impl Tf {
     pub const ID: Tf = Tf { p: v(0.0, 0.0, 0.0), x: v(1.0, 0.0, 0.0), y: v(0.0, 1.0, 0.0), z: v(0.0, 0.0, 1.0) };
     /// The model looks down -z. Positive pitch leans it back.

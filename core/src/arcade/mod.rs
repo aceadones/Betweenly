@@ -13,7 +13,9 @@ pub mod gl;
 pub mod pet_gl;
 pub mod city;
 pub mod drive;
-pub mod home;
+pub mod heli;
+mod home;
+mod kid;
 #[cfg(target_os = "android")]
 mod home_gl;
 mod hop;
@@ -21,13 +23,20 @@ mod kart;
 pub mod live;
 mod math;
 mod mesh;
+mod puck;
 mod snow;
+mod sumo;
 mod tanks;
 mod tower;
+mod treat;
 pub mod pet;
 pub mod soft;
 mod wire;
 mod roof;
+mod skyscraper;
+mod penthouse;
+mod mansion;
+pub mod shops;
 mod world;
 
 pub use draw::{Draw, Vtx};
@@ -97,8 +106,8 @@ pub(crate) trait Game: Send {
     fn seen(&self, _m: &[f32; 16]) {}
 }
 
-/// The games with a winner. The Hangout comes after them.
-pub const KINDS: usize = 5;
+/// The games with a winner. Number 5 is the Hangout, which phones with an older app know by that number.
+pub const GAMES: [u8; 8] = [0, 1, 2, 3, 4, 6, 7, 8];
 pub const HOME: u8 = 5;
 fn make(kind: u8, me: usize, seed: u32) -> Box<dyn Game> {
     match kind {
@@ -106,6 +115,9 @@ fn make(kind: u8, me: usize, seed: u32) -> Box<dyn Game> {
         1 => Box::new(hop::HopGame::new(me, seed)),
         2 => Box::new(snow::SnowGame::new(me, seed)),
         3 => Box::new(tanks::TankGame::new(me, seed)),
+        6 => Box::new(sumo::SumoGame::new(me, seed)),
+        7 => Box::new(puck::PuckGame::new(me, seed)),
+        8 => Box::new(treat::TreatGame::new(me, seed)),
         HOME => Box::new(home::Home::at(pet::Look::default(), 0)),
         _ => Box::new(tower::TowerGame::new(me, seed)),
     }
@@ -304,7 +316,7 @@ impl Arcade {
             eye = eye + (eye - at) * (k * k * 0.7);
         }
         let near = if self.kind == HOME { 0.2 } else { 0.4 };
-        let m = mul(&perspective(fov, aspect, near, 420.0), &look(eye, at, v(0.0, 1.0, 0.0)));
+        let m = mul(&perspective(fov, aspect, near, 800.0), &look(eye, at, v(0.0, 1.0, 0.0)));
         self.game.seen(&m);
         m
     }
@@ -343,7 +355,7 @@ mod tests {
     /// Two phones play whole games over a slow link, and both must finish and agree on who won.
     #[test]
     fn every_game_ends_and_both_agree() {
-        for kind in 0..KINDS as u8 {
+        for kind in GAMES {
             for seed in 1..7 {
                 for delay in [3, 12] {
                     let (a, b, t) = play(kind, seed * 977, 0.9, 0.4, delay);
@@ -362,7 +374,7 @@ mod tests {
     #[test]
     fn junk_packets_are_harmless() {
         let mut r = Rng::new(5);
-        for kind in 0..KINDS as u8 {
+        for kind in GAMES {
             let mut g = Arcade::new(kind, 0, 3, false, 0.0);
             let mut d = Draw::new();
             for i in 0..3000 {
@@ -382,7 +394,7 @@ mod tests {
 
     #[test]
     fn practice_runs_and_restarts() {
-        for kind in 0..KINDS as u8 {
+        for kind in GAMES {
             let mut g = Arcade::new(kind, 0, 11, true, 0.8);
             for _ in 0..60 * 300 {
                 let t = g.game.think(0.3);
@@ -400,7 +412,7 @@ mod tests {
 
     #[test]
     fn scenes_stay_small() {
-        for kind in 0..KINDS as u8 {
+        for kind in GAMES {
             let g = Arcade::new(kind, 0, 11, true, 0.5);
             let (mut s, mut d) = (Draw::new(), Draw::new());
             g.draw_scene(&mut s);

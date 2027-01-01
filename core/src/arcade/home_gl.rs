@@ -3,6 +3,7 @@
 use super::home::{Home, Sky};
 use super::math::*;
 use super::mesh::{Mesh, Vx};
+use super::world::{origin, runs, Part};
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 type E = c_uint;
@@ -69,7 +70,7 @@ const BLEND: E = 0x0BE2;
 const DEPTH: E = 0x0B71;
 
 /// Shared by every program. `s` holds: 0 sun direction + night, 1 sun colour + rain, 2 zenith + wind, 3 horizon + time,
-/// 4 eye + lamp strength, 5 near shadow's centre, 6.. lamps.
+/// 4 eye + lamp strength, 5 the middle of the zone + how much it is city, 6.. lamps.
 const HEAD: &str = "#version 300 es
 precision highp float;precision mediump int;
 uniform mat4 m;uniform mat4 w1;uniform mat4 w2;uniform vec4 s[9];
@@ -80,6 +81,7 @@ uniform mat4 m;uniform mat4 w1;uniform mat4 w2;uniform vec4 s[9];
 #define T s[3].w
 #define EYE s[4].xyz
 #define CITY s[5].w
+#define MID s[5].xyz
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
 vec3 air(vec3 d){float u=max(d.y,0.0);float k=max(dot(d,SUN),0.0);
@@ -100,20 +102,11 @@ float shade(){float a=1.0;vec2 e=abs(A.xy-0.5);
  e=abs(B.xy-0.5);if(max(e.x,e.y)<0.49&&B.z<1.0)a*=texture(t2,B);return a;}
 vec3 fog(vec3 c,vec3 d,float l){float f=1.0-exp(-pow(l*mix(0.0052,0.0024,CITY)*(1.0+RAIN*1.6),1.5));return mix(c,air(normalize(vec3(d.x,max(d.y,0.02),d.z))),f);}
 ";
-/// The city: lit windows on every wall, and streets with lamps and moving cars, all without a single extra triangle.
+/// The city: lit windows on every wall, without a single extra triangle.
 /// Far away the windows melt into an even glow, so nothing flickers.
 const TOWN_FS: &str = "
 vec3 town(vec3 n){
- if(n.y>0.5){if(P.y>-55.0)return vec3(0.0);
-  vec2 d=(abs(fract(P.xz/26.0)-0.5)*26.0);vec2 g=fract(P.xz/26.0)-0.5;vec3 c=vec3(0.0);
-  for(int i=0;i<2;i++){float e=i==0?g.x*26.0:g.y*26.0;float a=i==0?P.z:P.x;float id=floor((i==0?P.x:P.z)/26.0);
-   float road=1.0-smoothstep(4.6,5.2,abs(e));
-   float side=step(0.0,e);float u=a/17.0+(side*2.0-1.0)*T*(0.45+0.25*hash(vec2(id,side)))+hash(vec2(id,side+5.0))*9.0;
-   float cell=floor(u);float car=step(0.42,hash(vec2(cell,id+side*31.0)))*smoothstep(0.16,0.0,abs(fract(u)-0.5))*smoothstep(1.3,0.2,abs(abs(e)-2.2));
-   c+=mix(vec3(1.0,0.16,0.10),vec3(1.0,0.88,0.66),side)*car*2.4;
-   float lamp=smoothstep(0.32,0.0,abs(fract(a/13.0)-0.5))*smoothstep(1.9,0.0,abs(abs(e)-4.6));
-   c+=vec3(1.0,0.58,0.24)*(road*0.085+lamp*0.85);}
-  return c;}
+ if(n.y>0.5)return vec3(0.0);
  vec2 u=vec2(abs(n.x)>0.5?P.z:P.x,P.y);float sd=floor(C.r*255.0+0.5)*1.7+C.b*91.0;
  vec2 g=u/vec2(1.55,2.7);vec2 id=floor(g),f=fract(g),e=fwidth(g);float far=clamp(max(e.x,e.y)*1.6-0.25,0.0,1.0);
  vec2 q=smoothstep(vec2(0.17)-e*0.5,vec2(0.17)+e*0.5,f)*(1.0-smoothstep(vec2(0.80)-e*0.5,vec2(0.80)+e*0.5,f));
@@ -122,7 +115,7 @@ vec3 town(vec3 n){
  return mix(w*q.x*q.y*step(busy,h)*(0.25+1.25*h*h),vec3(0.95,0.64,0.38)*(1.0-busy)*0.24,far);}
 ";
 const SOLID_FS: &str = "void main(){vec3 n=normalize(N);vec3 v=P-EYE;float l=length(v);v/=l;
- vec3 base=C.rgb*C.rgb;float g=max(C.a*255.0-128.0,0.0)/127.0;float open=g>0.0?1.0:C.a*2.0;
+ vec3 base=C.rgb*C.rgb;float g=max(C.a*255.0-128.0,0.0)/127.0;if(abs(C.a*255.0-205.0)<0.6)g*=clamp(s[4].w*9.0,0.0,1.0)+0.01;float open=g>0.0?1.0:C.a*2.0;
  float k=dot(n,SUN);float sh=k>-0.25?shade():0.0;
  float d=max(k*0.82+0.18,0.0)*sh;
  vec3 up=s[2].rgb*s[2].rgb*0.55+s[3].rgb*s[3].rgb*0.42;
@@ -130,7 +123,7 @@ const SOLID_FS: &str = "void main(){vec3 n=normalize(N);vec3 v=P-EYE;float l=len
  vec3 L=s[1].rgb*d+amb;
  float rim=pow(1.0-max(dot(n,-v),0.0),3.0);L+=s[1].rgb*rim*0.16*sh+up*rim*0.18*open;
  for(int i=6;i<9;i++){vec3 q=s[i].xyz-P;float r=dot(q,q);
-  float in1=step(-15.3,P.x)*step(P.x,s[i].w)*step(-8.3,P.z)*step(P.z,4.3)*step(abs(P.y-s[i].y+1.3),2.1);in1=mix(in1,step(-1.0,P.y),CITY);
+  vec3 H=P-MID;float in1=step(-20.7,H.x)*step(H.x,s[i].w)*step(-9.2,H.z)*step(H.z,15.2)*step(abs(P.y-s[i].y+1.3),2.1);in1=mix(in1,s[i].w*step(-1.0,P.y),step(0.5,CITY));
   L+=mix(vec3(1.0,0.62,0.30),vec3(0.62,0.44,0.33),CITY)*in1*s[4].w*(0.45+0.55*max(dot(n,normalize(q)),0.0))*2.6/(1.0+r*0.16);}
  if(W<0.0&&W>-0.5)L+=vec3(1.0,0.60,0.30)*(-W*2.3)*(0.12+0.88*NIGHT)*(0.45+0.55*max(n.y,0.0))*1.25;
  vec3 c=base*L;
@@ -148,16 +141,16 @@ const WATER_FS: &str = "void main(){vec3 v=P-EYE;float l=length(v);v/=l;
  vec3 up=s[2].rgb*s[2].rgb*0.6+s[3].rgb*s[3].rgb*0.4;
  vec3 deep=C.rgb*C.rgb*(up*0.95+s[1].rgb*0.34*max(SUN.y,0.0)*(0.4+0.6*sh));
  float ca=pool*pow(1.0-abs(noise(q*1.7+t*0.35)-noise(q*1.7-t*0.3+3.7)),9.0);deep+=s[1].rgb*ca*0.16*sh*max(SUN.y,0.0);
- float foam=0.0;if(CITY<0.5&&pool<0.5&&l<70.0){float y=P.z+sin(P.x*0.35)*0.7+sin(T*0.7+P.x*0.12)*0.8;foam=smoothstep(0.55,0.8,noise(vec2(P.x*1.3,P.z*2.2+T*0.4)))*smoothstep(-19.0,-15.0,y)*0.75;}
+ float foam=0.0;if(CITY<0.5&&pool<0.5&&l<70.0){float y=P.z-MID.z+sin(P.x*0.35)*0.7+sin(T*0.7+P.x*0.12)*0.8;foam=smoothstep(0.55,0.8,noise(vec2(P.x*1.3,P.z*2.2+T*0.4)))*smoothstep(-19.0,-15.0,y)*0.75;}
  float sp=pow(max(dot(r,SUN),0.0),220.0)*6.0+pow(max(dot(r,SUN),0.0),28.0)*0.32;
  vec3 c=mix(deep,air(r),f)+s[1].rgb*sp*mix(0.15,1.0,sh)+up*foam*1.6;
  c+=vec3(0.10,0.62,0.72)*pool*NIGHT*0.34;
  if(CITY>0.5){vec2 k=vec2(v.x/max(-v.z,0.05)*70.0,0.0);float a=noise(k)*noise(k*3.1);float rip=0.35+0.65*noise(vec2(P.x*0.25,P.z*0.55+T*0.8));
-  c+=mix(vec3(1.0,0.55,0.25),vec3(0.55,0.62,1.0),noise(k*0.6+9.0))*a*a*rip*smoothstep(-110.0+s[8].w,-236.0+s[8].w,P.z)*NIGHT*2.6;}
+  c+=mix(vec3(1.0,0.55,0.25),vec3(0.55,0.62,1.0),noise(k*0.6+9.0))*a*a*rip*smoothstep(-280.0,-406.0,P.z)*NIGHT*2.6;}
  o=vec4(pack(fog(c,v,l)).rgb,clamp(C.a+f*0.5+foam,0.0,1.0));}";
 const GLASS_FS: &str = "void main(){vec3 n=normalize(N);vec3 v=normalize(P-EYE);if(dot(n,v)>0.0)n=-n;vec3 r=reflect(v,n);
  float f=0.05+0.75*pow(1.0-max(dot(n,-v),0.0),4.0);float sp=pow(max(dot(r,SUN),0.0),160.0);
- o=vec4(pack(air(vec3(r.x,abs(r.y),r.z))*0.9+s[1].rgb*sp*3.0).rgb,min(0.07+f*0.55+sp,0.9));}";
+ o=vec4(pack(air(vec3(r.x,abs(r.y),r.z))*0.9+s[1].rgb*sp*0.5).rgb,min(0.07+f*0.55+sp*0.3,0.9));}";
 const FLAT_VS: &str = "layout(location=0) in vec3 p;layout(location=1) in vec4 c;layout(location=2) in vec4 n;out vec4 C;out float G;void main(){C=c;G=max(n.w,0.0);gl_Position=m*vec4(p,1.0);}";
 const FLAT_FS: &str = "in vec4 C;in float G;out vec4 o;void main(){vec3 l=(s[1].rgb*0.5+s[2].rgb*0.35+s[3].rgb*0.3+0.12)*mix(1.0,1.5,NIGHT);l=mix(l,vec3(5.5),G);o=vec4(pack(C.rgb*C.rgb*l).rgb,C.a);}";
 const DARK_VS: &str = "layout(location=0) in vec3 p;void main(){gl_Position=m*vec4(p,1.0);}";
@@ -273,8 +266,12 @@ pub struct HomeGl {
     /// triangle, still, glass, water, moving, air
     buf: [c_uint; 6],
     still: [c_int; 3],
-    /// The place that is on the graphics chip now.
-    world: Option<u8>,
+    parts: Vec<Part>,
+    /// Whether the world is on the graphics chip yet, and how much of a city it is around us.
+    ready: bool,
+    lit: f32,
+    town: f32,
+    mid: V3,
     lamps: [[f32; 4]; 3],
     shade: [(c_uint, c_uint); 2],
     cast: M4,
@@ -324,17 +321,20 @@ impl HomeGl {
             glBindFramebuffer(FB, old as c_uint);
             let m = [0.0; 16];
             HomeGl {
-                prog, buf, still: [0; 3], world: None, lamps: [[0.0; 4]; 3], shade, cast: m, cast_at: v(999.0, 0.0, 0.0), cast_sun: V3::default(), size: (1, 1), made: (0, 0, 0), pics: [(0, 0); 5], many: (0, [0; 2]),
+                prog, buf, still: [0; 3], parts: Vec::new(), ready: false, lit: 1.0, town: 1.0, mid: V3::default(), lamps: [[0.0; 4]; 3], shade, cast: m, cast_at: v(999.0, 0.0, 0.0), cast_sun: V3::default(), size: (1, 1), made: (0, 0, 0), pics: [(0, 0); 5], many: (0, [0; 2]),
                 body: Mesh::new(), air: Mesh::new(), sky: Sky::default(), eye: Default::default(), centre: V3::default(), fov: 1.0, fine: 1.0, slow: (0.0, 0), last: None,
             }
         }
     }
     /// Copies what this frame needs, so the game is free again while the chip draws.
     pub fn build(&mut self, h: &Home, size: (i32, i32), fov: f32) {
-        if self.world != Some(h.world.place) {
-            self.world = Some(h.world.place);
+        let zone = h.zone();
+        (self.lamps, self.mid, self.lit) = (h.lamps(), origin(zone), h.lit());
+        self.town = ((h.centre().x + 262.0) / 40.0).clamp(0.0, 1.0);
+        if !self.ready {
+            self.ready = true;
             self.cast_at = v(999.0, 0.0, 0.0);
-            self.lamps = h.world.lamps;
+            self.parts.clone_from(&h.world.parts);
             let w = &h.world;
             for (i, m) in [&w.solid, &w.glass, &w.water].into_iter().enumerate() {
                 unsafe { upload(self.buf[1 + i], &m.v, 0x88E4) };
@@ -390,6 +390,10 @@ impl HomeGl {
         glUniformMatrix4fv(p.m, 1, 0, m.as_ptr());
         glUniform4fv(p.s, 9, s[0].as_ptr());
     }
+    /// The standing world, but only the squares that `m` can see, without what is too small from here.
+    unsafe fn land(&self, m: &M4) {
+        runs(&self.parts, self.eye.0, m, |first, n| glDrawArrays(4, first as c_int, n as c_int));
+    }
     unsafe fn pic(&self, unit: u32, t: c_uint) {
         glActiveTexture(0x84C0 + unit);
         glBindTexture(TEX, t);
@@ -418,10 +422,10 @@ impl HomeGl {
             self.resize();
             let (w, h, _) = self.made;
             let k = &self.sky;
-            let lamp = 0.10 + 0.55 * k.night + 0.25 * k.rain;
+            let lamp = (0.10 + 0.55 * k.night + 0.25 * k.rain) * self.lit;
             let v4 = |a: V3, d: f32| [a.x, a.y, a.z, d];
             let c4 = |a: [f32; 3], d: f32| [a[0], a[1], a[2], d];
-            let s = [v4(k.sun, k.night), c4(k.sun_col, k.rain), c4(k.zenith, k.wind), c4(k.horizon, k.time), v4(self.eye.0, lamp), v4(self.centre, if self.world.is_some_and(|p| p >= 1) { 1.0 } else { 0.0 }), self.lamps[0], self.lamps[1], self.lamps[2]];
+            let s = [v4(k.sun, k.night), c4(k.sun_col, k.rain), c4(k.zenith, k.wind), c4(k.horizon, k.time), v4(self.eye.0, lamp), v4(self.mid, self.town), self.lamps[0], self.lamps[1], self.lamps[2]];
             for i in 0..3 {
                 glEnableVertexAttribArray(i);
             }
@@ -443,7 +447,8 @@ impl HomeGl {
                 glViewport(0, 0, 2048, 2048);
                 glClear(0x100);
                 self.with(DARK, &self.cast, &s);
-                show(self.buf[1], self.still[0]);
+                show(self.buf[1], 0);
+                self.land(&self.cast);
             }
             let near = sunward(self.centre, k.sun, 7.0);
             upload(self.buf[4], &self.body.v, 0x88E0);
@@ -472,7 +477,8 @@ impl HomeGl {
             }
             self.with(LIT, view, &s);
             show(self.buf[4], moving);
-            show(self.buf[1], self.still[0]);
+            show(self.buf[1], 0);
+            self.land(view);
             let f = (self.eye.1 + v(0.0, 0.25, 0.0) - self.eye.0).norm();
             let r = f.cross(v(0.0, 1.0, 0.0)).norm();
             let u = r.cross(f);

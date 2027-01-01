@@ -11,8 +11,8 @@ A private app for two people in a long-distance relationship. Android only, side
 - 📍 Location about every 10 minutes, or live while you leave it on. Battery % is sent on its own, including when sharing is off. Distance is calculated on your phone.
 - 🔔 Ring their phone for up to two minutes, or send a short ping. Notification words are chosen on each phone.
 - 🎨 A shared drawing page, plus a home-screen drawing widget.
-- 🕹️ Games with comments and reactions: board and word games, and live arcade games for two (Heart Kart, Sky Hop, Snowball Fight, Tiny Tanks, Stack Tower).
-- 🏡 Hangout: a small 3D house by the sea, a rooftop with games, and a city with a car and a motorbike to drive together. Talk while you play.
+- 🕹️ Games with comments and reactions: board and word games, and live arcade games for two (Heart Kart, Sky Hop, Snowball Fight, Tiny Tanks, Stack Tower, Bumper Bears, Heart Hockey, Treat Rain).
+- 🏡 Hangout: one 3D world for two: a mansion by the sea, a penthouse under a rooftop garden, and a city with cars, motorbikes, a helicopter, a café and a shop. Raise a little one you named together, and talk while you play.
 - 🐰 3D pets with clothes, on the pet page, as a floating pet and as a widget.
 - 🎵 Listen together through Duet, a separate music app. Betweenly carries the encrypted messages. It does not play songs.
 - 🔄 In-app updates from the relay, and from a public GitHub release when one exists, checked at most once every 6 hours unless you ask.

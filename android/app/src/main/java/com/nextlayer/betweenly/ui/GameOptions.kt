@@ -86,7 +86,7 @@ private fun gameTitleRes(key: String): Int = when (key) {
     "c4" -> R.string.c4_title
     "hang" -> R.string.hang_title
     "duel" -> R.string.duel_title
-    "kart", "hop", "snow", "tanks", "tower" -> arcadeTitle(key)
+    in com.nextlayer.betweenly.ArcadeCore.IDS -> arcadeTitle(key)
     else -> R.string.game_dg_title
 }
 
