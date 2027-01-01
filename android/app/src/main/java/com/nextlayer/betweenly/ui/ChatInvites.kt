@@ -96,7 +96,7 @@ object ChatInvites {
     fun sendGame(context: Context, game: Game): Boolean {
         val name = context.getString(game.nameRes)
         val text = if (game.key == "draw") context.getString(R.string.invite_text_draw) else context.getString(R.string.invite_text, name)
-        return ChatController.sendInvite(context, text, "inv", game.key)
+        return ChatController.sendInvite(context, text, "inv", game.key).also { if (it) com.nextlayer.betweenly.GameInvite.sent(context, game.key) }
     }
 
     fun sendMeet(context: Context, link: String): Boolean =
@@ -220,7 +220,11 @@ fun InviteBody(message: ChatMessage, onLongPress: () -> Unit, onOpenLink: (Strin
     val line = json.optString("text").lineSequence().firstOrNull().orEmpty()
     val action = stringResource(if (isMeet) R.string.meet_join else R.string.invite_play)
     val go = {
-        if (isMeet) onOpenLink(link) else game?.let { ChatInvites.open(context, it.key) }
+        val asked = com.nextlayer.betweenly.GameInvite.now.value
+        // The card of the invite that is open now is a Ready button too.
+        if (isMeet) onOpenLink(link)
+        else if (game != null && asked != null && asked.key == game.key && !asked.mine && !message.outgoing) com.nextlayer.betweenly.GameInvite.accept(context)
+        else game?.let { ChatInvites.open(context, it.key) }
         Unit
     }
     Column(

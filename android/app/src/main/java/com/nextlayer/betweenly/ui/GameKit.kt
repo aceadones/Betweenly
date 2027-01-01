@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -93,6 +96,69 @@ private val KeyTextLetter = KeyTextModern.copy(fontFamily = FontFamily.Serif)
 /** Keys, buttons and game titles, in the font picked in Settings. */
 private val KeyText: TextStyle get() = if (LdFont.letter) KeyTextLetter else KeyTextModern
 
+/** The phone lies on its side. */
+@Composable
+internal fun isWide(): Boolean =
+    androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+/** On its side the phone is low, so the clock and the navigation bar make room until a swipe brings them back. */
+@Composable
+internal fun WideBars(wide: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val context = LocalContext.current
+    androidx.compose.runtime.DisposableEffect(wide) {
+        val bars = (context as? android.app.Activity)?.window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        if (wide) {
+            bars?.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { if (wide) bars?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars()) }
+    }
+}
+
+/**
+ * The page of a board game: who plays, whose turn it is, the board and the button under each other, or the board on
+ * the left and the rest beside it when the phone lies on its side. [ratio] is the board's width over its height.
+ */
+@Composable
+internal fun BoardPage(ratio: Float, board: @Composable (Modifier) -> Unit, top: @Composable () -> Unit, bottom: @Composable () -> Unit) {
+    if (isWide()) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) { board(Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = true)) }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                top()
+                bottom()
+            }
+        }
+    } else {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            top()
+            board(Modifier.fillMaxWidth().aspectRatio(ratio))
+            bottom()
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/** Two parts of a page: under each other, or side by side when the phone lies on its side. */
+@Composable
+internal fun TwoParts(first: @Composable (Modifier) -> Unit, second: (@Composable (Modifier) -> Unit)?) {
+    if (isWide()) {
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            first(Modifier.weight(1f).fillMaxHeight())
+            if (second != null) second(Modifier.weight(1f))
+        }
+    } else {
+        Column(Modifier.fillMaxSize()) {
+            first(Modifier.weight(1f).fillMaxWidth())
+            if (second != null) second(Modifier)
+        }
+    }
+}
+
 /** The colour of a tile in a word game: 2 = right place, 1 = in the word, anything else = not in it. */
 internal fun candyForScore(score: Int): Candy = when (score) {
     3 -> CandyWine
@@ -143,7 +209,7 @@ private fun RowScope.Cap(label: String, weight: Float, candy: Candy, enabled: Bo
         candy,
         Modifier
             .weight(weight)
-            .height(54.dp)
+            .height(if (isWide()) 42.dp else 54.dp)
             .alpha(if (enabled) 1f else 0.55f)
             .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick),
         pressed = pressed,
@@ -446,6 +512,8 @@ fun GameShell(
     val keyboardUp = rememberKeyboardUp()
     // While a comment is written, the title gives its room to the game.
     val writing = social.open && keyboardUp
+    val wide = isWide()
+    WideBars(wide)
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(look.top, look.bottom)))) {
         if (bg != 0) {
             Image(
@@ -465,14 +533,14 @@ fun GameShell(
         )
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             if (!writing) Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (wide) 2.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 GameIconButton(Lu.ArrowLeft, stringResource(R.string.back), onBack)
                 Text(
                     title,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(if (wide) 0.7f else 1f),
                     color = Color.White,
                     maxLines = 1,
                     style = TextStyle(
@@ -482,6 +550,7 @@ fun GameShell(
                         shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 3f), 6f),
                     ),
                 )
+                if (wide && socialKey != null && !social.open && !keyboardUp) GameSocialBar(socialKey, social, Modifier.weight(1f))
                 if (onSettings != null) {
                     GameIconButton(Lu.Settings, stringResource(R.string.game_settings), onSettings, candy = look.accent)
                 }
@@ -491,7 +560,7 @@ fun GameShell(
                 if (socialKey != null) GameCommentToast(socialKey, social, Modifier.align(Alignment.BottomStart).padding(12.dp))
             }
             // Out of the way while the keyboard is up for the game's own writing, such as a Hangman word.
-            if (socialKey != null && (social.open || !keyboardUp)) GameSocialBar(socialKey, social)
+            if (socialKey != null && (social.open || !keyboardUp && !wide)) GameSocialBar(socialKey, social)
         }
         if (socialKey != null) GameReactionLayer(socialKey, Modifier.fillMaxSize())
     }

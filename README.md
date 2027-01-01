@@ -12,7 +12,7 @@ A private app for two people in a long-distance relationship. Android only, side
 - 🔔 Ring their phone for up to two minutes, or send a short ping. Notification words are chosen on each phone.
 - 🎨 A shared drawing page, plus a home-screen drawing widget.
 - 🕹️ Games with comments and reactions: board and word games, and live arcade games for two (Heart Kart, Sky Hop, Snowball Fight, Tiny Tanks, Stack Tower).
-- 🏡 Hangout: a small 3D house by the sea where both pets walk, swim, swing and hug.
+- 🏡 Hangout: a small 3D house by the sea, a rooftop with games, and a city with a car and a motorbike to drive together. Talk while you play.
 - 🐰 3D pets with clothes, on the pet page, as a floating pet and as a widget.
 - 🎵 Listen together through Duet, a separate music app. Betweenly carries the encrypted messages. It does not play songs.
 - 🔄 In-app updates from the relay, and from a public GitHub release when one exists, checked at most once every 6 hours unless you ask.
@@ -379,7 +379,7 @@ In scope: a curious relay operator, a person who finds the relay URL, and a pass
 | `WAKE_LOCK` | A short wake so the alarm tone can start. |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | The UI can ask Android to let the sharing alarm run during Doze. It is not granted automatically. |
 | `CAMERA` | The in-app camera. Optional hardware. |
-| `RECORD_AUDIO` | Sound on a video. Optional. Denied means silent video. |
+| `RECORD_AUDIO` | Sound on a video, voice messages, and talking while you play. Optional. Denied means silent video and no talking. |
 
 ## Network endpoints
 

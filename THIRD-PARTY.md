@@ -31,3 +31,7 @@ These are not bundled. See `PRIVACY-DATA-FLOW.md` for what is sent.
 - Google Firebase Cloud Messaging, only when the build contains FCM ids.
 - OpenFreeMap, `https://tiles.openfreemap.org`, when the map is on screen and the square is not cached. Schema by OpenMapTiles, data by OpenStreetMap contributors (ODbL). The map shows this attribution.
 - Whatever `https` site is named in a link the sender chooses to preview.
+
+## Sounds
+
+The game sounds in `android/app/src/main/res/raw` were rendered with [earshot](https://github.com/Leonxlnx/earshot), mostly from its models of public-domain recordings, and the engine sound by our own code. No credit is required for them.

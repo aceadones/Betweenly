@@ -232,7 +232,19 @@ Heart Kart, Sky Hop, Snowball Fight, Tiny Tanks and Stack Tower use one WebSocke
 
 ### Hangout
 
-The Hangout (a shared 3D house) uses the same link, with the same encryption and the same view for the relay. Its packets hold your pet's position, pose, kind and the four things it wears. About 0.3 MB a minute, measured (sent and received, one phone). Nothing runs once you leave the page. The weather and time of day there are made up by the app; no location is used.
+The Hangout (a shared 3D house, rooftop and city) uses the same link, with the same encryption and the same view for the relay. Its packets hold your pet's position, pose, kind and the four things it wears, which place you are in and, in the city, where the car or motorbike is. About 0.3 MB a minute, measured (sent and received, one phone). Nothing runs once you leave the page. The weather and time of day there are made up by the app; no location is used, and the city is not a real one.
+
+### Voice while playing
+
+In the Hangout and in two-player arcade games there is a microphone button. It is off until you tap it, and Android asks for permission the first time.
+
+- **What is sent:** your voice, while the button is on and you speak. Silence is not sent. Measured with both phones talking half the time: about 0.7 MB a minute in total (sent and received, one phone).
+- **Encryption:** the same sealed packets on the same live link as the game. The relay passes them on, cannot hear them and stores none. It can see from the number and size of packets that someone is probably talking.
+- **Nothing is recorded.** Sound is played and dropped. The microphone closes when you turn it off, leave, or the app goes to the background.
+
+### Game invites
+
+An invite is a normal encrypted chat message. Tapping Ready sends one small encrypted `inv` message (which game, ready) with an empty wake ping; taking your own invite back sends one without a wake ping. The open invite is kept on the phone, sealed, and disappears after ten minutes.
 
 ### Comments and reactions in games
 

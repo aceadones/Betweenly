@@ -42,6 +42,7 @@ object ChatInbound {
                     if (!ChatStore.insertIncoming(context, json)) return
                     val stored = ChatStore.normalizeId(json.optString("id"))
                     if (stored != null) ChatController.noteDelivered(context, stored)
+                    if (com.nextlayer.betweenly.ui.inviteKind(json) == "inv") GameInvite.received(context, json.optString("inv"), json.optLong("ts"))
                     if (json.optString("t") == "att") {
                         val id = ChatStore.normalizeId(json.optString("id"))
                         if (id != null) {

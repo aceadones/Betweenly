@@ -27,6 +27,7 @@ import javax.net.ssl.SSLSocketFactory
  * DATA-FLOW: about 15 small packets a second (position and moves in the game), each sealed on this phone with a key
  * only the two of you have, to the relay, which hands them straight to the partner's phone and stores nothing. The
  * relay sees that two connections share a random-looking room, when, and from which IP addresses.
+ * When somebody turns their mic on, [Voice] sends its sealed packets the same way.
  * Nothing runs once the screen closes or the app goes to the background.
  */
 object ArcadeLink {
@@ -41,13 +42,24 @@ object ArcadeLink {
     @Volatile private var socket: Socket? = null
     @Volatile private var heard = 0L
     @Volatile private var room = ""
+    private var ticket = 0
+    private var app: Context? = null
+    /** Packets are numbered when they are sealed, so sealing and sending is one step for the game and the voice. */
+    private val wire = Any()
+    private var pipe: OutputStream? = null
 
-    /** Starts a fresh meeting for one game. */
+    /** The game or the Hangout the link is open for. */
+    @Volatile var kind = -1
+        private set
+
+    /** Starts a fresh meeting for one game. Returns the number to [close] it with. */
     @Synchronized
-    fun open(context: Context, kind: Int, scope: CoroutineScope) {
-        close()
+    fun open(context: Context, kind: Int, scope: CoroutineScope): Int {
+        this.kind = kind
+        end()
         flow.value = State.Connecting
         val app = context.applicationContext
+        this.app = app
         job = scope.launch(Dispatchers.IO) {
             val session = Store.session(app)
             room = if (session == null) "" else ArcadeCore.meet(session, kind).joinToString("") { "%02x".format(it) }
@@ -58,11 +70,17 @@ object ArcadeLink {
             }
             run()
         }
+        return ++ticket
     }
 
     /** The app went to the background: hang up, but remember the game so [resume] can go on with it. */
     @Synchronized
     fun pause() {
+        Voice.away()
+        hang()
+    }
+
+    private fun hang() {
         job?.cancel()
         job = null
         drop()
@@ -74,15 +92,36 @@ object ArcadeLink {
         job = scope.launch(Dispatchers.IO) { run() }
     }
 
+    /** Ends a meeting. A screen that closes late cannot end the next one's. */
     @Synchronized
-    fun close() {
-        pause()
+    fun close(number: Int) {
+        if (number == ticket) end()
+    }
+
+    private fun end() {
+        Voice.linkClosed()
+        hang()
         room = ""
         flow.value = State.Off
         ArcadeCore.stop()
     }
 
+    /** Seals one small voice packet and sends it, if my partner is there. */
+    fun say(data: ByteArray) {
+        if (flow.value != State.Playing) return
+        try {
+            synchronized(wire) {
+                val out = pipe ?: return
+                val b = ArcadeCore.say(data)
+                if (b.isNotEmpty()) write(out, 2, b)
+            }
+        } catch (_: IOException) {
+            // The reader notices the broken connection and calls again.
+        }
+    }
+
     private fun drop() {
+        synchronized(wire) { pipe = null }
         val s = socket
         socket = null
         // Closing an encrypted socket writes to the network, so never on the screen's thread.
@@ -115,34 +154,38 @@ object ArcadeLink {
     private suspend fun talk(s: Socket) = kotlinx.coroutines.coroutineScope {
         val out = s.getOutputStream()
         val input = DataInputStream(s.getInputStream().buffered())
-        val lock = Any()
-        write(out, lock, 2, ArcadeCore.hello())
+        write(out, 2, ArcadeCore.hello())
+        synchronized(wire) { pipe = out }
         if (flow.value != State.Away) flow.value = State.Waiting
         heard = 0L
         val sender = launch {
             while (isActive) {
                 delay(SEND_MS)
                 if (flow.value == State.Playing && System.nanoTime() / 1_000_000 - heard > QUIET_MS) flow.value = State.Away
-                val b = ArcadeCore.send()
                 // While the other phone is away a slow beat is enough.
-                if (b.isNotEmpty()) write(out, lock, 2, b)
+                synchronized(wire) {
+                    val b = ArcadeCore.send()
+                    if (b.isNotEmpty()) write(out, 2, b)
+                }
                 if (flow.value == State.Away || flow.value == State.Waiting) delay(400)
             }
         }
         try {
             while (isActive) {
-                val msg = read(input, out, lock) ?: break
+                val msg = read(input, out) ?: break
                 if (msg.size == 1 && msg[0].toInt() == 2) {
+                    Voice.gone()
                     if (flow.value == State.Playing) flow.value = State.Away
                     continue
                 }
                 val got = ArcadeCore.receive(msg)
-                if (got == 2) write(out, lock, 2, ArcadeCore.hello())
+                if (got == 2) write(out, 2, ArcadeCore.hello())
                 // Only what my partner's phone really sealed counts as a sign of life.
                 if (got > 0) {
                     heard = System.nanoTime() / 1_000_000
                     flow.value = State.Playing
                 }
+                if (got == 3) app?.let { Voice.heard(it, ArcadeCore.heard()) }
             }
         } finally {
             sender.cancel()
@@ -192,7 +235,7 @@ object ArcadeLink {
         throw IOException("http $code")
     }
 
-    private fun write(out: OutputStream, lock: Any, op: Int, data: ByteArray) {
+    private fun write(out: OutputStream, op: Int, data: ByteArray) {
         if (data.size > 125) return
         val frame = ByteArray(6 + data.size)
         frame[0] = (0x80 or op).toByte()
@@ -200,16 +243,16 @@ object ArcadeLink {
         val mask = ByteArray(4).also { java.util.concurrent.ThreadLocalRandom.current().nextBytes(it) }
         mask.copyInto(frame, 2)
         for (i in data.indices) frame[6 + i] = (data[i].toInt() xor mask[i and 3].toInt()).toByte()
-        synchronized(lock) { out.write(frame); out.flush() }
+        synchronized(wire) { out.write(frame); out.flush() }
     }
 
     /** The next binary message, or null when the other end hung up. */
-    private fun read(input: DataInputStream, out: OutputStream, lock: Any): ByteArray? {
+    private fun read(input: DataInputStream, out: OutputStream): ByteArray? {
         while (true) {
             val a = try {
                 input.readUnsignedByte()
             } catch (_: java.net.SocketTimeoutException) {
-                write(out, lock, 9, ByteArray(0))
+                write(out, 9, ByteArray(0))
                 continue
             }
             val b = input.readUnsignedByte()
@@ -221,7 +264,7 @@ object ArcadeLink {
             when (a and 15) {
                 2 -> return data
                 8 -> return null
-                9 -> write(out, lock, 10, data)
+                9 -> write(out, 10, data)
             }
         }
     }

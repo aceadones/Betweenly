@@ -11,7 +11,7 @@ pub const POOL: [f32; 4] = [3.0, 11.0, -8.0, 2.0];
 pub const POOL_Y: f32 = 0.08;
 pub const SWING_TOP: f32 = 5.3;
 pub const SWING_LEN: f32 = 4.55;
-pub const SWINGS: [V3; 2] = [v(8.4, SWING_TOP, 14.6), v(11.0, SWING_TOP, 14.6)];
+const SWINGS: [V3; 2] = [v(8.4, SWING_TOP, 14.6), v(11.0, SWING_TOP, 14.6)];
 
 const WHITE: Col = rgb(0xF4EFEA);
 const WOOD: Col = rgb(0xB98A62);
@@ -42,6 +42,17 @@ pub struct World {
     pub solid: Mesh,
     pub glass: Mesh,
     pub water: Mesh,
+    /// 0 = the house by the sea, 1 = the rooftop, 2 = the city down on the street.
+    pub place: u8,
+    pub swings: [V3; 2],
+    pub lamps: [[f32; 4]; 3],
+    /// How far you can walk: x0, x1, z0, z1.
+    pub edge: [f32; 4],
+    pub start: V3,
+    /// The highway's middle line, its points `gap` apart, and the street lamps. Only the city has them.
+    pub path: Vec<V3>,
+    pub gap: f32,
+    pub posts: Vec<V3>,
 }
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -62,23 +73,30 @@ pub fn ground(x: f32, z: f32) -> f32 {
     soft + hills - shore * 2.6
 }
 impl World {
-    fn wall(&mut self, a: V3, b: V3, col: Col) {
+    pub(super) fn wall(&mut self, a: V3, b: V3, col: Col) {
         self.solid.cube(&Tf::ID, a, b, col);
         self.blocks.push(Block { a, b, glass: false });
     }
-    fn pane(&mut self, a: V3, b: V3) {
+    pub(super) fn pane(&mut self, a: V3, b: V3) {
         self.glass.cube(&Tf::ID, a, b, rgb(0xCFE6EE));
         self.blocks.push(Block { a, b, glass: true });
     }
-    fn part(&mut self, a: V3, b: V3, col: Col) {
+    pub(super) fn part(&mut self, a: V3, b: V3, col: Col) {
         self.solid.cube(&Tf::ID, a, b, col);
     }
-    fn seat(&mut self, p: V3, yaw: f32, lean: f32) {
+    pub(super) fn seat(&mut self, p: V3, yaw: f32, lean: f32) {
         self.seats.push(Seat { p, yaw, rest: Rest::Chair, lean });
     }
 
-    pub fn build() -> World {
-        let mut w = World { solid: Mesh::new(), glass: Mesh::new(), water: Mesh::new(), ..Default::default() };
+    pub fn build(place: u8) -> World {
+        if place == 1 {
+            return World::roof();
+        }
+        if place == 2 {
+            return World::city_drive();
+        }
+        let mut w = World { solid: Mesh::new(), glass: Mesh::new(), water: Mesh::new(), edge: [-21.5, 21.8, -14.3, 23.0], start: v(1.6, DECK, 4.6), swings: SWINGS, ..Default::default() };
+        w.lamps = [[-9.0, 3.0, -1.5, -3.9], [-10.0, 6.3, -2.0, -4.9], [-0.5, 3.1, -2.0, 3.0]];
         w.land();
         w.deck();
         w.house();
@@ -221,7 +239,7 @@ impl World {
     }
 
     /// Water lies as a grid, so the waves have something to move.
-    fn sheet(&mut self, x0: f32, x1: f32, z0: f32, z1: f32, y: f32, step: f32, col: Col, alpha: f32) {
+    pub(super) fn sheet(&mut self, x0: f32, x1: f32, z0: f32, z1: f32, y: f32, step: f32, col: Col, alpha: f32) {
         let (nx, nz) = (((x1 - x0) / step).round() as usize, ((z1 - z0) / step).round() as usize);
         for i in 0..nx {
             for j in 0..nz {

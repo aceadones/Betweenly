@@ -11,8 +11,11 @@ struct Stage {
     game: Option<Arcade>,
     live: Option<Live>,
     kind: u8,
+    voice: Vec<u8>,
 }
-static STAGE: Mutex<Stage> = Mutex::new(Stage { game: None, live: None, kind: 0 });
+/// The first byte of a voice packet. Game packets begin with the game's number, which is far below this.
+const VOICE: u8 = 0x56;
+static STAGE: Mutex<Stage> = Mutex::new(Stage { game: None, live: None, kind: 0, voice: Vec::new() });
 fn stage() -> MutexGuard<'static, Stage> {
     STAGE.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -71,9 +74,9 @@ pub extern "system" fn Java_com_nextlayer_betweenly_ArcadeCore_practice<'l>(_e: 
 
 /// Opens the Hangout with my own pet, dressed as it is now. It works alone, and the partner appears when they come in.
 #[no_mangle]
-pub extern "system" fn Java_com_nextlayer_betweenly_ArcadeCore_hangout<'l>(env: JNIEnv<'l>, _c: JClass<'l>, look: JIntArray<'l>) {
+pub extern "system" fn Java_com_nextlayer_betweenly_ArcadeCore_hangout<'l>(env: JNIEnv<'l>, _c: JClass<'l>, look: JIntArray<'l>, place: jint) {
     let (looks, _) = looks(&env, &look);
-    let g = Arcade::hangout(looks[0]);
+    let g = Arcade::hangout(looks[0], place.clamp(0, 2) as u8);
     let mut s = stage();
     s.kind = crate::arcade::HOME;
     s.game = Some(g);
@@ -105,7 +108,7 @@ pub extern "system" fn Java_com_nextlayer_betweenly_ArcadeCore_hello<'l>(mut env
     let b = stage().live.as_ref().and_then(|l| l.hello().ok()).unwrap_or_default();
     bytes(&mut env, &b)
 }
-/// Takes one packet. 0: not from my partner. 1: a genuine game packet. 2: the partner has just appeared, so say hello back.
+/// Takes one packet. 0: not from my partner. 1: a genuine game packet. 2: the partner has just appeared, so say hello back. 3: voice, waiting in [heard].
 #[no_mangle]
 pub extern "system" fn Java_com_nextlayer_betweenly_ArcadeCore_receive<'l>(env: JNIEnv<'l>, _c: JClass<'l>, data: JByteArray<'l>) -> jint {
     let raw = env.convert_byte_array(&data).unwrap_or_default();
@@ -121,10 +124,30 @@ pub extern "system" fn Java_com_nextlayer_betweenly_ArcadeCore_receive<'l>(env: 
         return 2;
     }
     let Some(m) = msg else { return 0 };
+    if m.first() == Some(&VOICE) {
+        s.voice = m;
+        return 3;
+    }
     if let Some(g) = s.game.as_mut() {
         g.unpack(&m);
     }
     1
+}
+/// The voice packet that [receive] has just opened.
+#[no_mangle]
+pub extern "system" fn Java_com_nextlayer_betweenly_ArcadeCore_heard<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>) -> JByteArray<'l> {
+    let b = core::mem::take(&mut stage().voice);
+    bytes(&mut env, &b)
+}
+/// Seals a voice packet. Empty until the partner is there, or when it is no voice packet.
+#[no_mangle]
+pub extern "system" fn Java_com_nextlayer_betweenly_ArcadeCore_say<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, data: JByteArray<'l>) -> JByteArray<'l> {
+    let raw = env.convert_byte_array(&data).unwrap_or_default();
+    let b = match stage().live.as_mut() {
+        Some(l) if l.ready() && raw.first() == Some(&VOICE) => l.seal(&raw).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    bytes(&mut env, &b)
 }
 /// My own state, sealed and ready to send. Empty until the partner is there.
 #[no_mangle]

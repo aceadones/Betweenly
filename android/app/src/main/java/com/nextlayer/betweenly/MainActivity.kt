@@ -261,10 +261,12 @@ private fun Root(startOpen: String?) {
         App.guardScreen(context, if (risky) screenName else null)
     }
 
+    var gameNow by remember { mutableStateOf(false) }
     fun openFeature(target: Screen) {
         fromGames = false
         screenName = target.name
-        tabName = Tab.Activity.name
+        // An accepted invite starts the game together at once, and leads back to where I was.
+        if (GameInvite.take()) gameNow = target in ARCADE.values else tabName = Tab.Activity.name
     }
 
     val event = activity.routeEvent.intValue
@@ -325,10 +327,14 @@ private fun Root(startOpen: String?) {
 
     val gameScreens = setOf(Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DrawGuess) + ARCADE.values
     val backFromGame = { screenName = if (fromGames) Screen.Games.name else Screen.Main.name }
+    // A game opened at an arcade machine in the Hangout leads back there.
+    var fromHangout by remember { mutableStateOf(false) }
+    LaunchedEffect(screenName) { if (screenName.toScreen() !in ARCADE.values) { fromHangout = false; gameNow = false } }
     val leave = screen != Screen.Main && screen != Screen.Onboarding && screen != Screen.Pair
     BackHandler(enabled = leave) {
         screenName = when {
             screen == Screen.Privacy -> privacyFrom
+            fromHangout && screen in ARCADE.values -> Screen.Hangout.name
             fromGames && screen in gameScreens -> Screen.Games.name
             else -> Screen.Main.name
         }
@@ -396,9 +402,24 @@ private fun Root(startOpen: String?) {
             Screen.Hangman -> com.nextlayer.betweenly.ui.HangmanScreen(onBack = backFromGame)
             Screen.WordDuel -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = backFromGame)
             Screen.DrawGuess -> com.nextlayer.betweenly.ui.DrawGuessScreen(onBack = backFromGame)
-            Screen.Kart, Screen.Hop, Screen.Snow, Screen.Tanks, Screen.Tower ->
-                com.nextlayer.betweenly.ui.ArcadeScreen(ARCADE.entries.first { it.value == current }.key, onBack = backFromGame)
-            Screen.Hangout -> com.nextlayer.betweenly.ui.HangoutScreen(onBack = { screenName = Screen.Main.name })
+            Screen.Kart, Screen.Hop, Screen.Snow, Screen.Tanks, Screen.Tower -> androidx.compose.runtime.key(gameNow) {
+                com.nextlayer.betweenly.ui.ArcadeScreen(ARCADE.entries.first { it.value == current }.key, now = gameNow, onBack = {
+                    if (fromHangout) {
+                        Voice.keep()
+                        fromHangout = false
+                        gameNow = false
+                        screenName = Screen.Hangout.name
+                    } else backFromGame()
+                })
+            }
+            Screen.Hangout -> com.nextlayer.betweenly.ui.HangoutScreen(
+                onBack = { screenName = Screen.Main.name },
+                onPlay = { id, together ->
+                    fromHangout = true
+                    gameNow = together
+                    screenName = ARCADE.getValue(id).name
+                },
+            )
             Screen.Touch -> com.nextlayer.betweenly.ui.TouchScreen(onBack = { screenName = Screen.Main.name })
             Screen.Letters -> com.nextlayer.betweenly.ui.LettersScreen(onBack = { screenName = Screen.Main.name })
             Screen.Settings -> ProfileScreen(
@@ -438,6 +459,7 @@ private fun Root(startOpen: String?) {
     if (screen == Screen.Main && showPet) {
         com.nextlayer.betweenly.ui.PetOverlay(onOpen = { screenName = Screen.Pet.name })
     }
+    if (screen !in setOf(Screen.Onboarding, Screen.Pair, Screen.Privacy, Screen.Camera)) com.nextlayer.betweenly.ui.InviteOverlay()
     val recapWeek by LoveRecap.show.collectAsState()
     if (recapWeek < 0 && screen == Screen.Main) com.nextlayer.betweenly.ui.PetGrowthCelebration()
     if (recapWeek >= 0 && screen != Screen.Pair) {

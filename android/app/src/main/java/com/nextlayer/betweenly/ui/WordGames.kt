@@ -234,9 +234,10 @@ fun WordDuelScreen(onBack: () -> Unit) {
 
     val needWord = restarting || round == null || over || (mine == null && !iStarted)
     GameShell("duel", stringResource(R.string.duel_title), onBack, onSettings = { sheet = true }) {
-        Column(Modifier.fillMaxSize()) {
+        val canType = needWord || myTurn
+        TwoParts({ m ->
             Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 4.dp),
+                m.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -304,8 +305,8 @@ fun WordDuelScreen(onBack: () -> Unit) {
                 }
                 Box(Modifier.height(4.dp))
             }
-            val canType = needWord || myTurn
-            if (canType) {
+        }, if (!canType) null else { m ->
+            Box(m) {
                 WordKeyboard(
                     scored = myGuesses.map { it to wordScore(it, theirWord) }.takeIf { playing && !needWord }.orEmpty(),
                     enabled = true,
@@ -314,7 +315,7 @@ fun WordDuelScreen(onBack: () -> Unit) {
                     onEnter = { if (needWord) setWord() else guess() },
                 )
             }
-        }
+        })
     }
     if (sheet) {
         GameOptionsSheet(

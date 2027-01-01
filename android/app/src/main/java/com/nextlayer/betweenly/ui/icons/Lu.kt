@@ -476,6 +476,30 @@ object Lu {
             "M18 12c0 1.7-.7 3.2-1.8 4.2",
         )
     }
+    val MicOff: ImageVector by lazy {
+        icon(
+            "M12 19v3",
+            "M15 9.34V5a3 3 0 0 0-5.68-1.33",
+            "M16.95 16.95A7 7 0 0 1 5 12v-2",
+            "M18.89 13.23A7 7 0 0 0 19 12v-2",
+            "m2 2 20 20",
+            "M9 9v3a3 3 0 0 0 5.12 2.12",
+        )
+    }
+    val Car: ImageVector by lazy {
+        icon("M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2", circle(7f, 17f, 2f), "M9 17h6", circle(17f, 17f, 2f))
+    }
+    val Megaphone: ImageVector by lazy { icon("m3 11 18-5v12L3 14v-3z", "M11.6 16.8a3 3 0 1 1-5.8-1.6") }
+    val LogOut: ImageVector by lazy { icon("m16 17 5-5-5-5", "M21 12H9", "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4") }
+    val Building: ImageVector by lazy {
+        icon(
+            "M10 12h4",
+            "M10 8h4",
+            "M14 21v-3a2 2 0 0 0-4 0v3",
+            "M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2",
+            "M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16",
+        )
+    }
     val Mic: ImageVector by lazy {
         icon(
             "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z",

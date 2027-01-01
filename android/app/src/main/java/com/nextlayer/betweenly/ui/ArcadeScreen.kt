@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -123,32 +124,35 @@ internal fun GameArt(id: String, modifier: Modifier = Modifier) {
 
 /**
  * One arcade game: the start page, then the live game. The game itself runs and draws in the Rust core.
+ * [now] goes straight into a game together, when both asked for it in the Hangout.
  * DATA-FLOW: practice sends nothing. Playing together opens [ArcadeLink] while this screen is in front.
  */
 @Composable
-fun ArcadeScreen(id: String, onBack: () -> Unit) {
+fun ArcadeScreen(id: String, now: Boolean = false, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val kind = ArcadeCore.IDS.indexOf(id).coerceAtLeast(0)
     // 0 = start page, 1 = practice, 2 = together
-    var mode by remember { mutableIntStateOf(0) }
+    var mode by remember { mutableIntStateOf(if (now) 2 else 0) }
+    val ticket = remember { IntArray(1) }
     var level by remember { mutableIntStateOf(1) }
     var invited by remember { mutableStateOf(false) }
     val her = remember { Store.partnerName(context).ifBlank { context.getString(R.string.partner_default) } }
 
-    DisposableEffect(Unit) { onDispose { ArcadeLink.close() } }
+    DisposableEffect(Unit) {
+        if (now) ticket[0] = ArcadeLink.open(context, kind, scope)
+        onDispose { ArcadeLink.close(ticket[0]) }
+    }
     if (mode == 0) {
         GameShell(id, stringResource(arcadeTitle(id)), onBack) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+            val intro: @Composable () -> Unit = {
                 val icon = rememberDrawableId("ic_game_$id")
-                if (icon != 0) Image(painterResource(icon), null, Modifier.size(210.dp))
+                if (icon != 0) Image(painterResource(icon), null, Modifier.size(if (isWide()) 130.dp else 210.dp))
                 Text(stringResource(arcadeHow(id)), color = GameInk, fontSize = 16.sp, lineHeight = 22.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 420.dp))
+            }
+            val menu: @Composable () -> Unit = {
                 GameButton(stringResource(R.string.arc_together, her), {
-                    ArcadeLink.open(context, kind, scope)
+                    ticket[0] = ArcadeLink.open(context, kind, scope)
                     mode = 2
                 }, Modifier.fillMaxWidth(), height = 62.dp, fontSize = 20.sp)
                 GameButton(
@@ -171,13 +175,32 @@ fun ArcadeScreen(id: String, onBack: () -> Unit) {
                         }
                     }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(stringResource(R.string.sound_title), color = GameInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    SoundButton()
+                }
                 GameLeaderboard(listOf(id))
+            }
+            if (isWide()) Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(0.8f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) { intro() }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) { menu() }
+            } else Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                intro()
+                menu()
             }
         }
     } else {
         ArcadePlay(id, together = mode == 2, her = her) {
-            if (mode == 2) ArcadeLink.close() else ArcadeCore.stop()
-            mode = 0
+            if (now) {
+                onBack()
+            } else {
+                if (mode == 2) ArcadeLink.close(ticket[0]) else ArcadeCore.stop()
+                mode = 0
+            }
         }
     }
 }
@@ -208,6 +231,9 @@ private fun ArcadePlay(id: String, together: Boolean, her: String, onLeave: () -
     val hud = remember { Hud() }
     val surface = remember { arrayOfNulls<ArcadeSurface>(1) }
     val social = rememberGameSocial(id)
+    val sounds = rememberSounds(com.nextlayer.betweenly.Sounds::arcade)
+    val wide = isWide()
+    WideBars(wide)
     val density = LocalDensity.current
     var dock by remember { mutableIntStateOf(0) }
     // The size the keyboard is going to, so the game's picture is resized once and not on every step of the slide.
@@ -251,11 +277,21 @@ private fun ArcadePlay(id: String, together: Boolean, her: String, onLeave: () -
             hud.ask = h[9] > 0f
             hud.round = h[11].toInt()
             val fx = h[8].toInt()
+            if (fx != 0 && hud.phase != 3) sounds[0]?.game(id, fx)
             when {
                 fx and 8 != 0 -> view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 fx and 5 != 0 -> view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             }
         }
+    }
+    LaunchedEffect(hud.phase, hud.count, hud.on) {
+        val s = sounds[0] ?: return@LaunchedEffect
+        s.bed(R.raw.b_play, if (hud.on && hud.phase in 1..2 && !s.ownMusic) 0.25f else 0f)
+        if (hud.on && hud.phase == 1 && hud.count > 0) s.play(R.raw.s_pop, 0.7f)
+        if (hud.phase == 2) s.play(R.raw.s_good, 0.45f)
+    }
+    LaunchedEffect(hud.result, hud.round) {
+        if (hud.result != 0) sounds[0]?.play(when (hud.result) { 1 -> R.raw.s_win; 2 -> R.raw.s_lose; else -> R.raw.s_good }, 0.6f)
     }
     // One finished round together counts once, on each phone by itself.
     LaunchedEffect(hud.result, hud.round) {
@@ -280,9 +316,13 @@ private fun ArcadePlay(id: String, together: Boolean, her: String, onLeave: () -
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GameIconButton(Lu.ArrowLeft, stringResource(R.string.back), onLeave)
-                if (hud.on) ScorePill(id, hud.mine, hud.theirs, if (together) her else stringResource(R.string.arc_computer), hud.b, Modifier.weight(1f))
+                if (hud.on) ScorePill(id, hud.mine, hud.theirs, if (together) her else stringResource(R.string.arc_computer), hud.b, if (wide) Modifier.width(if (id == "kart") 290.dp else 236.dp) else Modifier.weight(1f))
+                // Lying down, the middle stays free: the far end of the field is there.
+                if (wide) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                if (wide && together && hud.on && !social.open) GameSocialBar(id, social, Modifier.width(220.dp))
+                if (together) VoiceButton(her, link)
             }
-            if (together && hud.on && !social.open) GameSocialBar(id, social, Modifier.padding(top = 2.dp))
+            if (!wide && together && hud.on && !social.open) GameSocialBar(id, social, Modifier.padding(top = 2.dp))
             if (together) GameCommentToast(id, social, Modifier.padding(top = 6.dp))
         }
         if (!social.open) when {
@@ -313,7 +353,7 @@ private fun ArcadePlay(id: String, together: Boolean, her: String, onLeave: () -
             hud.phase == 0 -> Notice(stringResource(R.string.arc_waiting, her), stringResource(R.string.arc_waiting_round), R.string.arc_leave, onLeave)
             hud.phase == 1 && hud.count > 0 -> Text(
                 "${hud.count}",
-                Modifier.align(Alignment.Center).padding(bottom = 120.dp),
+                Modifier.align(Alignment.Center).padding(bottom = if (wide) 30.dp else 120.dp),
                 color = Color.White, fontSize = 110.sp, fontWeight = FontWeight.ExtraBold,
                 style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0xCC3B0F22), Offset(0f, 8f), 18f)),
             )
@@ -389,9 +429,12 @@ private fun ArcadePads(id: String, item: Int, enabled: Boolean) {
             else -> R.string.arc_btn_throw
         },
     )
+    val wide = isWide()
+    // Lying down, the buttons sit lower, where the thumbs are.
+    val low = if (wide) 26.dp else 56.dp
     DisposableEffect(Unit) { onDispose { ArcadeCore.input(0f, 0f, 0) } }
     Box(
-        Modifier.fillMaxSize().pointerInput(id) {
+        Modifier.fillMaxSize().pointerInput(id, wide) {
             val reach = 62.dp.toPx()
             var stick: PointerId? = null
             val held = HashMap<PointerId, Int>()
@@ -404,7 +447,7 @@ private fun ArcadePads(id: String, item: Int, enabled: Boolean) {
                             when {
                                 id == "tower" -> held[c.id] = ArcadeCore.STICK_BUTTON_A
                                 x < 0.55f && stick == null -> { stick = c.id; base = c.position; knob = Offset.Zero }
-                                id == "kart" && size.height - c.position.y > 158.dp.toPx() -> held[c.id] = ArcadeCore.STICK_BUTTON_B
+                                id == "kart" && size.height - c.position.y > (low + 102.dp).toPx() -> held[c.id] = ArcadeCore.STICK_BUTTON_B
                                 else -> held[c.id] = ArcadeCore.STICK_BUTTON_A
                             }
                         } else if (!c.pressed) {
@@ -427,7 +470,7 @@ private fun ArcadePads(id: String, item: Int, enabled: Boolean) {
     ) {
         if (!enabled) return@Box
         Canvas(Modifier.fillMaxSize()) {
-            val b = base ?: Offset(96.dp.toPx(), size.height - 128.dp.toPx())
+            val b = base ?: Offset(96.dp.toPx(), size.height - (low + 72.dp).toPx())
             if (id != "tower") {
                 drawCircle(Color(0x33FFFFFF), 62.dp.toPx(), b)
                 drawCircle(Color(0x66FFFFFF), 62.dp.toPx(), b, style = Stroke(2.dp.toPx()))
@@ -435,12 +478,12 @@ private fun ArcadePads(id: String, item: Int, enabled: Boolean) {
             }
         }
         val mine = id != "tower" || item == 1
-        if (mine) PadButton(label, down and 1 != 0, CandyCrimson, if (id == "tower") Modifier.align(Alignment.BottomCenter).padding(bottom = 56.dp).size(128.dp) else Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 56.dp).size(104.dp))
+        if (mine) PadButton(label, down and 1 != 0, CandyCrimson, if (id == "tower") Modifier.align(if (wide) Alignment.BottomEnd else Alignment.BottomCenter).padding(bottom = low, end = if (wide) 40.dp else 0.dp).size(128.dp) else Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = low).size(104.dp))
         if (id == "kart" && item != 0) {
-            PadButton(stringResource(if (item == 1) R.string.arc_btn_boost else R.string.arc_btn_heart), down and 2 != 0, CandyYellow, Modifier.align(Alignment.BottomEnd).padding(end = 40.dp, bottom = 176.dp).size(80.dp))
+            PadButton(stringResource(if (item == 1) R.string.arc_btn_boost else R.string.arc_btn_heart), down and 2 != 0, CandyYellow, Modifier.align(Alignment.BottomEnd).padding(end = 40.dp, bottom = low + 120.dp).size(80.dp))
         }
         if (id == "snow" || id == "tanks") {
-            Row(Modifier.align(Alignment.BottomEnd).padding(end = 44.dp, bottom = 34.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.align(Alignment.BottomEnd).padding(end = 44.dp, bottom = low - 22.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 repeat(if (id == "snow") 3 else 4) { Box(Modifier.size(11.dp).clip(CircleShape).background(if (it < item) Color.White else Color(0x44FFFFFF))) }
             }
         }
@@ -448,9 +491,9 @@ private fun ArcadePads(id: String, item: Int, enabled: Boolean) {
 }
 
 @Composable
-internal fun PadButton(label: String, pressed: Boolean, candy: Candy, modifier: Modifier) {
+internal fun PadButton(label: String, pressed: Boolean, candy: Candy, modifier: Modifier, small: Boolean = false) {
     CandySurface(candy, modifier, radius = 64.dp, depth = 8.dp, pressed = pressed) {
-        Text(label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+        Text(label, color = Color.White, fontSize = if (small) 13.sp else 17.sp, lineHeight = if (small) 15.sp else 20.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
     }
 }
 

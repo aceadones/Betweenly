@@ -253,7 +253,8 @@ impl Game for SnowGame {
         let s = if self.me == 0 { 1.0 } else { -1.0 };
         let fov = 0.72f32;
         let far = (W + 1.4) / (aspect * (fov * 0.5).tan());
-        let far = far.clamp(24.0, 46.0);
+        // Lying down, the phone is wide enough at once, and the length of the field decides.
+        let far = far.clamp(34.0, 46.0);
         (v(0.0, far * 0.86, s * far * 0.50), v(0.0, 0.0, s * 1.2), fov)
     }
     fn look(&self) -> Look {

@@ -647,7 +647,7 @@ private fun DgIntro(onStart: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
     ) {
-        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_game_dg), null, Modifier.size(240.dp))
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_game_dg), null, Modifier.size(if (isWide()) 120.dp else 240.dp))
         Text(stringResource(R.string.dg_empty), color = GameInk, fontSize = 18.sp, lineHeight = 25.sp, textAlign = TextAlign.Center)
         GameButton(stringResource(R.string.dg_start), onStart, Modifier.fillMaxWidth(), height = 62.dp, fontSize = 20.sp)
     }
@@ -670,7 +670,7 @@ private fun DgPicker(choices: List<String>, onPick: (String) -> Unit, onMore: ()
                 candy,
                 Modifier
                     .fillMaxWidth()
-                    .height(68.dp)
+                    .height(if (isWide()) 52.dp else 68.dp)
                     .clickable(interactionSource = interaction, indication = null) { onPick(w) },
                 radius = 18.dp,
                 depth = 6.dp,
@@ -721,23 +721,17 @@ private fun DgRoundView(
         else -> stringResource(R.string.dg_drawing_now, her)
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val side = minOf(maxWidth - 32.dp, maxHeight * (if (iDraw) 0.52f else 0.42f)).coerceAtLeast(160.dp)
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        val wide = isWide()
+        val side = if (wide) minOf(maxHeight - 12.dp, maxWidth * 0.5f) else minOf(maxWidth - 32.dp, maxHeight * (if (iDraw) 0.52f else 0.42f)).coerceAtLeast(160.dp)
+        val head: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 val tone = if (over) (if (solved) BannerTone.Win else BannerTone.Lose) else if (iDraw) BannerTone.Mine else BannerTone.Wait
                 // The word to draw, big, only for the drawer.
                 if (iDraw && !over) GameBanner(round.word.uppercase(), tone, Modifier.weight(1f), sub = status) else GameBanner(status, tone, Modifier.weight(1f))
                 if (endAt > 0L && !over) DgTimerPill(nowMs, endAt)
             }
-            if (iDraw) {
-                DgDrawerBoard(round, side, over, onSave)
-            } else {
-                DgGuesserBoard(round, side)
-            }
+        }
+        val rest: @Composable () -> Unit = {
             // The word as slots: the guesser types into them, the drawer just sees the shape.
             var typed by remember(round.id, guesses.size) { mutableStateOf("") }
             if (!iDraw || over) DgSlots(
@@ -769,6 +763,34 @@ private fun DgRoundView(
                     modifier = Modifier.ldGlass(RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
+        }
+        if (wide) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                val beside: @Composable (@Composable () -> Unit) -> Unit = { tools ->
+                    Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        head()
+                        tools()
+                        rest()
+                    }
+                }
+                if (iDraw) {
+                    DgDrawerBoard(round, side, over, onSave, beside)
+                } else {
+                    DgGuesserBoard(round, side)
+                    beside { }
+                }
+            }
+        } else Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            head()
+            if (iDraw) DgDrawerBoard(round, side, over, onSave) { tools -> tools() } else DgGuesserBoard(round, side)
+            rest()
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -840,7 +862,7 @@ private fun DgGuesserBoard(round: DgRound, side: Dp) {
 }
 
 @Composable
-private fun DgDrawerBoard(round: DgRound, side: Dp, over: Boolean, onSave: (String) -> Unit) {
+private fun DgDrawerBoard(round: DgRound, side: Dp, over: Boolean, onSave: (String) -> Unit, place: @Composable (@Composable () -> Unit) -> Unit) {
     val strokes = remember(round.id) { mutableStateListOf<DgStroke>().also { it.addAll(DgCodec.decode(round.s)) } }
     var live by remember { mutableStateOf<DgStroke?>(null) }
     var color by rememberSaveable { mutableIntStateOf(0) }
@@ -889,8 +911,8 @@ private fun DgDrawerBoard(round: DgRound, side: Dp, over: Boolean, onSave: (Stri
             )
         }
     }
-    if (canDraw) {
-        DgTools(
+    place {
+        if (canDraw) DgTools(
             color = color,
             onColor = { color = it },
             brush = brush,

@@ -17,18 +17,22 @@ object ArcadeCore {
     external fun practice(kind: Int, seed: Int, level: Float)
     /** The Hangout's number in the core. It is a place, not a game, so it is not in [IDS]. */
     const val HANGOUT = 5
-    /** Opens the Hangout with my pet, see [petPicture] for the numbers. */
-    external fun hangout(look: IntArray)
-    /** 1 look around by a, b. 2 was my partner tapped at a, b (-1..1)? 3 hug. 4 next sky. 5 wave. 6 sky number a. 7 stand at a, b (tests). */
+    /** Opens the Hangout with my pet, see [petPicture] for the numbers. Place 0 is the house by the sea, 1 the rooftop. */
+    external fun hangout(look: IntArray, place: Int)
+    /** 1 look around by a, b. 2 was my partner tapped at a, b (-1..1)? 3 hug. 4 next sky. 5 wave. 6 sky number a. 7 stand at a, b (tests). 10 go to place a. 11 ask to play game a together, or stop asking with -1. */
     external fun ask(op: Int, a: Float, b: Float): Int
 
     /** 16-byte room id worked out from the pair's key, or empty. */
     external fun meet(session: ByteArray, kind: Int): ByteArray
     external fun hello(): ByteArray
-    /** 0 = not from my partner, 1 = a game packet, 2 = the partner has just appeared: answer with [hello]. */
+    /** 0 = not from my partner, 1 = a game packet, 2 = the partner has just appeared: answer with [hello], 3 = voice: take it with [heard]. */
     external fun receive(data: ByteArray): Int
     /** My sealed state, or empty until the partner is there. */
     external fun send(): ByteArray
+    /** Seals a voice packet, see [Voice]. Empty until the partner is there. */
+    external fun say(data: ByteArray): ByteArray
+    /** The voice packet [receive] has just opened. */
+    external fun heard(): ByteArray
     external fun input(x: Float, y: Float, buttons: Int)
     external fun again()
     /** phase, countdown, mine, theirs, a, b, c, result, vibration, partner wants another, seconds, round. */

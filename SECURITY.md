@@ -29,7 +29,7 @@ A curious relay operator, a person who learns the relay URL, and a passive netwo
 - The safety number catches a substituted handshake only if both people compare it. The app unpairs if they say the numbers differ. Skipping the comparison trusts the relay to have forwarded the real SPAKE2 messages.
 - The code has about 40 bits. SPAKE2 is built so a recorded handshake does not let someone test code guesses offline, and learning the code later still does not reveal the session key from the transcript alone. A guess has to be a live join. The relay allows three joins, then burns the rendezvous. A live attacker who guesses the code before it expires can pair as the partner.
 - Routine location, drawings, wallpaper, playlist JSON, unsends, and music JSON other than an invite do not wake the other phone. They wait in the mailbox.
-- During a live arcade game or Hangout the relay sees that two connections share one room, their IP addresses, timing and packet sizes. The room id is derived from the session key and stays the same for each game until you pair again.
+- During a live arcade game or Hangout the relay sees that two connections share one room, their IP addresses, timing and packet sizes. With a microphone on, size and timing also suggest when someone speaks. The room id is derived from the session key and stays the same for each game until you pair again.
 - Turning location sharing off does not delete the last point from the partner’s phone.
 - Notification mode Off still posts a local notice. The words are generic. The lock screen uses a second, generic public version.
 - Link previews reveal the sender’s IP to the website. Map tiles reveal the viewed squares and the IP to the OpenFreeMap tile server. Update metadata and the APK are public.

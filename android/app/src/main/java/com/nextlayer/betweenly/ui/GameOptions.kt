@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -192,53 +194,64 @@ internal fun GameOptionsSheet(game: String, inProgress: Boolean, onStart: () -> 
     var dabN by remember { mutableIntStateOf(GameOptions.dabSize(context)) }
     var c4P by remember { mutableIntStateOf(GameOptions.c4Preset(context)) }
     var ask by remember { mutableStateOf(false) }
+    val wide = isWide()
+    val choices: @Composable () -> Unit = {
+        when (game) {
+            "xo" -> {
+                Text(stringResource(R.string.game_board_size), color = GameInkMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (n in 3..6) OptionChip("$n×$n", xoN == n, { xoN = n; GameOptions.set(context, "xo_n", n) }, Modifier.weight(1f))
+                }
+                Text(stringResource(R.string.game_win_len, GameRules.xoWinLen(xoN)), color = GameInkMuted, fontSize = 12.sp)
+            }
+            "dab" -> {
+                Text(stringResource(R.string.game_boxes_hint), color = GameInkMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                for (rowN in listOf(3..5, 6..8)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (n in rowN) OptionChip("$n×$n", dabN == n, { dabN = n; GameOptions.set(context, "dab_n", n) }, Modifier.weight(1f))
+                    }
+                }
+            }
+            "c4" -> {
+                Text(stringResource(R.string.game_board_c4), color = GameInkMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (i in 0..2) {
+                        OptionChip("${GameOptions.C4_COLS[i]}×${GameOptions.C4_ROWS[i]}", c4P == i, { c4P = i; GameOptions.set(context, "c4_p", i) }, Modifier.weight(1f))
+                    }
+                }
+            }
+            else -> Text(stringResource(R.string.game_no_options), color = GameInkMuted, fontSize = 13.sp)
+        }
+        GameButton(
+            stringResource(R.string.game_start),
+            { if (inProgress) ask = true else onStart() },
+            Modifier.fillMaxWidth(),
+            candy = CandyCrimson,
+            height = 60.dp,
+            fontSize = 20.sp,
+        )
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // Lying down there is room for the scores and the choices next to each other.
+        sheetMaxWidth = if (wide) 780.dp else androidx.compose.material3.BottomSheetDefaults.SheetMaxWidth,
         containerColor = Color(0xFF2A0A18),
         contentColor = Color.White,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 18.dp).navigationBarsPadding(),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 18.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(stringResource(gameTitleRes(game)), color = GameInk, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-            GameLeaderboard(listOf(game))
-            when (game) {
-                "xo" -> {
-                    Text(stringResource(R.string.game_board_size), color = GameInkMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (n in 3..6) OptionChip("$n×$n", xoN == n, { xoN = n; GameOptions.set(context, "xo_n", n) }, Modifier.weight(1f))
-                    }
-                    Text(stringResource(R.string.game_win_len, GameRules.xoWinLen(xoN)), color = GameInkMuted, fontSize = 12.sp)
-                }
-                "dab" -> {
-                    Text(stringResource(R.string.game_boxes_hint), color = GameInkMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    for (rowN in listOf(3..5, 6..8)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (n in rowN) OptionChip("$n×$n", dabN == n, { dabN = n; GameOptions.set(context, "dab_n", n) }, Modifier.weight(1f))
-                        }
-                    }
-                }
-                "c4" -> {
-                    Text(stringResource(R.string.game_board_c4), color = GameInkMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (i in 0..2) {
-                            OptionChip("${GameOptions.C4_COLS[i]}×${GameOptions.C4_ROWS[i]}", c4P == i, { c4P = i; GameOptions.set(context, "c4_p", i) }, Modifier.weight(1f))
-                        }
-                    }
-                }
-                else -> Text(stringResource(R.string.game_no_options), color = GameInkMuted, fontSize = 13.sp)
+            if (wide) Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { GameLeaderboard(listOf(game)) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { choices() }
+            } else {
+                GameLeaderboard(listOf(game))
+                choices()
             }
-            GameButton(
-                stringResource(R.string.game_start),
-                { if (inProgress) ask = true else onStart() },
-                Modifier.fillMaxWidth(),
-                candy = CandyCrimson,
-                height = 60.dp,
-                fontSize = 20.sp,
-            )
         }
     }
     if (ask) {

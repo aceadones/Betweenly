@@ -958,6 +958,7 @@ object Store {
             editor.commit()
             if (!keepHistory) {
                 GameChat.wipe(app)
+                GameInvite.done(app)
                 GameStats.wipe(app)
                 // Chat database, encrypted attachments, wallpaper file, and the open-file cache.
                 ChatStore.wipe(app)

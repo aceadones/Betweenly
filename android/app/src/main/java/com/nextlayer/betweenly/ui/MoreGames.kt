@@ -190,21 +190,11 @@ fun ConnectFourScreen(onBack: () -> Unit) {
                 val id = gameId
                 AppScope.scope.launch { Shared.put(context, "c4", id, d, wake = true) }
             }
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    DiscKey(RedDisc, if (myMark == "R") stringResource(R.string.you) else her, Modifier.weight(1f), active = turn == "R" && !over)
-                    DiscKey(YellowDisc, if (myMark == "Y") stringResource(R.string.you) else her, Modifier.weight(1f), active = turn == "Y" && !over)
-                }
-                GameBanner(status, tone)
+            BoardPage(cols / rows.toFloat(), board = { m ->
                 val cd = stringResource(R.string.c4_board_cd)
                 val wins = win?.toSet() ?: emptySet()
                 Canvas(
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(cols / rows.toFloat())
+                    m
                         .semantics { contentDescription = cd }
                         .clip(RoundedCornerShape(22.dp))
                         .background(Color(0xFF6B1F42))
@@ -232,11 +222,17 @@ fun ConnectFourScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+            }, top = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    DiscKey(RedDisc, if (myMark == "R") stringResource(R.string.you) else her, Modifier.weight(1f), active = turn == "R" && !over)
+                    DiscKey(YellowDisc, if (myMark == "Y") stringResource(R.string.you) else her, Modifier.weight(1f), active = turn == "Y" && !over)
+                }
+                GameBanner(status, tone)
+            }, bottom = {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     GameButton(stringResource(R.string.game_new_game), { sheet = true }, Modifier.fillMaxWidth(0.7f), candy = if (over) CandyCrimson else CandyWine)
                 }
-                Spacer(Modifier.height(12.dp))
-            }
+            })
         }
     }
     if (sheet) {
@@ -436,7 +432,7 @@ fun HangmanScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             ) {
                 // With the keyboard up the bear steps aside, so the word and the button always fit.
-                if (!rememberKeyboardUp()) HangPicture(0, win = false, modifier = Modifier.fillMaxWidth().height(230.dp))
+                if (!rememberKeyboardUp()) HangPicture(0, win = false, modifier = Modifier.fillMaxWidth().height(if (isWide()) 110.dp else 230.dp))
                 Text(
                     stringResource(R.string.hang_empty),
                     textAlign = TextAlign.Center,
@@ -499,13 +495,8 @@ fun HangmanScreen(onBack: () -> Unit) {
             else -> stringResource(R.string.hang_you_pick, her)
         }
         Box(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                GameBanner(status, tone, sub = sub)
-                Box(Modifier.fillMaxWidth().height(286.dp)) {
+            val picture: @Composable (Modifier) -> Unit = { m ->
+                Box(m) {
                     HangPicture(wrong, win = solved, modifier = Modifier.fillMaxSize())
                     if (!over) {
                         Text(
@@ -515,6 +506,8 @@ fun HangmanScreen(onBack: () -> Unit) {
                         )
                     }
                 }
+            }
+            val word2: @Composable () -> Unit = {
                 Text(
                     if (iSet) stringResource(R.string.hang_your_word_label) else stringResource(R.string.hang_their_word_label),
                     color = GameInkMuted,
@@ -530,6 +523,23 @@ fun HangmanScreen(onBack: () -> Unit) {
                 }
                 // While a round is on, a new one starts from the cog, so the letters are the only thing to press.
                 if (over) GameButton(stringResource(R.string.hang_again), { typing = true }, Modifier.fillMaxWidth(), height = 60.dp, fontSize = 20.sp)
+            }
+            if (isWide()) {
+                Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    picture(Modifier.weight(0.75f).fillMaxHeight())
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        GameBanner(status, tone, sub = sub)
+                        word2()
+                    }
+                }
+            } else Column(
+                Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                GameBanner(status, tone, sub = sub)
+                picture(Modifier.fillMaxWidth().height(286.dp))
+                word2()
                 Box(Modifier.height(12.dp))
             }
             if (party) PartyBurst(Modifier.fillMaxSize(), seed = gameId.hashCode())

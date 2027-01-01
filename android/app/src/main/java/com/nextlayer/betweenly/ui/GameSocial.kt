@@ -190,7 +190,7 @@ internal fun GameSocialBar(key: String, state: GameSocialState, modifier: Modifi
         BackHandler { state.open = false }
         GameComments(key, lines.filter { !it.note }, modifier) { state.open = false }
     } else {
-        Row(modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row((if (isWide()) modifier else modifier.fillMaxWidth()).padding(start = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
                 GameIconButton(Lu.MessageCircle, stringResource(R.string.game_comment_open), { state.open = true }, size = 48.dp, candy = CandyCrimson)
                 if (unread) Box(Modifier.align(Alignment.TopEnd).size(14.dp).background(Color.White, CircleShape).padding(2.dp).background(Color(0xFFFFC857), CircleShape))

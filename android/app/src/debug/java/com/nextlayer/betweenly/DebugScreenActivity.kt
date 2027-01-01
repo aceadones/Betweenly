@@ -1,9 +1,12 @@
 package com.nextlayer.betweenly
 
 import android.os.Bundle
+import com.nextlayer.betweenly.ui.forCore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -31,16 +34,38 @@ class DebugScreenActivity : ComponentActivity() {
                         if (intent.hasExtra("skin")) PetStore.chooseSkin(this, intent.getIntExtra("skin", 0))
                         androidx.compose.runtime.LaunchedEffect(Unit) {
                             while (ArcadeCore.ask(0, 0f, 0f) < 0) kotlinx.coroutines.delay(50)
+                            if (intent.hasExtra("place")) ArcadeCore.ask(10, intent.getIntExtra("place", 0).toFloat(), 0f)
                             ArcadeCore.ask(6, intent.getIntExtra("sky", 0).toFloat(), 0f)
                             if (intent.hasExtra("x")) ArcadeCore.ask(if (intent.getBooleanExtra("up", false)) 8 else 7, intent.getFloatExtra("x", 0f), intent.getFloatExtra("z", 0f))
+                            if (intent.hasExtra("carx")) ArcadeCore.ask(22, intent.getFloatExtra("carx", 0f), intent.getFloatExtra("carz", 0f))
+                            if (intent.hasExtra("seat")) ArcadeCore.ask(18, 0f, 0f)
                             if (intent.hasExtra("wind")) ArcadeCore.ask(9, intent.getFloatExtra("wind", 0f), intent.getFloatExtra("rain", 0f))
                             ArcadeCore.ask(1, intent.getFloatExtra("yaw", 0f), intent.getFloatExtra("pitch", 0f))
+                            if (intent.hasExtra("fire")) repeat(3) { ArcadeCore.ask(12, 0f, 0f); kotlinx.coroutines.delay(500) }
                             while (true) {
                                 runCatching { Inbox.process(this@DebugScreenActivity) }
                                 kotlinx.coroutines.delay(1_000)
                             }
                         }
-                        com.nextlayer.betweenly.ui.HangoutScreen(onBack = { finish() })
+                        // --ez voice true: a made-up voice instead of the microphone. The other phone logs how loud it hears it.
+                        if (intent.hasExtra("voice")) {
+                            var n = 0
+                            Voice.fake = { b -> for (i in b.indices) { b[i] = if (n / 16_000 % 4 < 2) (kotlin.math.sin(n * 0.12) * 9_000 * (0.6 + 0.4 * kotlin.math.sin(n * 0.0016))).toInt().toShort() else 20; n++ } }
+                        }
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            while (true) {
+                                kotlinx.coroutines.delay(500)
+                                if (Voice.theirs.value > 0 || Voice.on.value) android.util.Log.i("DebugVoice", "mine=${Voice.on.value} theirs=${Voice.theirs.value} level=${Voice.level}")
+                            }
+                        }
+                        var game by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Pair<String, Boolean>?>(null) }
+                        val g = game
+                        // --ez clean true: only the picture, without buttons.
+                        if (intent.hasExtra("clean")) {
+                            androidx.compose.runtime.remember { ArcadeCore.hangout(PetStore.look(this).forCore(com.nextlayer.betweenly.ui.PetStage.ADULT, false), intent.getIntExtra("place", 0)) }
+                            androidx.compose.ui.viewinterop.AndroidView(factory = { com.nextlayer.betweenly.ui.ArcadeSurface(it, 3) })
+                        } else if (g == null) com.nextlayer.betweenly.ui.HangoutScreen(onBack = { finish() }, onPlay = { id, now -> game = id to now })
+                        else com.nextlayer.betweenly.ui.ArcadeScreen(g.first, now = g.second, onBack = { Voice.keep(); game = null })
                     }
                     "arcade" -> {
                         androidx.compose.runtime.remember {

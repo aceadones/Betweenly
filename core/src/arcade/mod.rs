@@ -11,6 +11,8 @@ mod draw;
 pub mod gl;
 #[cfg(target_os = "android")]
 pub mod pet_gl;
+pub mod city;
+pub mod drive;
 pub mod home;
 #[cfg(target_os = "android")]
 mod home_gl;
@@ -25,6 +27,7 @@ mod tower;
 pub mod pet;
 pub mod soft;
 mod wire;
+mod roof;
 mod world;
 
 pub use draw::{Draw, Vtx};
@@ -103,7 +106,7 @@ fn make(kind: u8, me: usize, seed: u32) -> Box<dyn Game> {
         1 => Box::new(hop::HopGame::new(me, seed)),
         2 => Box::new(snow::SnowGame::new(me, seed)),
         3 => Box::new(tanks::TankGame::new(me, seed)),
-        HOME => Box::new(home::Home::new(pet::Look::default())),
+        HOME => Box::new(home::Home::at(pet::Look::default(), 0)),
         _ => Box::new(tower::TowerGame::new(me, seed)),
     }
 }
@@ -165,9 +168,11 @@ impl Arcade {
         self.game.camera(aspect).2
     }
     /// The Hangout with my own pet in it, as it is dressed now.
-    pub fn hangout(look: pet::Look) -> Arcade {
-        let mut a = Arcade::new(HOME, 0, 0, false, 0.0);
-        a.game = Box::new(home::Home::new(look));
+    pub fn hangout(look: pet::Look, place: u8) -> Arcade {
+        // Any small game to begin with, so the place is not built twice.
+        let mut a = Arcade::new(0, 0, 0, false, 0.0);
+        (a.kind, a.phase) = (HOME, Phase::Play);
+        a.game = Box::new(home::Home::at(look, place));
         a
     }
     fn round_seed(&self) -> u32 {

@@ -211,10 +211,17 @@ fun GameScreen(onBack: () -> Unit) {
                     AppScope.scope.launch { Shared.put(context, "xo", id, d, wake = true) }
                 }
             }
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            BoardPage(1f, board = { m ->
+                val boardCd = stringResource(R.string.xo_board_cd)
+                Box(
+                    m
+                        .semantics { contentDescription = boardCd }
+                        .gamePanel(RoundedCornerShape(24.dp))
+                        .padding(12.dp),
+                ) {
+                    Board(board, n, win, myTurn, onCell, Modifier.fillMaxSize())
+                }
+            }, top = {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     PlayerChip(
                         name = me,
@@ -236,22 +243,11 @@ fun GameScreen(onBack: () -> Unit) {
                     )
                 }
                 GameBanner(status, tone)
-                val boardCd = stringResource(R.string.xo_board_cd)
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .semantics { contentDescription = boardCd }
-                        .gamePanel(RoundedCornerShape(24.dp))
-                        .padding(12.dp),
-                ) {
-                    Board(board, n, win, myTurn, onCell, Modifier.fillMaxSize())
-                }
+            }, bottom = {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     GameButton(stringResource(R.string.game_new_game), { sheet = true }, Modifier.fillMaxWidth(0.7f), candy = if (over) CandyCrimson else CandyWine)
                 }
-                Spacer(Modifier.height(12.dp))
-            }
+            })
         }
     }
     if (sheet) {

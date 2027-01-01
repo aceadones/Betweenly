@@ -297,7 +297,7 @@ impl Game for TankGame {
     fn camera(&self, aspect: f32) -> (V3, V3, f32) {
         let s = if self.me == 0 { 1.0 } else { -1.0 };
         let fov = 0.62f32;
-        let far = ((GW as f32 * S * 0.5 + 0.8) / (aspect * (fov * 0.5).tan())).clamp(44.0, 90.0);
+        let far = ((GW as f32 * S * 0.5 + 0.8) / (aspect * (fov * 0.5).tan())).clamp(55.0, 90.0);
         (v(0.0, far * 0.94, s * far * 0.32), v(0.0, 0.0, s * 1.4), fov)
     }
     fn look(&self) -> Look {
