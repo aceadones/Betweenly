@@ -1,5 +1,7 @@
 package com.nextlayer.betweenly.ui
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.spring
@@ -262,45 +264,78 @@ private val HANG_MAX = GameRules.HANG_MAX
 
 private class HangPending(val id: String?, val word: String, val guessed: String, val ts: Long)
 
-/** The gallows picture for [stage] misses (0 to 6), or [win]. The bundled illustration when it is in the app, else the old drawn one. It pops when a stage is added. */
+private val BalloonAt = listOf(0.26f to 0.27f, 0.74f to 0.27f, 0.42f to 0.15f, 0.58f to 0.15f, 0.36f to 0.36f, 0.64f to 0.36f)
+
+/**
+ * One bear on a swing under six heart balloons. Every wrong letter pops one and the bear sinks a little; with
+ * none left it lands softly on the ground. Solving the word lets it float up. Moves only when something happened.
+ */
 @Composable
 private fun HangPicture(wrong: Int, win: Boolean, modifier: Modifier = Modifier) {
-    val stage = wrong.coerceIn(0, 6)
-    val res = rememberDrawableId(if (win) "hang_win" else "hang_$stage")
-    val pop = remember { androidx.compose.animation.core.Animatable(1f) }
-    LaunchedEffect(stage, win) {
-        if (Motion.enabled && (stage > 0 || win)) {
-            pop.snapTo(0.8f)
-            pop.animateTo(1f, spring(dampingRatio = 0.3f, stiffness = 260f))
-        } else {
-            pop.snapTo(1f)
+    val left = (HANG_MAX - wrong).coerceIn(0, HANG_MAX)
+    val drop by animateFloatAsState(
+        if (win) -0.05f else if (left == 0) 0.17f else wrong * 0.017f,
+        if (left == 0) spring(dampingRatio = 0.45f, stiffness = 120f) else spring(dampingRatio = 0.4f, stiffness = 90f),
+        label = "bearDrop",
+    )
+    val sway = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(wrong, win) {
+        if (Motion.enabled) {
+            sway.snapTo(if (win) 5f else 7f)
+            sway.animateTo(0f, spring(dampingRatio = 0.16f, stiffness = 60f))
         }
     }
-    Box(modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }, contentAlignment = Alignment.Center) {
-        if (res != 0) {
-            androidx.compose.foundation.Image(
-                androidx.compose.ui.res.painterResource(res),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Canvas(Modifier.fillMaxHeight().aspectRatio(1f)) {
-                val ink = Color(0xFFD9C3CC)
-                val w = size.width
-                val sw = 5.dp.toPx()
-                drawLine(ink, Offset(w * 0.1f, w * 0.95f), Offset(w * 0.9f, w * 0.95f), sw, StrokeCap.Round)
-                drawLine(ink, Offset(w * 0.25f, w * 0.95f), Offset(w * 0.25f, w * 0.05f), sw, StrokeCap.Round)
-                drawLine(ink, Offset(w * 0.25f, w * 0.05f), Offset(w * 0.65f, w * 0.05f), sw, StrokeCap.Round)
-                drawLine(ink, Offset(w * 0.65f, w * 0.05f), Offset(w * 0.65f, w * 0.17f), sw, StrokeCap.Round)
-                val body = if (win) YellowDisc else RedDisc
-                val m = if (win) 6 else wrong
-                if (m >= 1) drawCircle(body, w * 0.07f, Offset(w * 0.65f, w * 0.24f), style = Stroke(sw))
-                if (m >= 2) drawLine(body, Offset(w * 0.65f, w * 0.31f), Offset(w * 0.65f, w * 0.55f), sw, StrokeCap.Round)
-                if (m >= 3) drawLine(body, Offset(w * 0.65f, w * 0.37f), Offset(w * 0.54f, w * 0.48f), sw, StrokeCap.Round)
-                if (m >= 4) drawLine(body, Offset(w * 0.65f, w * 0.37f), Offset(w * 0.76f, w * 0.48f), sw, StrokeCap.Round)
-                if (m >= 5) drawLine(body, Offset(w * 0.65f, w * 0.55f), Offset(w * 0.55f, w * 0.72f), sw, StrokeCap.Round)
-                if (m >= 6) drawLine(body, Offset(w * 0.65f, w * 0.55f), Offset(w * 0.75f, w * 0.72f), sw, StrokeCap.Round)
+    // The last balloon in the list pops first, so the bunch thins out from the bottom.
+    val alive = BalloonAt.indices.map { i ->
+        animateFloatAsState(if (i < left) 1f else 0f, Motion.tween(if (i < left) 260 else 200), label = "balloon")
+    }
+    BoxWithConstraints(modifier.clip(RoundedCornerShape(24.dp)).background(Brush.verticalGradient(listOf(Color(0xFF241036), Color(0xFF6B2148), Color(0xFFB8506A))))) {
+        val w = maxWidth
+        val h = maxHeight
+        val balloon = h * 0.27f
+        val bear = h * 0.44f
+        Canvas(Modifier.fillMaxSize()) {
+            for (i in 0 until 22) {
+                val x = ((i * 73) % 100) / 100f * size.width
+                val y = ((i * 41) % 60) / 100f * size.height
+                drawCircle(Color.White.copy(alpha = 0.25f + (i % 4) * 0.12f), (1f + i % 3 * 0.5f).dp.toPx(), Offset(x, y))
             }
+            drawOval(Color(0xFF3A0F20), Offset(-size.width * 0.15f, size.height * 0.9f), androidx.compose.ui.geometry.Size(size.width * 1.3f, size.height * 0.4f))
+            val shade = (0.35f + drop * 3f).coerceIn(0.1f, 0.9f)
+            drawOval(Color.Black.copy(alpha = shade * 0.5f), Offset(size.width / 2 - 46.dp.toPx() * shade, size.height * 0.94f), androidx.compose.ui.geometry.Size(92.dp.toPx() * shade, 9.dp.toPx()))
+        }
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                translationY = drop * size.height
+                rotationZ = sway.value
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.1f)
+            },
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val hold = Offset(size.width / 2, size.height * 0.52f)
+                BalloonAt.forEachIndexed { i, (x, y) ->
+                    val a = alive[i].value
+                    if (a > 0.02f) {
+                        val from = Offset(size.width / 2 + (x - 0.5f) * size.height * 1.05f, y * size.height + balloon.toPx() * 0.46f)
+                        drawLine(Color(0xFFE9B872).copy(alpha = a * 0.9f), from, hold, 1.5.dp.toPx(), StrokeCap.Round)
+                    }
+                }
+            }
+            BalloonAt.forEachIndexed { i, (x, y) ->
+                androidx.compose.foundation.Image(
+                    androidx.compose.ui.res.painterResource(R.drawable.hang_balloon), null,
+                    Modifier.offset(x = w / 2 + h * 1.05f * (x - 0.5f) - balloon / 2, y = h * y - balloon / 2).size(balloon).graphicsLayer {
+                        val a = alive[i].value
+                        // Popping: it swells and is gone.
+                        val s = if (i < left) a else 1f + (1f - a) * 0.5f
+                        scaleX = s; scaleY = s; alpha = a
+                    },
+                )
+            }
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(R.drawable.hang_bear), null,
+                Modifier.align(Alignment.TopCenter).offset(y = h * 0.37f).size(bear),
+            )
         }
     }
 }
@@ -396,10 +431,12 @@ fun HangmanScreen(onBack: () -> Unit) {
     GameShell("hang", stringResource(R.string.hang_title), onBack, onSettings = { sheet = true }) {
         if (word.isEmpty() || typing) {
             Column(
-                Modifier.fillMaxSize().padding(20.dp).imePadding(),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             ) {
+                // With the keyboard up the bear steps aside, so the word and the button always fit.
+                if (!rememberKeyboardUp()) HangPicture(0, win = false, modifier = Modifier.fillMaxWidth().height(230.dp))
                 Text(
                     stringResource(R.string.hang_empty),
                     textAlign = TextAlign.Center,
@@ -468,15 +505,14 @@ fun HangmanScreen(onBack: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 GameBanner(status, tone, sub = sub)
-                Box(
-                    Modifier.fillMaxWidth().height(230.dp).gamePanel(RoundedCornerShape(24.dp)).padding(8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    HangPicture(wrong, win = solved && !iSet, modifier = Modifier.fillMaxSize())
-                    Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        for (i in 1..HANG_MAX) {
-                            Box(Modifier.size(9.dp).background(if (i <= wrong) RedDisc else Color(0x44FFFFFF), androidx.compose.foundation.shape.CircleShape))
-                        }
+                Box(Modifier.fillMaxWidth().height(286.dp)) {
+                    HangPicture(wrong, win = solved, modifier = Modifier.fillMaxSize())
+                    if (!over) {
+                        Text(
+                            androidx.compose.ui.res.pluralStringResource(R.plurals.hang_left, HANG_MAX - wrong, HANG_MAX - wrong),
+                            Modifier.align(Alignment.TopStart).padding(12.dp).background(Color(0x99200A16), RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 6.dp),
+                            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
                 Text(
@@ -487,22 +523,13 @@ fun HangmanScreen(onBack: () -> Unit) {
                     letterSpacing = 2.sp,
                 )
                 HangWord(word, guessed, showAll = iSet || over, over = over, solved = solved)
-                Text(
-                    stringResource(R.string.hang_wrong, wrong, HANG_MAX),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = GameInkMuted,
-                )
                 if (iSet || over) TriedStrip(tried, word)
                 if (!iSet && !over) {
                     val marks = tried.associateWith { if (it in word) KEY_HIT else KEY_MISS }
                     GameKeyboard(marks, enabled = myGuessTurn, onKey = { guess(it) }, lockUsed = true, missRed = true)
                 }
-                GameButton(
-                    stringResource(if (over) R.string.hang_again else R.string.game_new_game),
-                    { sheet = true },
-                    Modifier.fillMaxWidth(0.7f),
-                    candy = if (over) CandyCrimson else CandyWine,
-                )
+                // While a round is on, a new one starts from the cog, so the letters are the only thing to press.
+                if (over) GameButton(stringResource(R.string.hang_again), { typing = true }, Modifier.fillMaxWidth(), height = 60.dp, fontSize = 20.sp)
                 Box(Modifier.height(12.dp))
             }
             if (party) PartyBurst(Modifier.fillMaxSize(), seed = gameId.hashCode())

@@ -53,11 +53,13 @@ object Msg {
         .put("live", live)
         .apply { if (sp >= 0) put("sp", sp) }
 
-    fun bat(bat: Int, chg: Boolean, ts: Long): JSONObject = JSONObject()
+    /** [locOff]: null when I am not sharing; otherwise whether this phone's own location switch is off. */
+    fun bat(bat: Int, chg: Boolean, ts: Long, locOff: Boolean? = null): JSONObject = JSONObject()
         .put("t", "bat")
         .put("bat", bat)
         .put("chg", chg)
         .put("ts", ts)
+        .apply { if (locOff != null) put("loff", locOff) }
 
     fun share(on: Boolean, ts: Long = System.currentTimeMillis()): JSONObject = JSONObject()
         .put("t", "share")
@@ -372,12 +374,14 @@ object Inbox {
         )
         SpeedGuard.onPartnerSpeed(context, json.optInt("sp", -1))
         Store.setPartnerSharing(context, true)
+        Store.setPartnerLocOff(context, false)
     }
 
     private fun applyBat(context: Context, json: JSONObject) {
         val prev = Store.partnerLoc(context)
         val now = System.currentTimeMillis()
         val bat = json.optInt("bat", prev?.bat ?: -1)
+        if (json.has("loff")) Store.setPartnerLocOff(context, json.optBoolean("loff", false))
         Store.setPartnerLoc(
             context,
             PartnerLoc(

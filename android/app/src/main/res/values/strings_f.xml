@@ -28,4 +28,14 @@
     <string name="xo_score_cd">%1$s has %2$d wins</string>
     <string name="xo_board_cd">X and O board</string>
     <string name="act_mood_empty">How do you feel? Tap to add</string>
+    <string name="act_see_all">See all</string>
+    <string name="act_hi_morning">Good morning, %1$s</string>
+    <string name="act_hi_day">Good afternoon, %1$s</string>
+    <string name="act_hi_evening">Good evening, %1$s</string>
+    <string name="act_hi_night">Still up, %1$s?</string>
+    <string name="act_you">you</string>
+    <string name="act_set_day">Add the day you met</string>
+    <plurals name="act_days_together"><item quantity="one">day together</item><item quantity="other">days together</item></plurals>
+    <plurals name="act_days_until"><item quantity="one">day until you meet</item><item quantity="other">days until you meet</item></plurals>
+    <string name="act_their_time">%1$s for %2$s</string>
 </resources>

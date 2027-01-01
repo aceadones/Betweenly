@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="game_settings">Game settings</string>
-    <string name="game_comments">Chat and reactions</string>
     <string name="game_close">Close</string>
     <string name="game_new_game">New game</string>
     <string name="game_start">Start game</string>
@@ -31,4 +30,29 @@
     <string name="duel_label_theirs">THEIR WORD</string>
     <string name="duel_hidden">Their word is secret</string>
     <string name="game_dg_title">Draw and Guess</string>
+    <string name="games_sec_pinned">Pinned</string>
+    <string name="games_sec_board">Board games</string>
+    <string name="games_sec_words">Words and drawing</string>
+    <string name="games_pin_hint">Tap the pin on a game to keep it up here.</string>
+    <string name="games_pin">Pin %1$s</string>
+    <string name="games_unpin">Unpin %1$s</string>
+    <string name="game_comment_open">Write a comment</string>
+    <string name="game_comment_hint">Comment…</string>
+    <string name="game_comment_empty">Say something while you play</string>
+    <string name="react_heart">Love</string>
+    <string name="react_kiss">Kiss</string>
+    <string name="react_laugh">Laughing</string>
+    <string name="react_scared">Scared</string>
+    <string name="react_cry">Crying</string>
+    <string name="react_steam">Angry</string>
+    <string name="react_cool">Cool</string>
+    <string name="react_shock">Shocked</string>
+    <string name="react_tease">Teasing</string>
+    <string name="react_think">Thinking</string>
+    <string name="react_sleepy">Sleepy</string>
+    <string name="react_party">Party</string>
+    <string name="react_dizzy">Dizzy</string>
+    <string name="react_cold">Freezing</string>
+    <string name="react_boom">Boom</string>
+    <string name="react_crown">Winner</string>
 </resources>

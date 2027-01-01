@@ -219,7 +219,10 @@ private fun ProfileContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val drawRev by DrawStore.changes.collectAsState()
-    val drawings = remember(drawRev) { DrawStore.list(context) }
+    // Read in the background: the drawing store can be busy decoding, and this page must not wait for it.
+    val drawings by androidx.compose.runtime.produceState(emptyList<com.nextlayer.betweenly.SavedDrawing>(), drawRev) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { DrawStore.list(context) }
+    }
     var name by rememberSaveable { mutableStateOf(Store.myName(context)) }
     var nameSaved by remember { mutableStateOf(Store.myName(context)) }
 
@@ -348,6 +351,18 @@ private fun SettingsContent(
     // Appearance
     val styleKeys = listOf("off", "blur", "glass")
     SettingsSection(stringResource(R.string.appearance_section), Modifier.appear(1)) {
+        SettingsRow(
+            title = stringResource(R.string.app_font),
+            icon = Lu.PenLine,
+            help = stringResource(R.string.app_font_help),
+        )
+        SettingsSegmented(
+            options = listOf(stringResource(R.string.app_font_modern), stringResource(R.string.app_font_letter)),
+            selectedIndex = if (LdFont.letter) 1 else 0,
+            onSelect = { Store.setAppFont(context, if (it == 1) "letter" else "modern") },
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+        SettingsDivider()
         SettingsRow(
             title = stringResource(R.string.surface_style),
             icon = Lu.Palette,

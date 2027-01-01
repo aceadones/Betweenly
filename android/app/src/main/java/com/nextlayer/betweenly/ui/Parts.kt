@@ -152,18 +152,7 @@ fun RoundAvatar(
     size: Dp,
     modifier: Modifier = Modifier,
 ) {
-    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(revision) {
-        bitmap = withContext(Dispatchers.IO) {
-            val bytes = load()
-            if (bytes == null || bytes.isEmpty()) {
-                null
-            } else {
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            }
-        }
-    }
-    val shown = bitmap
+    val shown = rememberFace(revision, load)
     if (shown != null && !shown.isRecycled) {
         Image(
             bitmap = shown.asImageBitmap(),
@@ -177,6 +166,24 @@ fun RoundAvatar(
     } else {
         BoxInitial(initialOf(name), size, modifier)
     }
+}
+
+/** A picture from the store, decoded once in the background and again only when its bytes change. */
+@Composable
+internal fun rememberFace(revision: Int, load: () -> ByteArray?): Bitmap? {
+    var face by remember { mutableStateOf<Bitmap?>(null) }
+    val stamp = remember { intArrayOf(0) }
+    LaunchedEffect(revision) {
+        val fresh = withContext(Dispatchers.IO) {
+            val bytes = load()
+            val sum = bytes?.contentHashCode() ?: 0
+            if (sum == stamp[0]) return@withContext null
+            stamp[0] = sum
+            (if (bytes == null || bytes.isEmpty()) null else try { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) } catch (_: Exception) { null }) to true
+        }
+        if (fresh != null) face = fresh.first
+    }
+    return face
 }
 
 @Composable

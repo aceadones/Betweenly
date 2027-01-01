@@ -91,7 +91,9 @@ private fun SavedDrawingsBody(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val drawRev by DrawStore.changes.collectAsState()
-    val drawings = remember(drawRev) { DrawStore.list(context) }
+    val drawings by androidx.compose.runtime.produceState(emptyList<com.nextlayer.betweenly.SavedDrawing>(), drawRev) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { DrawStore.list(context) }
+    }
     var viewingTs by remember { mutableStateOf(-1L) }
 
     if (viewingTs > 0L) {

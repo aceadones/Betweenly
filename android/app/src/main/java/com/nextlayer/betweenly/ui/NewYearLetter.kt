@@ -121,6 +121,7 @@ fun NewYearLetterGate() {
 /** The envelope, its opening, and then the letter with comments under it. */
 @Composable
 fun SpecialLetterView(letter: SharedItem, onClose: () -> Unit) {
+    val special = letter.isSpecialLetter()
     val context = LocalContext.current
     val partner = Store.partnerName(context).ifBlank { stringResource(R.string.partner_default) }
     val me = Store.myName(context).ifBlank { stringResource(R.string.you) }
@@ -137,10 +138,11 @@ fun SpecialLetterView(letter: SharedItem, onClose: () -> Unit) {
     ) {
         if (reading) {
             LetterPage(letter, from, me, partner, onClose)
-            SoftConfetti(Modifier.fillMaxSize(), seed = 27)
+            if (special) SoftConfetti(Modifier.fillMaxSize(), seed = 27)
         } else {
             Envelope(
                 from = from,
+                special = special,
                 opening = opening,
                 onOpen = {
                     opening = true
@@ -154,7 +156,7 @@ fun SpecialLetterView(letter: SharedItem, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Envelope(from: String, opening: Boolean, onOpen: () -> Unit, onOpened: () -> Unit, onLater: () -> Unit) {
+private fun Envelope(from: String, special: Boolean, opening: Boolean, onOpen: () -> Unit, onOpened: () -> Unit, onLater: () -> Unit) {
     val enter = remember { Animatable(0f) }
     val seal = remember { Animatable(0f) }
     val flap = remember { Animatable(0f) }
@@ -174,7 +176,7 @@ private fun Envelope(from: String, opening: Boolean, onOpen: () -> Unit, onOpene
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Image(
+        if (special) Image(
             painterResource(R.drawable.ny_2027),
             contentDescription = null,
             modifier = Modifier.widthIn(max = 230.dp).fillMaxWidth(0.62f).graphicsLayer {
@@ -223,7 +225,7 @@ private fun Envelope(from: String, opening: Boolean, onOpen: () -> Unit, onOpene
                         .border(1.dp, Gold.copy(alpha = 0.6f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    Image(painterResource(R.drawable.ny_2027), null, Modifier.padding(top = 18.dp).fillMaxWidth(0.5f))
+                    Image(painterResource(if (special) R.drawable.ny_2027 else R.drawable.ny_seal), null, Modifier.padding(top = 18.dp).fillMaxWidth(if (special) 0.5f else 0.2f))
                 }
             }
             Image(painterResource(R.drawable.ny_front), null, body)
@@ -235,7 +237,7 @@ private fun Envelope(from: String, opening: Boolean, onOpen: () -> Unit, onOpene
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                stringResource(R.string.ny_from, from),
+                stringResource(if (special) R.string.ny_from else R.string.letters_from, from),
                 style = TextStyle(fontFamily = FontFamily.Serif, fontSize = 23.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium),
                 color = Cream,
                 textAlign = TextAlign.Center,
@@ -298,6 +300,14 @@ private fun LetterPage(letter: SharedItem, from: String, me: String, partner: St
         // DATA-FLOW: the letter's id and the comment or small sticker picture, encrypted, to the partner via the relay.
         AppScope.scope.launch { Shared.put(context, "lcom", null, d, wake = true) }
     }
+    // When the keyboard opens, the comments stay in view just above it.
+    val keyboardUp = rememberKeyboardUp()
+    LaunchedEffect(keyboardUp) {
+        if (keyboardUp) {
+            kotlinx.coroutines.delay(260)
+            scroll.animateScrollTo(scroll.maxValue)
+        }
+    }
     LaunchedEffect(comments.size) {
         if (sent) {
             scroll.animateScrollTo(scroll.maxValue)
@@ -321,9 +331,9 @@ private fun LetterPage(letter: SharedItem, from: String, me: String, partner: St
                     .border(1.dp, Brush.verticalGradient(listOf(Gold.copy(alpha = 0.75f), Gold.copy(alpha = 0.2f))), RoundedCornerShape(22.dp))
                     .padding(horizontal = 24.dp, vertical = 28.dp),
             ) {
-                Image(painterResource(R.drawable.ny_2027), null, Modifier.align(Alignment.CenterHorizontally).fillMaxWidth(0.62f))
+                Image(painterResource(if (letter.isSpecialLetter()) R.drawable.ny_2027 else R.drawable.ny_seal), null, Modifier.align(Alignment.CenterHorizontally).fillMaxWidth(if (letter.isSpecialLetter()) 0.62f else 0.2f))
                 Text(
-                    letter.d.optString("title").ifBlank { stringResource(R.string.ny_default_title) },
+                    letter.d.optString("title").ifBlank { stringResource(if (letter.isSpecialLetter()) R.string.ny_default_title else R.string.letters_untitled) },
                     Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 20.dp).appear(1),
                     style = TextStyle(fontFamily = FontFamily.Serif, fontSize = 28.sp, lineHeight = 35.sp, fontWeight = FontWeight.SemiBold),
                     color = Gold,
@@ -403,5 +413,25 @@ private fun LetterPage(letter: SharedItem, from: String, me: String, partner: St
             ) { LuIcon(Lu.Send, contentDescription = stringResource(R.string.ny_comment_send), tint = if (ready) Color.White else CreamSoft, size = 20.dp) }
         }
         if (stickers) StickerSheet(onPick = { stickers = false; post("", it) }, onClose = { stickers = false })
+    }
+}
+
+/** A small sealed or opened envelope for the list of letters: the same picture as the big one. */
+@Composable
+fun MiniEnvelope(sealed: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.aspectRatio(1080f / 794f), contentAlignment = Alignment.Center) {
+        val fill = Modifier.fillMaxSize()
+        Image(painterResource(R.drawable.ny_back), null, fill)
+        if (!sealed) {
+            Box(
+                Modifier.align(Alignment.TopCenter).fillMaxSize(0.8f).graphicsLayer { translationY = -size.height * 0.12f }
+                    .clip(RoundedCornerShape(5.dp)).background(Cream).border(1.dp, Gold, RoundedCornerShape(5.dp)),
+            )
+        }
+        Image(painterResource(R.drawable.ny_front), null, fill)
+        if (sealed) {
+            Image(painterResource(R.drawable.ny_flap), null, fill)
+            Image(painterResource(R.drawable.ny_seal), null, Modifier.fillMaxSize(0.36f))
+        }
     }
 }

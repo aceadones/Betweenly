@@ -223,10 +223,19 @@ private enum class Screen {
     Hangman,
     WordDuel,
     DrawGuess,
+    Kart,
+    Hop,
+    Snow,
+    Tanks,
+    Tower,
+    Hangout,
     Letters,
     Touch,
     Settings,
 }
+
+/** The arcade games by their short id. */
+private val ARCADE = mapOf("kart" to Screen.Kart, "hop" to Screen.Hop, "snow" to Screen.Snow, "tanks" to Screen.Tanks, "tower" to Screen.Tower)
 
 private enum class Tab { Activity, Chat, Reels, Moments, Location, Profile }
 
@@ -248,7 +257,7 @@ private fun Root(startOpen: String?) {
         App.suspectScreen = null
     }
     LaunchedEffect(screenName) {
-        val risky = screenName in setOf(Screen.Game.name, Screen.DotsBoxes.name, Screen.ConnectFour.name, Screen.Hangman.name, Screen.WordDuel.name, Screen.DrawGuess.name)
+        val risky = screenName in setOf(Screen.Game.name, Screen.DotsBoxes.name, Screen.ConnectFour.name, Screen.Hangman.name, Screen.WordDuel.name, Screen.DrawGuess.name) || screenName.toScreen() in ARCADE.values || screenName == Screen.Hangout.name
         App.guardScreen(context, if (risky) screenName else null)
     }
 
@@ -289,6 +298,8 @@ private fun Root(startOpen: String?) {
             // Daily Word was removed. An old notice for it opens the Games page.
             "wd" -> openFeature(Screen.Games)
             "dg" -> openFeature(Screen.DrawGuess)
+            "kart", "hop", "snow", "tanks", "tower" -> openFeature(ARCADE.getValue(activity.route.orEmpty()))
+            "hangout" -> openFeature(Screen.Hangout)
             "letters" -> openFeature(Screen.Letters)
             "countdown" -> openFeature(Screen.Countdown)
             "touch" -> openFeature(Screen.Touch)
@@ -312,7 +323,7 @@ private fun Root(startOpen: String?) {
         active = screen != Screen.Onboarding && screen != Screen.Pair && screen != Screen.Privacy,
     )
 
-    val gameScreens = setOf(Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DrawGuess)
+    val gameScreens = setOf(Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DrawGuess) + ARCADE.values
     val backFromGame = { screenName = if (fromGames) Screen.Games.name else Screen.Main.name }
     val leave = screen != Screen.Main && screen != Screen.Onboarding && screen != Screen.Pair
     BackHandler(enabled = leave) {
@@ -385,6 +396,9 @@ private fun Root(startOpen: String?) {
             Screen.Hangman -> com.nextlayer.betweenly.ui.HangmanScreen(onBack = backFromGame)
             Screen.WordDuel -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = backFromGame)
             Screen.DrawGuess -> com.nextlayer.betweenly.ui.DrawGuessScreen(onBack = backFromGame)
+            Screen.Kart, Screen.Hop, Screen.Snow, Screen.Tanks, Screen.Tower ->
+                com.nextlayer.betweenly.ui.ArcadeScreen(ARCADE.entries.first { it.value == current }.key, onBack = backFromGame)
+            Screen.Hangout -> com.nextlayer.betweenly.ui.HangoutScreen(onBack = { screenName = Screen.Main.name })
             Screen.Touch -> com.nextlayer.betweenly.ui.TouchScreen(onBack = { screenName = Screen.Main.name })
             Screen.Letters -> com.nextlayer.betweenly.ui.LettersScreen(onBack = { screenName = Screen.Main.name })
             Screen.Settings -> ProfileScreen(
@@ -403,7 +417,6 @@ private fun Root(startOpen: String?) {
             Screen.Main -> MainShell(
                 tab = tab,
                 onTab = { tabName = it.name },
-                onTrack = { screenName = Screen.Track.name },
                 onCamera = { screenName = Screen.Camera.name },
                 onOpenDrawing = { screenName = Screen.Drawing.name },
                 onOpenPet = { screenName = Screen.Pet.name },
@@ -454,7 +467,6 @@ private fun Root(startOpen: String?) {
 private fun MainShell(
     tab: Tab,
     onTab: (Tab) -> Unit,
-    onTrack: () -> Unit,
     onCamera: () -> Unit,
     onOpenDrawing: () -> Unit,
     onOpenPet: () -> Unit,
@@ -530,17 +542,15 @@ private fun MainShell(
     ) { padding ->
         AnimatedContent(
             targetState = tab,
-            modifier = Modifier
-                .padding(padding)
-                .consumeWindowInsets(padding)
-                .fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
             transitionSpec = {
                 val dir = if (targetState.ordinal >= initialState.ordinal) tabSlide else -tabSlide
                 if (targetState == Tab.Chat) Motion.chatOpen(tabSlide) else Motion.tabTransition(dir)
             },
             label = "tab",
         ) { current ->
-            Box(Modifier.fillMaxSize()) {
+            // The Location map runs edge to edge under the bars. Every other tab stays between them.
+            Box(if (current == Tab.Location) Modifier.fillMaxSize() else Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
                 when (current) {
                     Tab.Activity -> ActivityScreen(
                         onOpenDrawing = onOpenDrawing,
@@ -558,7 +568,7 @@ private fun MainShell(
                         reels = true,
                     )
                     Tab.Moments -> com.nextlayer.betweenly.ui.FrameScreen(onBack = { onTab(Tab.Activity) })
-                    Tab.Location -> HomeScreen(onTrack = onTrack)
+                    Tab.Location -> HomeScreen(insets = padding)
                     Tab.Profile -> ProfileScreen(
                         onPrivacy = onPrivacy,
                         onUnpaired = onUnpaired,
@@ -693,7 +703,7 @@ private fun startRoute(context: android.content.Context, open: String?): Start {
     val tab = when (open) {
         "chat" -> Tab.Chat
         "reels" -> if (Store.reelsTab(context)) Tab.Reels else Tab.Chat
-        "activity", "draw", "pet", "xo", "dab", "c4", "hang", "duel", "wd", "dg", "letters", "countdown", "touch" -> Tab.Activity
+        "activity", "draw", "pet", "xo", "dab", "c4", "hang", "duel", "wd", "dg", "kart", "hop", "snow", "tanks", "tower", "letters", "countdown", "touch" -> Tab.Activity
         "settings" -> Tab.Profile
         else -> Tab.Location
     }
@@ -708,6 +718,8 @@ private fun startRoute(context: android.content.Context, open: String?): Start {
         "duel" -> Screen.WordDuel
         "wd" -> Screen.Games
         "dg" -> Screen.DrawGuess
+        "kart", "hop", "snow", "tanks", "tower" -> ARCADE.getValue(open)
+        "hangout" -> Screen.Hangout
         "letters" -> Screen.Letters
         "countdown" -> Screen.Countdown
         "touch" -> Screen.Touch
@@ -721,7 +733,7 @@ private fun screenForward(from: Screen, to: Screen): Boolean {
         Screen.Onboarding -> 0
         Screen.Pair -> 1
         Screen.Main -> 2
-        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Games, Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DrawGuess, Screen.Letters, Screen.Touch, Screen.Settings -> 3
+        Screen.Privacy, Screen.Track, Screen.Camera, Screen.Drawing, Screen.SavedDrawings, Screen.Pet, Screen.Frame, Screen.Countdown, Screen.Todo, Screen.Mood, Screen.Games, Screen.Game, Screen.DotsBoxes, Screen.ConnectFour, Screen.Hangman, Screen.WordDuel, Screen.DrawGuess, Screen.Kart, Screen.Hop, Screen.Snow, Screen.Tanks, Screen.Tower, Screen.Hangout, Screen.Letters, Screen.Touch, Screen.Settings -> 3
     }
     return depth(to) >= depth(from)
 }

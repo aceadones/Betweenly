@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hangout_title">Hangout</string>
+    <string name="hangout_card_sub">A little house by the sea for you two</string>
+    <string name="hangout_jump">Jump</string>
+    <string name="hangout_sit">Sit</string>
+    <string name="hangout_swing">Swing</string>
+    <string name="hangout_stand">Get up</string>
+    <string name="hangout_hug">Hug</string>
+    <string name="hangout_wave">Wave</string>
+    <string name="hangout_here">%1$s is here</string>
+    <string name="hangout_alone">Waiting for %1$s</string>
+    <string name="hangout_offline">Connecting…</string>
+    <string name="hangout_solo">Only you for now</string>
+    <string name="hangout_invite">Invite</string>
+    <string name="hangout_invited">Invited</string>
+    <string name="hangout_sky">Change the sky</string>
+    <string name="hangout_sky_0">Changing sky</string>
+    <string name="hangout_sky_1">Sunny day</string>
+    <string name="hangout_sky_2">Sunset</string>
+    <string name="hangout_sky_3">Night</string>
+    <string name="hangout_hint">Left thumb walks, right thumb looks around. Tap %1$s to hug.</string>
+    <string name="hangout_hint_swing">Push the stick forward and back to swing higher.</string>
+</resources>

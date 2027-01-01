@@ -29,5 +29,5 @@ These are not bundled. See `PRIVACY-DATA-FLOW.md` for what is sent.
 
 - The Betweenly relay (a Cloudflare Worker). Address from `relay.url` at build time.
 - Google Firebase Cloud Messaging, only when the build contains FCM ids.
-- OpenStreetMap tile server, `https://tile.openstreetmap.org`, when the map is on screen and the tile is not cached. Tile use is subject to the OpenStreetMap Foundation tile usage policy.
+- OpenFreeMap, `https://tiles.openfreemap.org`, when the map is on screen and the square is not cached. Schema by OpenMapTiles, data by OpenStreetMap contributors (ODbL). The map shows this attribution.
 - Whatever `https` site is named in a link the sender chooses to preview.

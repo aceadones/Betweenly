@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="loc_phone_off">Phone location is switched off</string>
+    <string name="loc_last_seen">Last seen</string>
+    <string name="battery_checking">Checking…</string>
+    <string name="battery_no_answer">No answer right now</string>
+    <string name="loc_my_title">What %1$s sees of you</string>
+    <string name="loc_mode_off">Off</string>
+    <string name="loc_mode_10">Every 10 min</string>
+    <string name="loc_mode_live">Live</string>
+    <string name="loc_fix_off">Your phone\'s location is off, so %1$s can\'t see you. To save battery, keep it on and set other apps to “While using the app”.</string>
+    <string name="loc_fix_off_button">Open</string>
+    <string name="loc_fix_always">Choose “Allow all the time” so %1$s still sees you when the app is closed.</string>
+    <string name="loc_fix_always_button">Open</string>
+    <string name="chat_theme_bubbles">My bubbles</string>
+    <string name="chat_theme_both">You both see this background.</string>
+    <string name="chat_wallpaper_sky">App</string>
+    <string name="chat_wallpaper_photo_short">Photo</string>
+    <plurals name="hang_left">
+        <item quantity="one">%1$d balloon left</item>
+        <item quantity="other">%1$d balloons left</item>
+    </plurals>
+</resources>

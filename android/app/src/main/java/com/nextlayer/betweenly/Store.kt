@@ -129,6 +129,9 @@ object Store {
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** Something outside the store that screens show has changed. */
+    fun poke() = bump()
+
     private fun bump() {
         written.update { it + 1 }
     }
@@ -225,7 +228,7 @@ object Store {
         val clean = name.replace("\n", " ").replace("\r", " ").take(80)
         synchronized(lock) {
             if (clean == (prefs(context).getString(MY_NAME, "") ?: "")) return
-            prefs(context).edit().putString(MY_NAME, clean).commit()
+            prefs(context).edit().putString(MY_NAME, clean).apply()
             bump()
         }
     }
@@ -317,6 +320,13 @@ object Store {
         editPair(context) { putBoolean(PARTNER_SHARING, on) }
     }
 
+    /** My partner shares, but the location switch of their phone itself is off, so no place can come. */
+    fun partnerLocOff(context: Context): Boolean = prefs(context).getBoolean("partner_loc_off", false)
+
+    fun setPartnerLocOff(context: Context, off: Boolean) {
+        if (partnerLocOff(context) != off) editPair(context) { putBoolean("partner_loc_off", off) }
+    }
+
     /** This phone's sharing switch. Off until the user turns it on. */
     fun shareOn(context: Context): Boolean = prefs(context).getBoolean(SHARE, false)
 
@@ -341,7 +351,7 @@ object Store {
 
     fun setLastUpdateCheck(context: Context, epochMillis: Long) {
         synchronized(lock) {
-            prefs(context).edit().putLong(UPDATE, epochMillis).commit()
+            prefs(context).edit().putLong(UPDATE, epochMillis).apply()
             bump()
         }
     }
@@ -353,7 +363,7 @@ object Store {
         synchronized(lock) {
             val editor = prefs(context).edit()
             if (raw.isNullOrEmpty()) editor.remove(UPDATE_OFFER) else editor.putString(UPDATE_OFFER, raw.take(8_000))
-            editor.commit()
+            editor.apply()
         }
     }
 
@@ -366,7 +376,7 @@ object Store {
             prefs(context).edit()
                 .putString(UPDATE_DISMISS, identity.take(80))
                 .putLong(UPDATE_DISMISS_AT, System.currentTimeMillis())
-                .commit()
+                .apply()
         }
     }
 
@@ -389,7 +399,7 @@ object Store {
                 .putInt(SELF_BAT, level)
                 .putBoolean(SELF_CHG, charging)
                 .putLong(SELF_BAT_AT, at)
-                .commit()
+                .apply()
         }
     }
 
@@ -399,7 +409,7 @@ object Store {
         val clean = token.trim()
         synchronized(lock) {
             if (clean == (prefs(context).getString(FCM, "") ?: "")) return
-            prefs(context).edit().putString(FCM, clean).commit()
+            prefs(context).edit().putString(FCM, clean).apply()
             bump()
         }
     }
@@ -417,7 +427,7 @@ object Store {
         if (!wallpaperOk(value)) return
         synchronized(lock) {
             if (value == chatWallpaper(context)) return
-            prefs(context).edit().putString(CHAT_WALLPAPER, value).commit()
+            prefs(context).edit().putString(CHAT_WALLPAPER, value).apply()
             bump()
         }
     }
@@ -431,7 +441,7 @@ object Store {
     fun setNotifyMessages(context: Context, on: Boolean) {
         synchronized(lock) {
             if (on == prefs(context).getBoolean(NOTIFY_MSG, true)) return
-            prefs(context).edit().putBoolean(NOTIFY_MSG, on).commit()
+            prefs(context).edit().putBoolean(NOTIFY_MSG, on).apply()
             bump()
         }
     }
@@ -442,7 +452,7 @@ object Store {
 
     fun setNotifySeen(context: Context, on: Boolean) {
         synchronized(lock) {
-            prefs(context).edit().putBoolean(NOTIFY_SEEN, on).commit()
+            prefs(context).edit().putBoolean(NOTIFY_SEEN, on).apply()
             bump()
         }
     }
@@ -452,7 +462,7 @@ object Store {
 
     fun setNotifyTyping(context: Context, on: Boolean) {
         synchronized(lock) {
-            prefs(context).edit().putBoolean(NOTIFY_TYPING, on).commit()
+            prefs(context).edit().putBoolean(NOTIFY_TYPING, on).apply()
             bump()
         }
     }
@@ -462,7 +472,7 @@ object Store {
 
     fun setSeenSound(context: Context, on: Boolean) {
         synchronized(lock) {
-            prefs(context).edit().putBoolean(SEEN_SOUND, on).commit()
+            prefs(context).edit().putBoolean(SEEN_SOUND, on).apply()
             bump()
         }
     }
@@ -472,7 +482,7 @@ object Store {
 
     fun setTypingSound(context: Context, on: Boolean) {
         synchronized(lock) {
-            prefs(context).edit().putBoolean(TYPING_SOUND, on).commit()
+            prefs(context).edit().putBoolean(TYPING_SOUND, on).apply()
             bump()
         }
     }
@@ -485,7 +495,7 @@ object Store {
     fun setPartnerNoticePrefs(context: Context, seen: Boolean, typing: Boolean) {
         synchronized(lock) {
             if (readSession(context) == null) return
-            prefs(context).edit().putBoolean(PARTNER_SN, seen).putBoolean(PARTNER_TN, typing).commit()
+            prefs(context).edit().putBoolean(PARTNER_SN, seen).putBoolean(PARTNER_TN, typing).apply()
         }
     }
 
@@ -494,7 +504,7 @@ object Store {
 
     fun setNotifyReels(context: Context, on: Boolean) {
         synchronized(lock) {
-            prefs(context).edit().putBoolean(NOTIFY_REELS, on).commit()
+            prefs(context).edit().putBoolean(NOTIFY_REELS, on).apply()
             bump()
         }
     }
@@ -504,7 +514,7 @@ object Store {
 
     fun setReelsTab(context: Context, on: Boolean) {
         synchronized(lock) {
-            prefs(context).edit().putBoolean(REELS_TAB, on).commit()
+            prefs(context).edit().putBoolean(REELS_TAB, on).apply()
             bump()
         }
     }
@@ -514,7 +524,7 @@ object Store {
     fun setNotifyDrawings(context: Context, on: Boolean) {
         synchronized(lock) {
             if (on == prefs(context).getBoolean(NOTIFY_DRAW, true)) return
-            prefs(context).edit().putBoolean(NOTIFY_DRAW, on).commit()
+            prefs(context).edit().putBoolean(NOTIFY_DRAW, on).apply()
             bump()
         }
     }
@@ -537,7 +547,7 @@ object Store {
         }
         synchronized(lock) {
             if (value == (prefs(context).getString(NOTIF_MODE, "off") ?: "off")) return
-            prefs(context).edit().putString(NOTIF_MODE, value).commit()
+            prefs(context).edit().putString(NOTIF_MODE, value).apply()
             bump()
         }
     }
@@ -549,7 +559,7 @@ object Store {
         val clean = clipNotifDraft(text).trim()
         synchronized(lock) {
             if (clean == (prefs(context).getString(NOTIF_CUSTOM, "") ?: "")) return
-            prefs(context).edit().putString(NOTIF_CUSTOM, clean).commit()
+            prefs(context).edit().putString(NOTIF_CUSTOM, clean).apply()
             bump()
         }
     }
@@ -564,7 +574,7 @@ object Store {
         val clean = clipNotifDraft(text).trim()
         synchronized(lock) {
             if (clean == (prefs(context).getString(NOTIF_ALARM, "") ?: "")) return
-            prefs(context).edit().putString(NOTIF_ALARM, clean).commit()
+            prefs(context).edit().putString(NOTIF_ALARM, clean).apply()
             bump()
         }
     }
@@ -587,9 +597,9 @@ object Store {
                 .putString(RING_OUT_RID, clean)
                 .putLong(RING_OUT_SINCE, since)
             if (readSession(context) == null) return false
-            editor.commit()
+            editor.apply()
             if (readSession(context) == null) {
-                prefs(context).edit().remove(RING_OUT_RID).remove(RING_OUT_SINCE).commit()
+                prefs(context).edit().remove(RING_OUT_RID).remove(RING_OUT_SINCE).apply()
                 return false
             }
             bump()
@@ -603,7 +613,7 @@ object Store {
             val rid = p.getString(RING_OUT_RID, "") ?: ""
             val since = p.getLong(RING_OUT_SINCE, 0L)
             if (rid.isEmpty() && since == 0L) return
-            p.edit().remove(RING_OUT_RID).remove(RING_OUT_SINCE).commit()
+            p.edit().remove(RING_OUT_RID).remove(RING_OUT_SINCE).apply()
             bump()
         }
     }
@@ -637,6 +647,20 @@ object Store {
         val clean = if (style == "blur" || style == "glass") style else "off"
         prefs(context).edit().putString("surface_style", clean).apply()
         surfaceState.value = clean
+    }
+
+    private val fontState = kotlinx.coroutines.flow.MutableStateFlow("")
+
+    /** "modern" (default) or "letter", the serif of the New Year letter. Both are fonts Android already has. Looks only. */
+    fun appFontFlow(context: Context): kotlinx.coroutines.flow.StateFlow<String> {
+        if (fontState.value.isEmpty()) fontState.value = prefs(context).getString("app_font", "modern") ?: "modern"
+        return fontState
+    }
+
+    fun setAppFont(context: Context, font: String) {
+        val clean = if (font == "letter") "letter" else "modern"
+        prefs(context).edit().putString("app_font", clean).apply()
+        fontState.value = clean
     }
 
     private val saverState = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
@@ -755,7 +779,7 @@ object Store {
                 animationsState.value = on
                 return
             }
-            prefs(context).edit().putBoolean(ANIM, on).commit()
+            prefs(context).edit().putBoolean(ANIM, on).apply()
             animationsState.value = on
             bump()
         }
@@ -767,7 +791,7 @@ object Store {
     fun setChatAutoSaveMedia(context: Context, on: Boolean) {
         synchronized(lock) {
             if (on == prefs(context).getBoolean(CHAT_AUTOSAVE, false)) return
-            prefs(context).edit().putBoolean(CHAT_AUTOSAVE, on).commit()
+            prefs(context).edit().putBoolean(CHAT_AUTOSAVE, on).apply()
             bump()
         }
     }
@@ -782,7 +806,7 @@ object Store {
     fun setChatReadReceipts(context: Context, on: Boolean) {
         synchronized(lock) {
             if (on == prefs(context).getBoolean(CHAT_RECEIPTS, true)) return
-            prefs(context).edit().putBoolean(CHAT_RECEIPTS, on).commit()
+            prefs(context).edit().putBoolean(CHAT_RECEIPTS, on).apply()
             bump()
         }
     }
@@ -793,7 +817,7 @@ object Store {
     fun setChatHideActivity(context: Context, on: Boolean) {
         synchronized(lock) {
             if (on == prefs(context).getBoolean(CHAT_HIDE_ACTIVITY, false)) return
-            prefs(context).edit().putBoolean(CHAT_HIDE_ACTIVITY, on).commit()
+            prefs(context).edit().putBoolean(CHAT_HIDE_ACTIVITY, on).apply()
             bump()
         }
     }
@@ -811,7 +835,7 @@ object Store {
     fun setChatBubbleMine(context: Context, argb: Int) {
         synchronized(lock) {
             if (argb == prefs(context).getInt(BUBBLE_MINE, 0)) return
-            prefs(context).edit().putInt(BUBBLE_MINE, argb).commit()
+            prefs(context).edit().putInt(BUBBLE_MINE, argb).apply()
             bump()
         }
     }
@@ -819,7 +843,7 @@ object Store {
     fun setChatBubbleTheirs(context: Context, argb: Int) {
         synchronized(lock) {
             if (argb == prefs(context).getInt(BUBBLE_THEIRS, 0)) return
-            prefs(context).edit().putInt(BUBBLE_THEIRS, argb).commit()
+            prefs(context).edit().putInt(BUBBLE_THEIRS, argb).apply()
             bump()
         }
     }
@@ -827,7 +851,7 @@ object Store {
     fun setChatBubbleMineGlass(context: Context, glass: Boolean) {
         synchronized(lock) {
             if (glass == prefs(context).getBoolean(BUBBLE_MINE_GLASS, false)) return
-            prefs(context).edit().putBoolean(BUBBLE_MINE_GLASS, glass).commit()
+            prefs(context).edit().putBoolean(BUBBLE_MINE_GLASS, glass).apply()
             bump()
         }
     }
@@ -835,7 +859,7 @@ object Store {
     fun setChatBubbleTheirsGlass(context: Context, glass: Boolean) {
         synchronized(lock) {
             if (glass == prefs(context).getBoolean(BUBBLE_THEIRS_GLASS, true)) return
-            prefs(context).edit().putBoolean(BUBBLE_THEIRS_GLASS, glass).commit()
+            prefs(context).edit().putBoolean(BUBBLE_THEIRS_GLASS, glass).apply()
             bump()
         }
     }
@@ -844,7 +868,7 @@ object Store {
         if (value == "default" || value == "image") return true
         if (!value.startsWith("color:")) return false
         val index = value.removePrefix("color:").toIntOrNull() ?: return false
-        return index in 0..5
+        return index in 0..ChatWallpaperSync.LAST_COLOR
     }
 
     /**
@@ -995,13 +1019,15 @@ object Store {
         }
     }
 
+    // Written to memory at once and to disk in the background. A forced disk write here made the screens wait,
+    // because they read under the same lock. Turning sharing off, unpairing and the session still force it.
     private fun editPair(context: Context, block: SharedPreferences.Editor.() -> Unit) {
         synchronized(lock) {
             if (readSession(context) == null) return
             val editor = prefs(context).edit()
             editor.block()
             if (readSession(context) == null) return
-            editor.commit()
+            editor.apply()
             bump()
         }
     }
@@ -1026,7 +1052,7 @@ object Store {
             if (jpeg == null || jpeg.isEmpty()) editor.remove(key) else {
                 editor.putString(key, Base64.encodeToString(jpeg, Base64.NO_WRAP))
             }
-            editor.commit()
+            editor.apply()
             bump()
         }
         synchronized(lock) {

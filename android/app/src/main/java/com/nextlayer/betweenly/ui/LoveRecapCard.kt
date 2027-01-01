@@ -112,17 +112,7 @@ fun LoveRecapCard(week: Long, onClose: () -> Unit) {
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    Image(
-                        painterResource(petRes(look.skin, false, stage)),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxHeight(stage.heightScale.coerceAtMost(1f)),
-                    )
-                    Text("💞", fontSize = 22.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 28.dp))
-                    Image(
-                        painterResource(petRes(partnerLook.skin, false, stage)),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxHeight(stage.heightScale.coerceAtMost(1f)),
-                    )
+                    PetPicture(remember(stage) { look.forCore(stage, false) + partnerLook.forCore(stage, false) }, Modifier.fillMaxSize(), PetAct.CUDDLE, 1.5f)
                 }
                 Text(
                     stringResource(R.string.recap_title),

@@ -58,6 +58,12 @@ object ChatInvites {
     class Game(val key: String, val nameRes: Int, val emoji: String)
 
     val games: List<Game> = listOf(
+        Game("hangout", R.string.hangout_title, "🌅"),
+        Game("kart", R.string.arc_kart, "🏎️"),
+        Game("hop", R.string.arc_hop, "☁️"),
+        Game("snow", R.string.arc_snow, "⛄"),
+        Game("tanks", R.string.arc_tanks, "🎯"),
+        Game("tower", R.string.arc_tower, "🧱"),
         Game("xo", R.string.invite_game_xo, "❌"),
         Game("dab", R.string.invite_game_dab, "🔲"),
         Game("c4", R.string.invite_game_c4, "🔴"),

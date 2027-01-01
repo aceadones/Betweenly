@@ -25,6 +25,37 @@ class DebugScreenActivity : ComponentActivity() {
             BetweenlyTheme {
                 when (which) {
                     "activity" -> ActivityScreen(onOpenDrawing = {})
+                    // Arcade games: --es id kart|hop|snow|tanks|tower. --ei side 1|2 pairs two emulators with a made-up key.
+                    // The Hangout. --ei sky 0..3 fixes the sky, --ef x / --ef z puts me there (--ez up true: upstairs), --ef yaw turns the camera, --ef wind / --ef rain fix the weather, --ei skin picks the pet.
+                    "hangout" -> {
+                        if (intent.hasExtra("skin")) PetStore.chooseSkin(this, intent.getIntExtra("skin", 0))
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            while (ArcadeCore.ask(0, 0f, 0f) < 0) kotlinx.coroutines.delay(50)
+                            ArcadeCore.ask(6, intent.getIntExtra("sky", 0).toFloat(), 0f)
+                            if (intent.hasExtra("x")) ArcadeCore.ask(if (intent.getBooleanExtra("up", false)) 8 else 7, intent.getFloatExtra("x", 0f), intent.getFloatExtra("z", 0f))
+                            if (intent.hasExtra("wind")) ArcadeCore.ask(9, intent.getFloatExtra("wind", 0f), intent.getFloatExtra("rain", 0f))
+                            ArcadeCore.ask(1, intent.getFloatExtra("yaw", 0f), intent.getFloatExtra("pitch", 0f))
+                            while (true) {
+                                runCatching { Inbox.process(this@DebugScreenActivity) }
+                                kotlinx.coroutines.delay(1_000)
+                            }
+                        }
+                        com.nextlayer.betweenly.ui.HangoutScreen(onBack = { finish() })
+                    }
+                    "arcade" -> {
+                        androidx.compose.runtime.remember {
+                            if (!Store.isPaired(this)) Store.setSession(this, ByteArray(Core.SESSION_LEN) { 7 })
+                            0
+                        }
+                        // The main screen fetches messages by itself; this test page has to ask.
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            while (true) {
+                                runCatching { Inbox.process(this@DebugScreenActivity) }
+                                kotlinx.coroutines.delay(1_000)
+                            }
+                        }
+                        com.nextlayer.betweenly.ui.ArcadeScreen(intent.getStringExtra("id") ?: "kart", onBack = { finish() })
+                    }
                     "themes" -> androidx.compose.foundation.layout.Box(
                         androidx.compose.ui.Modifier.statusBarsPadding().verticalScroll(rememberScrollState()),
                     ) { com.nextlayer.betweenly.ui.BubbleStylePicker(onCustomColor = {}) }
@@ -53,6 +84,11 @@ class DebugScreenActivity : ComponentActivity() {
                         com.nextlayer.betweenly.ui.LoveRecapCard(w, onClose = { finish() })
                     }
                     "petscreen" -> {
+                        androidx.compose.runtime.remember {
+                            if (!Store.isPaired(this)) Store.setSession(this, ByteArray(Core.SESSION_LEN) { 7 })
+                            intent.getStringExtra("wear")?.split(",")?.forEachIndexed { i, v -> v.toIntOrNull()?.takeIf { it >= 0 && PetStore.look(this).outfit[i] != it }?.let { PetStore.toggleItem(this, i, it) } }
+                            0
+                        }
                         getSharedPreferences("pet_v1", MODE_PRIVATE).edit().putInt("day_ver", 2).putInt("streak", intent.getIntExtra("streak", 12))
                             .putLong("streak_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L))).putLong("mine_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L)))
                             .putLong("theirs_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L))).apply()
@@ -71,6 +107,17 @@ class DebugScreenActivity : ComponentActivity() {
                             .putLong("theirs_day", (Math.floorDiv(System.currentTimeMillis() + 28_800_000L, 86_400_000L))).apply()
                         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.statusBarsPadding()) {
                             com.nextlayer.betweenly.ui.PetOverlay(onOpen = {})
+                        }
+                    }
+                    "textchat" -> androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.statusBarsPadding().padding(16.dp)) {
+                        for (out in listOf(true, false)) {
+                            com.nextlayer.betweenly.ui.ChatBubble(
+                                message = ChatMessage("x$out", System.currentTimeMillis(), out, "read",
+                                    org.json.JSONObject().put("t", "chat").put("text", "Good morning! Did you sleep well? I dreamt we were at the beach again 🌊😽")),
+                                ready = true, downloadFailed = false, progress = null,
+                                onLongPress = { _, _ -> }, onOpenVisual = {}, onOpenExternal = {}, onOpenLink = {},
+                                onRetryDownload = {}, onToggleReaction = {}, onDoubleTap = {},
+                            )
                         }
                     }
                     "meetchat" -> androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.statusBarsPadding().padding(16.dp)) {
@@ -122,13 +169,61 @@ class DebugScreenActivity : ComponentActivity() {
                         if (!Store.isPaired(this)) Store.setSession(this, ByteArray(Core.SESSION_LEN) { 7 })
                         com.nextlayer.betweenly.ui.LettersScreen(onBack = { finish() })
                     }
+                    // Really pairs two emulators over a local relay: pairA writes the code to the log, pairB takes it with --es code.
+                    "pairA", "pairB" -> androidx.compose.runtime.LaunchedEffect(Unit) {
+                        val c = this@DebugScreenActivity
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            Store.setMyName(c, if (which == "pairA") "Sam" else "Alex")
+                            com.nextlayer.betweenly.ui.UiFlags.setOnboardingDone(c)
+                            val r = if (which == "pairA") Pairing.startAsInitiator(c) { android.util.Log.i("DebugPair", "code=$it") }
+                            else Pairing.joinWithCode(c, intent.getStringExtra("code").orEmpty())
+                            android.util.Log.i("DebugPair", "result=${r::class.simpleName}")
+                        }
+                    }
+                    "chattheme" -> com.nextlayer.betweenly.ui.ChatBackground(onBack = { finish() })
                     "newyear", "letters" -> {
                         androidx.compose.runtime.LaunchedEffect(Unit) {
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { seedGame("newyear") }
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { seedGame("newyear"); if (which == "letters") seedGame("moreletters") }
                         }
                         if (which == "letters") com.nextlayer.betweenly.ui.LettersScreen(onBack = { finish() })
                         else com.nextlayer.betweenly.ui.NewYearLetterGate()
                     }
+                    // Location screens with a made-up place, the Eiffel Tower. Build with -Prelay.url=https://127.0.0.1:9 so nothing leaves the emulator.
+                    "track", "home" -> {
+                        androidx.compose.runtime.remember {
+                            if (!Store.isPaired(this)) Store.setSession(this, ByteArray(Core.SESSION_LEN) { 7 })
+                            val now = System.currentTimeMillis()
+                            Store.setPartnerLoc(this, PartnerLoc(48.8584, 2.2945, 12f, 76, true, now, intent.getBooleanExtra("live", true), now - 60_000L, now - 60_000L))
+                            Store.setPartnerSharing(this, intent.getBooleanExtra("sharing", true))
+                            0
+                        }
+                        if (which == "track") com.nextlayer.betweenly.ui.TrackScreen(onBack = { finish() })
+                        else com.nextlayer.betweenly.ui.HomeScreen(androidx.compose.foundation.layout.PaddingValues(top = 48.dp, bottom = 96.dp))
+                    }
+                    // Made-up people and dates, then the real app. Build with -Prelay.url=https://127.0.0.1:9.
+                    "seed" -> androidx.compose.runtime.LaunchedEffect(Unit) {
+                        val c = this@DebugScreenActivity
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            if (!Store.isPaired(c)) Store.setSession(c, ByteArray(Core.SESSION_LEN) { 7 })
+                            val now = System.currentTimeMillis()
+                            Store.setMyName(c, "Sam")
+                            Store.setPartnerName(c, "Alex")
+                            Store.setPartnerLoc(c, PartnerLoc(48.8584, 2.2945, 12f, 76, true, now, true, now - 60_000L, now - 60_000L))
+                            Store.setPartnerSharing(c, true)
+                            fun put(id: String, f: String, mine: Boolean, d: org.json.JSONObject) {
+                                val j = org.json.JSONObject().put("t", "sd").put("id", id).put("f", f).put("ts", now).put("d", d).put("del", 0)
+                                if (ChatStore.get(c, id) == null) ChatStore.insert(c, ChatMessage(id, now, outgoing = mine, status = "received", json = j))
+                            }
+                            put(Shared.COUNTDOWN_ID, "cd", true, org.json.JSONObject().put("met", java.time.LocalDate.now().minusDays(412).toString()))
+                            put("aa00000000000001", "mood", true, org.json.JSONObject().put("m", "love").put("at", now))
+                            put("aa00000000000002", "mood", false, org.json.JSONObject().put("m", "cuddly").put("at", now))
+                            com.nextlayer.betweenly.ui.UiFlags.setOnboardingDone(c)
+                        }
+                        if (intent.getBooleanExtra("stress", false)) DebugStress.start(applicationContext)
+                        startActivity(android.content.Intent(c, MainActivity::class.java))
+                        finish()
+                    }
+                    "settings" -> com.nextlayer.betweenly.ui.ProfileScreen(onPrivacy = {}, onUnpaired = {}, onSavedDrawings = {}, settings = true)
                     "games" -> com.nextlayer.betweenly.ui.GamesScreen(onBack = { finish() }, onOpen = {})
                     "duel" -> com.nextlayer.betweenly.ui.WordDuelScreen(onBack = { finish() })
                     "dg" -> com.nextlayer.betweenly.ui.DrawGuessScreen(onBack = { finish() })
@@ -160,7 +255,6 @@ class DebugScreenActivity : ComponentActivity() {
                         }
                         com.nextlayer.betweenly.ui.HangmanScreen(onBack = { finish() })
                     }
-                    "pets", "pets2" -> com.nextlayer.betweenly.ui.DebugPetStages(intent.getIntExtra("outfit", 0))
                     else -> DrawingStudioScreen(onClose = { finish() })
                 }
             }
@@ -181,6 +275,10 @@ class DebugScreenActivity : ComponentActivity() {
                 Store.setPartnerName(this, "Amal")
                 incoming("letter", org.json.JSONObject().put("sp", 1).put("on", java.time.LocalDate.now().toString()).put("title", "Happy New Year")
                     .put("body", intent.getStringExtra("body64")?.let { String(android.util.Base64.decode(it, 0)) } ?: "This is a sample letter, only here to check how it looks.\n\nYour own words will go in this space, with the same line breaks you type. A long letter scrolls, and the comments sit under it.\n\nThis is the last sample paragraph."))
+            }
+            "moreletters" -> if (Shared.items(this, "letter").size < 3) {
+                incoming("letter", org.json.JSONObject().put("on", java.time.LocalDate.now().minusDays(1).toString()).put("title", "For a rainy day").put("body", "Sample text of an ordinary letter.\n\nIt opens the same way now."))
+                incoming("letter", org.json.JSONObject().put("on", java.time.LocalDate.now().plusDays(43).toString()).put("title", "x").put("body", "x"))
             }
             "xo" -> incoming("xo", org.json.JSONObject().put("b", "XO  X    ").put("t", "O"))
             "xo5" -> incoming("xo", org.json.JSONObject().put("n", 5).put("b", "XO  O" + "  X  " + " OX  " + "     " + "X    ").put("t", "O"))

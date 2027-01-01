@@ -647,9 +647,9 @@ private fun DgIntro(onStart: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
     ) {
-        Box(Modifier.size(width = 240.dp, height = 170.dp).clip(RoundedCornerShape(LdRadius.card))) { DrawGuessArt() }
-        DgPill(stringResource(R.string.dg_empty), Modifier.fillMaxWidth())
-        AccentPill(stringResource(R.string.dg_start), onStart)
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_game_dg), null, Modifier.size(240.dp))
+        Text(stringResource(R.string.dg_empty), color = GameInk, fontSize = 18.sp, lineHeight = 25.sp, textAlign = TextAlign.Center)
+        GameButton(stringResource(R.string.dg_start), onStart, Modifier.fillMaxWidth(), height = 62.dp, fontSize = 20.sp)
     }
 }
 
@@ -660,7 +660,8 @@ private fun DgPicker(choices: List<String>, onPick: (String) -> Unit, onMore: ()
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
     ) {
-        DgPill(stringResource(R.string.dg_pick_title), Modifier.fillMaxWidth(), strong = true)
+        Text(stringResource(R.string.dg_pick_title), color = GameInk, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+        Text(stringResource(R.string.dg_pick_hint), color = GameInkMuted, fontSize = 15.sp, textAlign = TextAlign.Center)
         for ((i, w) in choices.withIndex()) {
             val candy = when (i % 3) { 0 -> CandyCrimson; 1 -> CandyRose; else -> CandyWine }
             val interaction = remember { MutableInteractionSource() }
@@ -685,15 +686,8 @@ private fun DgPicker(choices: List<String>, onPick: (String) -> Unit, onMore: ()
                 )
             }
         }
-        Text(
-            stringResource(R.string.dg_pick_hint),
-            style = MaterialTheme.typography.bodyMedium,
-            color = LdColors.onGlass,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.ldGlass(RoundedCornerShape(50)).padding(horizontal = 16.dp, vertical = 8.dp),
-        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AccentPill(stringResource(R.string.dg_pick_more), onMore)
+            TextButton(onClick = onMore) { Text(stringResource(R.string.dg_pick_more), color = Color(0xFFFFC857), fontWeight = FontWeight.Bold) }
             if (onCancel != null) TextButton(onClick = onCancel) { Text(stringResource(R.string.dg_pick_cancel), color = LdColors.onGlass) }
         }
     }
@@ -727,19 +721,17 @@ private fun DgRoundView(
         else -> stringResource(R.string.dg_drawing_now, her)
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val side = minOf(maxWidth - 32.dp, maxHeight * 0.42f).coerceAtLeast(160.dp)
+        val side = minOf(maxWidth - 32.dp, maxHeight * (if (iDraw) 0.52f else 0.42f)).coerceAtLeast(160.dp)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                DgPill(status, Modifier.weight(1f), strong = over)
-                if (endAt > 0L && !over) DgTimerPill(nowMs, endAt)
-            }
-            if (iDraw && !over) {
+                val tone = if (over) (if (solved) BannerTone.Win else BannerTone.Lose) else if (iDraw) BannerTone.Mine else BannerTone.Wait
                 // The word to draw, big, only for the drawer.
-                DgPill(stringResource(R.string.dg_draw_this, round.word.uppercase()), Modifier.fillMaxWidth(), strong = true)
+                if (iDraw && !over) GameBanner(round.word.uppercase(), tone, Modifier.weight(1f), sub = status) else GameBanner(status, tone, Modifier.weight(1f))
+                if (endAt > 0L && !over) DgTimerPill(nowMs, endAt)
             }
             if (iDraw) {
                 DgDrawerBoard(round, side, over, onSave)
@@ -748,7 +740,7 @@ private fun DgRoundView(
             }
             // The word as slots: the guesser types into them, the drawer just sees the shape.
             var typed by remember(round.id, guesses.size) { mutableStateOf("") }
-            DgSlots(
+            if (!iDraw || over) DgSlots(
                 word = round.word,
                 typed = typed,
                 reveal = if (solved) 1 else if (failed || timeUp) 2 else 0,
@@ -766,7 +758,7 @@ private fun DgRoundView(
                 )
             }
             if (over) {
-                if (!iDraw) AccentPill(stringResource(R.string.dg_your_turn_draw), onNext)
+                if (!iDraw) GameButton(stringResource(R.string.dg_your_turn_draw), onNext, Modifier.fillMaxWidth(), height = 60.dp, fontSize = 20.sp)
                 else DgPill(stringResource(R.string.dg_next_they_draw, her))
             }
             if (round.r > 1 || guessedCount > 0) {
@@ -811,7 +803,7 @@ private fun DgPaper(side: Dp, modifier: Modifier = Modifier, content: DrawScope.
             .semantics { contentDescription = cd }
             .clip(RoundedCornerShape(22.dp))
             .background(Color.White)
-            .border(3.dp, LdColors.primary.copy(alpha = 0.35f), RoundedCornerShape(22.dp)),
+            .border(5.dp, Brush.linearGradient(listOf(Color(0xFFF3CF93), Color(0xFFB57B3A), Color(0xFFE9B872))), RoundedCornerShape(22.dp)),
     ) {
         content(size.width / 256f)
     }
@@ -1054,23 +1046,15 @@ private fun DgSlots(word: String, typed: String, reveal: Int, showAll: Boolean) 
 
 @Composable
 private fun DgTries(left: Int, total: Int) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (i in 0 until total) {
-                Box(
-                    Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(if (i < left) LdColors.glow else Color.White.copy(alpha = 0.28f)),
-                )
-            }
+    val spoken = stringResource(R.string.dg_tries_left, left.coerceAtLeast(0), total)
+    Row(Modifier.semantics(mergeDescendants = true) { contentDescription = spoken }, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        for (i in 0 until total) {
+            val size by animateFloatAsState(if (i < left) 1f else 0.78f, Motion.spring(0.5f, 500f), label = "dgTry")
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(R.drawable.hang_balloon), null,
+                Modifier.size(26.dp).graphicsLayer { scaleX = size; scaleY = size; alpha = if (i < left) 1f else 0.22f },
+            )
         }
-        Text(
-            stringResource(R.string.dg_tries_left, left.coerceAtLeast(0), total),
-            style = MaterialTheme.typography.labelMedium,
-            color = LdColors.onGlass,
-            modifier = Modifier.ldGlass(RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 3.dp),
-        )
     }
 }
 
@@ -1093,83 +1077,6 @@ private fun DgGuessChips(guesses: List<String>, word: String) {
                     fontSize = 15.sp,
                     modifier = Modifier.padding(horizontal = 12.dp),
                     maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------- tile art
-
-/**
- * The picture on the Draw & Guess tile: a sketch on paper with a pencil, and blank letter slots below.
- * Drawn once in code. It never animates, so it costs no battery.
- */
-@Composable
-internal fun DrawGuessArt() {
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFE3E7), Color(0xFFFF9FB0))))) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val u = minOf(w, h)
-            // The paper, tilted a little.
-            val pw = u * 0.78f
-            val ph = u * 0.56f
-            val pc = Offset(w * 0.5f, h * 0.4f)
-            rotate(-5f, pc) {
-                drawRoundRect(
-                    Color(0x33000000), Offset(pc.x - pw / 2f + u * 0.015f, pc.y - ph / 2f + u * 0.025f), Size(pw, ph),
-                    androidx.compose.ui.geometry.CornerRadius(u * 0.06f),
-                )
-                drawRoundRect(Color.White, Offset(pc.x - pw / 2f, pc.y - ph / 2f), Size(pw, ph), androidx.compose.ui.geometry.CornerRadius(u * 0.06f))
-                // A little house and a sun, in crimson and gold-rose.
-                val ox = pc.x - pw / 2f
-                val oy = pc.y - ph / 2f
-                val line = Stroke(u * 0.032f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                val roof = Path().apply {
-                    moveTo(ox + pw * 0.2f, oy + ph * 0.55f); lineTo(ox + pw * 0.38f, oy + ph * 0.25f); lineTo(ox + pw * 0.56f, oy + ph * 0.55f)
-                    close()
-                }
-                drawPath(roof, Color(0xFFD62448), style = line)
-                drawRect(Color(0xFFD62448), Offset(ox + pw * 0.25f, oy + ph * 0.55f), Size(pw * 0.26f, ph * 0.28f), style = line)
-                drawCircle(Color(0xFFFF9AAE), u * 0.075f, Offset(ox + pw * 0.78f, oy + ph * 0.28f))
-                val wave = Path().apply {
-                    moveTo(ox + pw * 0.58f, oy + ph * 0.8f)
-                    quadraticTo(ox + pw * 0.68f, oy + ph * 0.66f, ox + pw * 0.78f, oy + ph * 0.8f)
-                    quadraticTo(ox + pw * 0.86f, oy + ph * 0.9f, ox + pw * 0.92f, oy + ph * 0.76f)
-                }
-                drawPath(wave, Color(0xFF8A4560), style = Stroke(u * 0.026f, cap = StrokeCap.Round))
-            }
-            // The pencil, lower right.
-            val tip = Offset(w * 0.7f, h * 0.55f)
-            rotate(-38f, tip) {
-                val len = u * 0.42f
-                val bw = u * 0.085f
-                drawRoundRect(
-                    Color(0xFFF0B545), Offset(tip.x + u * 0.07f, tip.y - bw / 2f), Size(len, bw),
-                    androidx.compose.ui.geometry.CornerRadius(bw * 0.2f),
-                )
-                drawRoundRect(
-                    Color(0xFFFF5C76), Offset(tip.x + u * 0.07f + len, tip.y - bw / 2f), Size(bw * 0.7f, bw),
-                    androidx.compose.ui.geometry.CornerRadius(bw * 0.3f),
-                )
-                val cone = Path().apply {
-                    moveTo(tip.x, tip.y); lineTo(tip.x + u * 0.07f, tip.y - bw / 2f); lineTo(tip.x + u * 0.07f, tip.y + bw / 2f); close()
-                }
-                drawPath(cone, Color(0xFFFFD9B0))
-                drawCircle(Color(0xFF2A0F18), bw * 0.14f, tip.copy(x = tip.x + bw * 0.1f))
-            }
-            // Blank letter slots.
-            val n = 5
-            val tile = u * 0.1f
-            val gap = tile * 0.22f
-            val x0 = (w - (n * tile + (n - 1) * gap)) / 2f
-            val y0 = h * 0.8f
-            for (i in 0 until n) {
-                val on = i == 1 || i == 3
-                drawRoundRect(
-                    if (on) Color(0xFFD62448) else Color.White.copy(alpha = 0.85f),
-                    Offset(x0 + i * (tile + gap), y0), Size(tile, tile * 1.15f), androidx.compose.ui.geometry.CornerRadius(tile * 0.28f),
                 )
             }
         }

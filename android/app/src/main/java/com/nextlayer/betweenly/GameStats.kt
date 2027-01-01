@@ -63,7 +63,7 @@ object GameRules {
 /**
  * Wins and points for each game and each person: a win is 3 points, a draw 1 for each of you. Counted on each
  * phone by itself from the shared game records, once per game id, so a record that syncs again never counts
- * twice. Nothing extra is sent. Keys: "xo", "dab", "c4", "hang", "duel", "dg".
+ * twice. Nothing extra is sent. Keys: "xo", "dab", "c4", "hang", "duel", "dg", and the arcade ids.
  *
  * DATA-FLOW: none. Counters and the list of counted game ids sit in app-private preferences.
  */
@@ -76,7 +76,7 @@ object GameStats {
         val games: Int get() = me + them + draws
     }
 
-    val KEYS = listOf("xo", "dab", "c4", "hang", "duel", "dg")
+    val KEYS = listOf("xo", "dab", "c4", "hang", "duel", "dg") + ArcadeCore.IDS
     private const val FILE = "game_stats_v1"
     private const val IDS = "ids"
     private const val MAX_IDS = 1500

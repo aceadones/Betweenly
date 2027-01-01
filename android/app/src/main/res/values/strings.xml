@@ -39,8 +39,13 @@
     <string name="location_off_last">Location is off. Showing last known place (%1$s)</string>
     <string name="location_off">Location is off.</string>
     <string name="no_location_yet">No location yet.</string>
-    <string name="map_attribution">© OpenStreetMap contributors</string>
+    <string name="map_attribution">OpenFreeMap © OpenMapTiles Data from OpenStreetMap</string>
     <string name="map_cd">Map</string>
+    <string name="map_both">Show both of you</string>
+    <string name="map_together">Together</string>
+    <string name="map_apart">apart</string>
+    <string name="map_google_short">Maps</string>
+    <string name="map_sheet_more">Show more or less</string>
     <string name="recenter">Recenter</string>
 
     <string name="onboarding_title">Before you start</string>
@@ -124,7 +129,7 @@
     <string name="privacy_code">The pairing code is shown on your screen. This app does not send the code. The relay sees a one-way id and the pairing handshake, not the code.</string>
     <string name="privacy_keys">Encryption keys stay on the phone, wrapped by the Android keystore.</string>
     <string name="privacy_fcm">If wake-ups are set up, this phone\'s FCM token is sent to the relay so it can ask Google to ping you. The ping is empty. It has no location and no message.</string>
-    <string name="privacy_tiles">When you open the map, tile images for the area on screen are downloaded from the OpenStreetMap tile server. That server sees the area you view and your IP address. It does not receive your partner\'s name, and it is not told that a coordinate belongs to them.</string>
+    <string name="privacy_tiles">When you open the map, map squares about 2 km wide for the area on screen are downloaded from OpenFreeMap (tiles.openfreemap.org). That server sees which squares you view and your IP address. It never sees the exact spot. It does not receive your partner\'s name, and it is not told that a coordinate belongs to them.</string>
     <string name="privacy_update">Update checks download a public version file and, if you ask, an APK from the relay. They contain no pairing data.</string>
     <string name="privacy_not">There is no analytics, no ads, and no account. The app does not ask for a phone number or an email address.</string>
     <string name="privacy_keep">Relay messages expire on their own (about a day for messages, about 10 minutes for pairing).</string>
@@ -274,6 +279,10 @@
     <string name="notif_game_start">Started a game of X and O</string>
     <string name="notif_game_move">Played their turn in X and O</string>
     <string name="notif_touch">Is thinking of you</string>
+    <string name="app_font">App font</string>
+    <string name="app_font_modern">Modern</string>
+    <string name="app_font_letter">Letter</string>
+    <string name="app_font_help">Letter is the classic style from the New Year letter, used across the app. It only changes your phone.</string>
     <string name="surface_style">Card style</string>
     <string name="surface_off">Off</string>
     <string name="surface_blur">Blur</string>
@@ -667,7 +676,6 @@
     <string name="pet_wait_you">%s messaged. Message back to keep the streak.</string>
     <string name="pet_none_today">Message each other today to keep the streak.</string>
     <string name="pet_name">Your shared pet</string>
-    <string name="pet_choose">Pick how it looks</string>
     <string name="streak_channel">Streak reminders</string>
     <string name="streak_title">Your pet</string>
     <string name="streak_r0">Good morning! Your pet misses you… keep your %d-day streak alive 🐾</string>
@@ -697,15 +705,6 @@
     <string name="photo_edit_crop">Crop</string>
     <string name="photo_edit_draw">Draw</string>
     <string name="pet_dress">Dress up</string>
-    <string name="acc_party">Party hat</string>
-    <string name="acc_crown">Crown</string>
-    <string name="acc_tophat">Top hat</string>
-    <string name="acc_cap">Cap</string>
-    <string name="acc_sunglasses">Sunglasses</string>
-    <string name="acc_heartglasses">Heart glasses</string>
-    <string name="acc_bowtie">Bow tie</string>
-    <string name="acc_scarf">Scarf</string>
-    <string name="acc_guitar">Guitar</string>
     <string name="notif_check_title">If message notices do not show</string>
     <string name="notif_check_allowed">Notifications are allowed for this app</string>
     <string name="notif_check_channel">The Messages channel is not silenced</string>
@@ -876,8 +875,6 @@
     <string name="widget_time_serif">Serif</string>
     <string name="glass_saver">Save battery</string>
     <string name="glass_saver_help">Turns the glass effect off while Android battery saver is on. Leave this on to save power. Switch it off to keep the glass even on low battery.</string>
-    <string name="xo_chat_empty">Say something while you play. This chat is not saved.</string>
-    <string name="xo_chat_hint">Message</string>
     <string name="xo_chat_send">Send</string>
     <string name="partner_sheet_version_unknown">Version unknown (they may need to update)</string>
     <string name="partner_photo_download">Download</string>

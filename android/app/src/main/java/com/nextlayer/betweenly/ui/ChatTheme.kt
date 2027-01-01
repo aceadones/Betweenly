@@ -22,7 +22,7 @@ object ChatTheme {
     /** The longest side of a sticker or GIF is never shown smaller than this, so tiny ones stay easy to see. */
     val stickerMin = 120.dp
 
-    /** Solid wallpaper choices, in the same order as Store's "color:0" … "color:5". */
+    /** Solid wallpaper choices, in the same order as Store's "color:0" … "color:10". */
     val wallpapers: List<Color> = LdColors.wallpapers
 
     val viewerScrim = LdColors.cameraBg

@@ -12,8 +12,11 @@
 //!  4. All later data (location, battery, ring, avatar) is sealed with
 //!     XChaCha20-Poly1305 using that key.
 
+pub mod arcade;
 #[cfg(feature = "jni-api")]
 pub mod jni_api;
+#[cfg(feature = "jni-api")]
+pub mod arcade_jni;
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};

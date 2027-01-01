@@ -11,7 +11,8 @@ val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-fun prop(k: String, d: String = "") = localProps.getProperty(k) ?: d
+// -Prelay.url=... on the command line wins over local.properties, for test builds that must not reach the real relay.
+fun prop(k: String, d: String = "") = (findProperty(k) as? String) ?: localProps.getProperty(k) ?: d
 
 android {
     namespace = "com.nextlayer.betweenly"
@@ -20,8 +21,8 @@ android {
         applicationId = "com.nextlayer.betweenly"
         minSdk = 28
         targetSdk = 35
-        versionCode = 81
-        versionName = "1.1.2027"
+        versionCode = 82
+        versionName = "2.0.2027"
         ndk { abiFilters += listOf("arm64-v8a") }
         // DATA-FLOW: the only server the app talks to for messages/updates (besides map tiles + FCM).
         buildConfigField("String", "RELAY_URL", "\"${prop("relay.url", "https://loviedowpie-relay.example.workers.dev")}\"")

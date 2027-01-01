@@ -17,6 +17,7 @@
  *   PUT  /token/{mailbox}                     register my FCM token for wake-ups
  *   PUT  /file/{id}                           upload an encrypted attachment (<= 24 MB, kept 7 days)
  *   GET  /file/{id}                           download it (id is a 128-bit secret known to the pair)
+ *   GET  /play/{room}                         WebSocket for a live game: passes small sealed packets between two phones
  *   GET  /update/latest                       public JSON about the newest app release
  *   GET  /update/apk                          public APK of the newest release
  * (Updates are published by the developer with `wrangler kv key put`; nothing user-specific.)
@@ -27,6 +28,7 @@ import { DurableObject } from "cloudflare:workers";
 export interface Env {
   STORE: KVNamespace;
   MAILBOX: DurableObjectNamespace<Mailbox>;
+  ROOM: DurableObjectNamespace<Room>;
   FCM_SERVICE_ACCOUNT?: string;
 }
 
@@ -96,6 +98,12 @@ export default {
       if (p[0] === "wait" && HEX32.test(p[1] ?? "") && req.method === "GET") {
         const box = env.MAILBOX.get(env.MAILBOX.idFromName(p[1]));
         return json({ ready: await box.waitReady(25_000) });
+      }
+
+      // ---- live game room: two phones, small sealed packets, nothing kept ----
+      if (p[0] === "play" && HEX32.test(p[1] ?? "") && req.method === "GET") {
+        if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return json({ error: "websocket only" }, 426);
+        return env.ROOM.get(env.ROOM.idFromName(p[1])).fetch(req);
       }
 
       // ---- encrypted attachments ----------------------------------------
@@ -247,5 +255,44 @@ export class Mailbox extends DurableObject<Env> {
   }
   async alarm(): Promise<void> {
     this.ctx.storage.sql.exec("DELETE FROM q");
+  }
+}
+
+const ROOM_SOCKETS = 3; // two phones, plus one spare for a connection that dropped and has not timed out yet
+const ROOM_PACKET = 160; // bytes; a game packet is about 60
+
+/**
+ * DATA-FLOW: a live game between two phones. Each small sealed packet is handed to the other phone at once and
+ * never stored, logged or read. The room id is derived from the pair's secret key, so nobody else can find it.
+ * The room sleeps whenever nobody is sending.
+ */
+export class Room extends DurableObject<Env> {
+  async fetch(_req: Request): Promise<Response> {
+    const open = this.ctx.getWebSockets();
+    if (open.length >= ROOM_SOCKETS) open[0].close(1000, "replaced");
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1]);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+  private others(me: WebSocket, data: ArrayBuffer): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === me) continue;
+      try {
+        ws.send(data);
+      } catch {
+        // That side is closing. The next packet will not go there.
+      }
+    }
+  }
+  webSocketMessage(ws: WebSocket, data: ArrayBuffer | string): void {
+    if (typeof data === "string" || data.byteLength === 0 || data.byteLength > ROOM_PACKET) return;
+    this.others(ws, data);
+  }
+  webSocketClose(ws: WebSocket): void {
+    // One byte, 2 = "the other side left", so the game can say so at once.
+    this.others(ws, new Uint8Array([2]).buffer);
+  }
+  webSocketError(ws: WebSocket): void {
+    this.webSocketClose(ws);
   }
 }

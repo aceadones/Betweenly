@@ -143,9 +143,12 @@ object PetStore {
     /** One pet's look: skin 0 bunny / 1 kitten, and one accessory id (or -1) per slot. */
     data class Look(val skin: Int, val outfit: List<Int>, val name: String = "")
 
+    /** Accessories that were taken out, and the nearest one that stayed: necklace, Santa hat, star clips. */
+    private val REPLACED = mapOf(17 to 26, 22 to 10, 12 to 14, 0 to -1, 16 to -1, 23 to -1, 25 to -1)
+
     private fun parseOutfit(text: String?): List<Int> {
         val parts = (text ?: "").split(",").map { it.trim().toIntOrNull() ?: -1 }
-        return List(4) { i -> parts.getOrNull(i)?.takeIf { it in -1..40 } ?: -1 }
+        return List(4) { i -> parts.getOrNull(i)?.takeIf { it in -1..40 }?.let { REPLACED[it] ?: it } ?: -1 }
     }
 
     fun look(context: Context): Look {

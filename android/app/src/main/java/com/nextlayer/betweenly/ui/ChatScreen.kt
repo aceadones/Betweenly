@@ -1,5 +1,6 @@
 package com.nextlayer.betweenly.ui
 
+import androidx.compose.foundation.border
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -822,46 +823,49 @@ private fun ChatBody(
             }
             if (partnerOpen) PartnerSheet(storeRev) { partnerOpen = false }
             Box(Modifier.fillMaxSize()) {
+                // One bar: back, who you are talking to, the theme, and the rest behind the dots.
                 Row(
                     Modifier
                         .align(Alignment.TopCenter)
                         .zIndex(1f)
                         .onSizeChanged { headerPx = it.height }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .fillMaxWidth(),
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .fillMaxWidth()
+                        .darkGlass(RoundedCornerShape(30.dp))
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RingIconButton(
-                        onClick = onBack,
-                        icon = Lu.ArrowLeft,
-                        description = stringResource(R.string.back),
-                    )
-                    Spacer(Modifier.width(8.dp))
+                    PillIcon(onBack, Lu.ArrowLeft, stringResource(R.string.back), 44.dp)
                     Row(
                         Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .darkGlass(RoundedCornerShape(LdRadius.chip))
-                            .clip(RoundedCornerShape(LdRadius.chip))
+                            .clip(RoundedCornerShape(24.dp))
                             .clickable { partnerOpen = true }
-                            .padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RoundAvatar(storeRev, { Store.partnerAvatar(context) }, name, 36.dp)
-                        Spacer(Modifier.width(8.dp))
+                        val subtitle = if (reels) stringResource(R.string.tab_reels) else presence
+                        Box(
+                            Modifier.size(46.dp).border(
+                                2.dp,
+                                Brush.linearGradient(if (subtitle != null) listOf(LdColors.glow, Color(0xFFE9B872)) else List(2) { LdColors.onGlass.copy(alpha = 0.22f) }),
+                                CircleShape,
+                            ),
+                            contentAlignment = Alignment.Center,
+                        ) { RoundAvatar(storeRev, { Store.partnerAvatar(context) }, name, 38.dp) }
+                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 name,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleLarge,
                                 color = LdColors.onGlass,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val subtitle = if (reels) stringResource(R.string.tab_reels) else presence
-                            if (subtitle != null) {
+                            AnimatedVisibility(subtitle != null) {
                                 Text(
-                                    subtitle,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    subtitle.orEmpty(),
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = LdColors.onGlassMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -869,18 +873,19 @@ private fun ChatBody(
                             }
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
+                    PillIcon(onOpenBackground, Lu.Palette, stringResource(R.string.chat_theme), 44.dp)
                     Box {
-                        RingIconButton(
-                            onClick = {
+                        PillIcon(
+                            {
                                 overflowOpen = !overflowOpen
                                 if (overflowOpen) {
                                     attachOpen = false
                                     stickersOn = false
                                 }
                             },
-                            icon = Lu.EllipsisVertical,
-                            description = stringResource(R.string.chat_menu),
+                            Lu.EllipsisVertical,
+                            stringResource(R.string.chat_menu),
+                            44.dp,
                         )
                         AnchoredPopup(
                             visible = overflowOpen,
@@ -898,10 +903,6 @@ private fun ChatBody(
                                     )
                                     .padding(vertical = 8.dp),
                             ) {
-                                MenuLine(Lu.Palette, stringResource(R.string.chat_theme)) {
-                                    overflowOpen = false
-                                    onOpenBackground()
-                                }
                                 MenuLine(Lu.Settings, stringResource(R.string.chat_settings)) {
                                     overflowOpen = false
                                     onOpenSettings()
@@ -1846,62 +1847,28 @@ private fun Composer(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
             )
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            FilledCameraButton(onCamera)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 Modifier
                     .weight(1f)
-                    .padding(start = 8.dp)
-                    .heightIn(min = 48.dp)
-                    .darkGlass(RoundedCornerShape(24.dp)),
+                    .heightIn(min = 54.dp)
+                    .darkGlass(RoundedCornerShape(27.dp))
+                    .padding(horizontal = 5.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                Box(
-                    Modifier.weight(1f).heightIn(min = 48.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    when {
-                        recording -> VoiceRecordBar(recordMs, levels, recordCancel, recordLocked, recordPaused, onPauseRecording, onCancelRecording)
-                        voiceDraft != null -> VoiceDraftBar(voiceDraft)
-                        else -> ChatInputField(
-                            text = text,
-                            hint = stringResource(R.string.chat_hint),
-                            onText = onText,
-                            onKeyboardSend = onKeyboardSend,
-                            onImage = onImage,
-                            modifier = Modifier.fillMaxWidth(),
-                            focusTick = focusTick,
-                        )
-                    }
-                }
-                AnimatedVisibility(
-                    visible = showTools,
-                    enter = fadeIn(Motion.tween(180, Motion.easeOut)) + expandHorizontally(
-                        animationSpec = Motion.tween(220, Motion.easeInOut),
-                        expandFrom = Alignment.End,
-                    ),
-                    exit = fadeOut(Motion.tween(140, Motion.easeOut)) + shrinkHorizontally(
-                        animationSpec = Motion.tween(180, Motion.easeInOut),
-                        shrinkTowards = Alignment.End,
-                    ),
-                ) {
-                    Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PillIcon(onGallery, Lu.Image, stringResource(R.string.chat_gallery))
-                        PillIcon(onStickers, Lu.Smile, stringResource(R.string.chat_sticker_gif))
-                    }
-                }
                 if (voiceDraft != null) {
-                    Box(Modifier.padding(bottom = 4.dp)) {
+                    Box(Modifier.padding(bottom = 5.dp)) {
                         PillIcon(onDeleteVoice, Lu.Trash2, stringResource(R.string.chat_voice_delete))
                     }
                 } else if (showPlus) {
-                    Box(Modifier.padding(bottom = 4.dp).graphicsLayer { rotationZ = turn }) {
-                        PillIcon(onToggleAttach, Lu.CirclePlus, stringResource(R.string.chat_attach))
+                    Box(Modifier.padding(bottom = 5.dp)) {
+                        Box(Modifier.graphicsLayer { rotationZ = turn }) {
+                            PillIcon(onToggleAttach, Lu.CirclePlus, stringResource(R.string.chat_attach))
+                        }
                         AnchoredPopup(
                             visible = attachOpen,
                             above = true,
-                            alignEnd = true,
-                            origin = TransformOrigin(1f, 1f),
+                            origin = TransformOrigin(0f, 1f),
                             onDismiss = onDismissAttach,
                             // Not focusable: the keyboard stays open while the menu shows.
                             focusable = false,
@@ -1918,54 +1885,63 @@ private fun Composer(
                         }
                     }
                 }
-                MicOrSend(
-                    send = showSend,
-                    locked = recordLocked,
-                    onSend = if (recording && recordLocked) onSendRecording else if (voiceDraft != null) onSendVoice else onSend,
-                    onDown = down.value,
-                    onDrag = drag.value,
-                    onUp = up.value,
-                    modifier = Modifier.padding(bottom = 4.dp, end = 4.dp),
-                )
+                Box(
+                    Modifier.weight(1f).heightIn(min = 54.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    when {
+                        recording -> VoiceRecordBar(recordMs, levels, recordCancel, recordLocked, recordPaused, onPauseRecording, onCancelRecording)
+                        voiceDraft != null -> VoiceDraftBar(voiceDraft)
+                        else -> ChatInputField(
+                            text = text,
+                            hint = stringResource(R.string.chat_hint),
+                            onText = onText,
+                            onKeyboardSend = onKeyboardSend,
+                            onImage = onImage,
+                            modifier = Modifier.fillMaxWidth(),
+                            focusTick = focusTick,
+                        )
+                    }
+                }
+                if (!recording && voiceDraft == null) {
+                    Box(Modifier.padding(bottom = 5.dp)) { PillIcon(onStickers, Lu.Smile, stringResource(R.string.chat_sticker_gif)) }
+                }
+                AnimatedVisibility(
+                    visible = showTools,
+                    enter = fadeIn(Motion.tween(180, Motion.easeOut)) + expandHorizontally(
+                        animationSpec = Motion.tween(220, Motion.easeInOut),
+                        expandFrom = Alignment.End,
+                    ),
+                    exit = fadeOut(Motion.tween(140, Motion.easeOut)) + shrinkHorizontally(
+                        animationSpec = Motion.tween(180, Motion.easeInOut),
+                        shrinkTowards = Alignment.End,
+                    ),
+                ) {
+                    Box(Modifier.padding(bottom = 5.dp)) { PillIcon(onCamera, Lu.Camera, stringResource(R.string.chat_camera)) }
+                }
             }
+            MicOrSend(
+                send = showSend,
+                locked = recordLocked,
+                onSend = if (recording && recordLocked) onSendRecording else if (voiceDraft != null) onSendVoice else onSend,
+                onDown = down.value,
+                onDrag = drag.value,
+                onUp = up.value,
+            )
         }
     }
 }
 
-@Composable
-private fun FilledCameraButton(onClick: () -> Unit) {
-    val press = remember { MutableInteractionSource() }
-    Box(
-        Modifier
-            .padding(bottom = 2.dp)
-            .pressScale(press)
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(LdColors.primary)
-            .clickable(
-                interactionSource = press,
-                indication = LocalIndication.current,
-                role = Role.Button,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        LuIcon(
-            Lu.Camera,
-            contentDescription = stringResource(R.string.chat_camera),
-            tint = Color.White,
-            size = 24.dp,
-        )
-    }
-}
+/** The round crimson button at the end of the input bar: hold to record, or send. */
+private val RoundAction = Modifier.size(54.dp).clip(CircleShape)
 
 @Composable
-private fun PillIcon(onClick: () -> Unit, icon: ImageVector, description: String) {
+private fun PillIcon(onClick: () -> Unit, icon: ImageVector, description: String, size: androidx.compose.ui.unit.Dp = 44.dp) {
     val press = remember { MutableInteractionSource() }
     Box(
         Modifier
             .pressScale(press)
-            .size(40.dp)
+            .size(size)
             .clip(CircleShape)
             .clickable(
                 interactionSource = press,
@@ -1989,18 +1965,13 @@ private fun MicOrSend(
     onUp: (Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bg by animateColorAsState(
-        targetValue = if (send) LdColors.primary else Color.Transparent,
-        animationSpec = Motion.tween(160, Motion.easeOut),
-        label = "micSend",
-    )
+    val bg = Brush.linearGradient(listOf(LdColors.primary, LdColors.deep))
     if (send) {
         val press = remember { MutableInteractionSource() }
         Box(
             modifier
                 .pressScale(press)
-                .size(40.dp)
-                .clip(CircleShape)
+                .then(RoundAction)
                 .background(bg)
                 .clickable(
                     interactionSource = press,
@@ -2018,7 +1989,7 @@ private fun MicOrSend(
             )
         }
     } else {
-        Box(modifier, contentAlignment = Alignment.Center) {
+        Box(modifier.then(RoundAction).background(bg), contentAlignment = Alignment.Center) {
             MicHold(locked, onDown, onDrag, onUp)
         }
     }
@@ -2037,7 +2008,7 @@ private fun MicHold(
     val micLabel = stringResource(if (locked) R.string.chat_voice_stop else R.string.chat_mic)
     Box(
         Modifier
-            .size(40.dp)
+            .size(54.dp)
             .semantics { contentDescription = micLabel }
             .pointerInput(Unit) {
                 val cancelPx = 72.dp.toPx()
@@ -2064,7 +2035,7 @@ private fun MicHold(
         LuIcon(
             if (locked) Lu.Pause else Lu.Mic,
             contentDescription = micLabel,
-            tint = LdColors.onGlass,
+            tint = Color.White,
             size = 24.dp,
         )
     }

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pet_act_hi">Say hi</string>
+    <string name="pet_act_dance">Dance</string>
+    <string name="pet_act_cuddle">Cuddle</string>
+    <string name="pet_act_spin">Spin</string>
+    <string name="pet_stage_view">Your two pets. Tap one and it says hi.</string>
+    <string name="pet_kind_bunny">Bunny</string>
+    <string name="pet_kind_kitten">Kitten</string>
+    <string name="pet_wear_head">Hats</string>
+    <string name="pet_wear_face">Glasses</string>
+    <string name="pet_wear_neck">Neck</string>
+    <string name="pet_wear_back">Back and hands</string>
+    <string name="pet_wear_note">They wear it in the Hangout too.</string>
+    <string name="acc_crown">Crown</string>
+    <string name="acc_flowercrown">Flower crown</string>
+    <string name="acc_headphones">Headphones</string>
+    <string name="acc_hairbow">Hair bow</string>
+    <string name="acc_beanie">Beanie</string>
+    <string name="acc_wizard">Wizard hat</string>
+    <string name="acc_strawberry">Strawberry</string>
+    <string name="acc_halo">Halo</string>
+    <string name="acc_cap">Cap</string>
+    <string name="acc_tophat">Top hat</string>
+    <string name="acc_roundglasses">Round</string>
+    <string name="acc_heartglasses">Hearts</string>
+    <string name="acc_starglasses">Stars</string>
+    <string name="acc_sunglasses">Sunglasses</string>
+    <string name="acc_scarf">Scarf</string>
+    <string name="acc_bowtie">Bow tie</string>
+    <string name="acc_pearls">Pearls</string>
+    <string name="acc_bellcollar">Bell</string>
+    <string name="acc_bandana">Bandana</string>
+    <string name="acc_cape">Cape</string>
+    <string name="acc_wings">Angel wings</string>
+    <string name="acc_butterfly">Butterfly</string>
+    <string name="acc_balloon">Balloon</string>
+    <string name="acc_rose">Bouquet</string>
+    <string name="acc_wand">Star wand</string>
+    <string name="acc_guitar">Guitar</string>
+    <string name="acc_backpack">Backpack</string>
+</resources>

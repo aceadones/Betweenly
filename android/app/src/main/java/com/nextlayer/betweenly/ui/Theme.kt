@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -157,6 +158,12 @@ object LdColors {
         Color(0xFFFFD6DE),
         Color(0xFFE4D7F6),
         Color(0xFF1A0A12),
+        // Dark ones, added later: the order is what the messages carry, so new colours only go at the end.
+        Color(0xFF3A1022),
+        Color(0xFF241536),
+        Color(0xFF12243A),
+        Color(0xFF122B24),
+        Color(0xFF33201A),
     )
 
     val inkRed = Color(0xFFD64545)
@@ -301,30 +308,67 @@ private val AppType = Typography(
 )
 
 /**
+ * The letter look: the phone's own serif, lighter weights and normal spacing, a little more air between lines.
+ * Uses the font Android ships, so it adds nothing to the download and loads nothing from the network.
+ */
+private val LetterType = Typography().let { b ->
+    fun TextStyle.serif(w: FontWeight, extraLine: Float = 0f) =
+        copy(fontFamily = FontFamily.Serif, fontWeight = w, letterSpacing = 0.sp, lineHeight = (lineHeight.value + extraLine).sp)
+    Typography(
+        displayLarge = b.displayLarge.serif(FontWeight.Medium),
+        displayMedium = b.displayMedium.serif(FontWeight.Medium),
+        displaySmall = b.displaySmall.serif(FontWeight.Medium),
+        headlineLarge = b.headlineLarge.serif(FontWeight.Medium),
+        headlineMedium = b.headlineMedium.serif(FontWeight.Medium),
+        headlineSmall = b.headlineSmall.serif(FontWeight.Medium),
+        titleLarge = b.titleLarge.serif(FontWeight.SemiBold),
+        titleMedium = b.titleMedium.serif(FontWeight.SemiBold),
+        titleSmall = b.titleSmall.serif(FontWeight.SemiBold),
+        bodyLarge = b.bodyLarge.serif(FontWeight.Normal, 1f),
+        bodyMedium = b.bodyMedium.serif(FontWeight.Normal, 1f),
+        bodySmall = b.bodySmall.serif(FontWeight.Normal),
+        labelLarge = b.labelLarge.serif(FontWeight.SemiBold),
+        labelMedium = b.labelMedium.serif(FontWeight.SemiBold),
+        labelSmall = b.labelSmall.serif(FontWeight.Normal),
+    )
+}
+
+/** True while the person has picked the letter font. Set by [BetweenlyTheme], read by [LdType]. */
+internal object LdFont {
+    var letter by mutableStateOf(false)
+}
+
+/**
  * Display, Title, Body, and Caption stay on the compact scale used by sheets.
  * [Hero], [Lead], and [PageTitle] are the editorial sizes for story screens.
  */
 object LdType {
-    val Hero = TextStyle(
+    private val HeroModern = TextStyle(
         fontSize = 56.sp,
         lineHeight = 60.sp,
         fontWeight = FontWeight.ExtraBold,
         letterSpacing = (-1.8).sp,
     )
+    private val HeroLetter = HeroModern.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
+    val Hero: TextStyle get() = if (LdFont.letter) HeroLetter else HeroModern
 
-    val Lead = TextStyle(
+    private val LeadModern = TextStyle(
         fontSize = 40.sp,
         lineHeight = 44.sp,
         fontWeight = FontWeight.ExtraBold,
         letterSpacing = (-1.2).sp,
     )
+    private val LeadLetter = LeadModern.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
+    val Lead: TextStyle get() = if (LdFont.letter) LeadLetter else LeadModern
 
-    val PageTitle = TextStyle(
+    private val PageTitleModern = TextStyle(
         fontSize = 30.sp,
         lineHeight = 34.sp,
         fontWeight = FontWeight.ExtraBold,
         letterSpacing = (-0.6).sp,
     )
+    private val PageTitleLetter = PageTitleModern.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
+    val PageTitle: TextStyle get() = if (LdFont.letter) PageTitleLetter else PageTitleModern
 
     val Display: TextStyle
         @Composable get() = MaterialTheme.typography.headlineLarge
@@ -431,9 +475,11 @@ fun BetweenlyTheme(content: @Composable () -> Unit) {
     LdColors.surfaceStyle = if (saver && saving) "off" else chosen
     val animationsOn = Store.animationsFlow(context).collectAsState().value
     Motion.bind(animationsOn)
+    val letterFont = Store.appFontFlow(context).collectAsState().value == "letter"
+    LdFont.letter = letterFont
     MaterialTheme(
         colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
-        typography = AppType,
+        typography = if (letterFont) LetterType else AppType,
         shapes = AppShapes,
     ) {
         Box(Modifier.fillMaxSize()) {

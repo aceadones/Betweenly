@@ -112,14 +112,14 @@ object ChatStore {
         synchronized(unreadLock) {
             if (AppState.reelsOpen) return
             val next = (appPrefs(context).getInt(REEL_UNREAD, 0) + 1).coerceIn(0, 999)
-            try { appPrefs(context).edit().putInt(REEL_UNREAD, next).commit() } catch (_: Exception) { }
+            try { appPrefs(context).edit().putInt(REEL_UNREAD, next).apply() } catch (_: Exception) { }
             reelUnreadMut.value = next
         }
     }
 
     fun markReelsRead(context: Context) {
         synchronized(unreadLock) {
-            try { appPrefs(context).edit().putInt(REEL_UNREAD, 0).commit() } catch (_: Exception) { }
+            try { appPrefs(context).edit().putInt(REEL_UNREAD, 0).apply() } catch (_: Exception) { }
             reelUnreadMut.value = 0
         }
     }
@@ -166,7 +166,7 @@ object ChatStore {
 
     private fun writeUnread(context: Context, count: Int) {
         try {
-            appPrefs(context).edit().putInt(UNREAD, count.coerceIn(0, 999)).commit()
+            appPrefs(context).edit().putInt(UNREAD, count.coerceIn(0, 999)).apply()
         } catch (_: Exception) {
             // The in-memory count still updates so this process shows the badge.
         }

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="games_sec_arcade">Arcade</string>
+    <string name="arc_kart">Heart Kart</string>
+    <string name="arc_kart_sub">Three-lap race</string>
+    <string name="arc_kart_how">Three laps. Hold Drift in a corner and let go for a boost. Drive through gold hearts to get something to use.</string>
+    <string name="arc_hop">Sky Hop</string>
+    <string name="arc_hop_sub">Race to the top</string>
+    <string name="arc_hop_how">You bounce by yourself. Steer to the next island, and tap Hop for one extra jump in the air. First to the gold heart wins.</string>
+    <string name="arc_snow">Snowball Fight</string>
+    <string name="arc_snow_sub">Dodge and throw</string>
+    <string name="arc_snow_how">Run, hide behind the snow and throw. Your aim is automatic. Five hits and you are a snowman.</string>
+    <string name="arc_tanks">Tiny Tanks</string>
+    <string name="arc_tanks_sub">Bouncing shots</string>
+    <string name="arc_tanks_how">Shots bounce off the walls, and they can come back to you. First to five wins.</string>
+    <string name="arc_tower">Stack Tower</string>
+    <string name="arc_tower_sub">Build it together</string>
+    <string name="arc_tower_how">Take turns dropping a block. What hangs over is cut off. Miss the tower and you lose.</string>
+    <string name="arc_together">Play with %1$s</string>
+    <string name="arc_invite">Invite %1$s in chat</string>
+    <string name="arc_invited">Invite sent</string>
+    <string name="arc_practice">Practice against the computer</string>
+    <string name="arc_easy">Easy</string>
+    <string name="arc_normal">Normal</string>
+    <string name="arc_hard">Hard</string>
+    <string name="arc_computer">Computer</string>
+    <string name="arc_connecting">Connecting</string>
+    <string name="arc_waiting">Waiting for %1$s</string>
+    <string name="arc_waiting_sub">The game starts when %1$s opens it and taps Play too.</string>
+    <string name="arc_waiting_round">The next round starts when you have both tapped Play again.</string>
+    <string name="arc_away">%1$s lost the connection</string>
+    <string name="arc_away_sub">The game goes on as soon as they are back.</string>
+    <string name="arc_no_room">Playing together is not ready yet</string>
+    <string name="arc_no_room_sub">The server needs an update first. You can practice against the computer now.</string>
+    <string name="arc_won">You won!</string>
+    <string name="arc_lost">%1$s won this one</string>
+    <string name="arc_lost_computer">The computer won</string>
+    <string name="arc_draw">A draw</string>
+    <string name="arc_again">Play again</string>
+    <string name="arc_wants_again">%1$s wants another round</string>
+    <string name="arc_leave">Leave</string>
+    <string name="arc_lap">Lap %1$d of 3</string>
+    <plurals name="arc_floors">
+        <item quantity="one">%1$d floor</item>
+        <item quantity="other">%1$d floors</item>
+    </plurals>
+    <string name="arc_first">1st</string>
+    <string name="arc_second">2nd</string>
+    <string name="arc_btn_drift">Drift</string>
+    <string name="arc_btn_hop">Hop</string>
+    <string name="arc_btn_drop">Drop</string>
+    <string name="arc_btn_throw">Fire</string>
+    <string name="arc_btn_boost">Boost</string>
+    <string name="arc_btn_heart">Heart</string>
+</resources>

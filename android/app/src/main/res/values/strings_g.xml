@@ -12,25 +12,6 @@
     <string name="partner_sheet_battery_label">Battery</string>
     <string name="partner_sheet_tap_photo">Tap the photo to see it larger</string>
 
-    <string name="acc_flowercrown">Flower crown</string>
-    <string name="acc_beanie">Beanie</string>
-    <string name="acc_halo">Halo</string>
-    <string name="acc_starclips">Star clips</string>
-    <string name="acc_headphones">Headphones</string>
-    <string name="acc_hairbow">Hair bow</string>
-    <string name="acc_roundglasses">Round glasses</string>
-    <string name="acc_cheeks">Rosy cheeks</string>
-    <string name="acc_necklace">Heart necklace</string>
-    <string name="acc_bellcollar">Bell collar</string>
-    <string name="acc_cape">Cape</string>
-    <string name="acc_balloon">Balloon</string>
-    <string name="acc_wand">Magic wand</string>
-    <string name="acc_santa">Santa hat</string>
-    <string name="acc_catears">Cat ears</string>
-    <string name="acc_starglasses">Star glasses</string>
-    <string name="acc_moustache">Moustache</string>
-    <string name="acc_pearls">Pearls</string>
-    <string name="acc_rose">Rose</string>
     <string name="draw_add_image">Add photo</string>
     <string name="draw_img_done">Done</string>
     <string name="draw_img_remove">Remove</string>

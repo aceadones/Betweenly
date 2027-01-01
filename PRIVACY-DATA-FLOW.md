@@ -24,7 +24,7 @@ File bytes use a fresh 32-byte key, XChaCha20-Poly1305, additional data `file`, 
 | Session key and file keys | Never in the clear | Phones, Keystore-wrapped | The two phones |
 | FCM token | Yes | Relay KV `tok:{inbox}`, TLS only, 60-day TTL | The relay, and Google |
 | Wake ping | Yes | Google FCM, body `{w:"1"}` | Google sees that a ping happened. The body has no message, name, or place. |
-| Map tiles | Yes, when you open the map | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | The tile host sees the square and your IP. User-Agent `Betweenly/<version> (Android; com.nextlayer.betweenly)`. At most 2 downloads at once. Cached 30 MB on disk and about 18 MB in memory. |
+| Map tiles | Yes, when you open the map | `https://tiles.openfreemap.org/planet/<version>/{z}/{x}/{y}.pbf`, and `https://tiles.openfreemap.org/planet` about once a week for the current version | The tile host (OpenFreeMap) sees the square and your IP. Squares are never finer than zoom 14, about 2 km across, however close you look. No key, no account, no cookie. User-Agent `Betweenly/<version> (Android; com.nextlayer.betweenly)`. At most 4 downloads at once. Cached 30 MB on disk for up to 30 days. |
 | Update check | Yes, at launch (at most every 6 hours) and when you tap Check for updates | Relay `/update/latest` and `/update/apk`, and `https://api.github.com/repos/aceadones/Betweenly/releases/latest` | Public release metadata and the APK. The relay sees your IP. GitHub sees your IP only when that repo answers. A 401, 403, or 404 is ignored. An APK is downloaded only after you tap Update, from the relay or from a GitHub host on the allowlist (`github.com`, `api.github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`, `github-releases.githubusercontent.com`). The phone checks SHA-256 and that the APK is signed with the same certificate as this install. The Duet install button can still hand `https://github.com/aceadones/Duet/releases` to the browser. That browser request is separate. |
 | Chat, reactions, replies, unsends | Yes, sealed | Relay mailbox | The partner. Unsend is an id only, and `wake` is off. |
 | Attachments, drawing PNGs, wallpaper photos | Yes, sealed file plus a sealed pointer | Relay `/file/{id}` for 7 days, pointer in the mailbox | The partner, after decrypt. The key is only in the pointer. |
@@ -72,13 +72,13 @@ Pairing is not one of those types. It is `PUT` and `GET /pair/{rendezvous}/{a|b}
 
 Share my location arms one inexact alarm about every 10 minutes (`AlarmManager.setAndAllowWhileIdle`). Each tick sends one `loc`, or a `bat` if there is no permission or the cached fix is older than 30 minutes. `live` is false. `wake` is off.
 
-Live location is a foreground service. The request interval is 5 seconds and 5 metres. A point is sent when you have moved at least 5 metres, or 30 seconds after the previous send. Those points use `wake` off. Stopping sends one `loc` with `live` false, or a `bat`, with `wake` on.
+Live location is a foreground service. The request interval is 5 seconds and 5 metres. After three minutes in one place the interval becomes 30 seconds until you move again. A point is sent when you have moved at least 5 metres, or, if a new fix arrives, two minutes after the previous send. Those points use `wake` off. Stopping sends one `loc` with `live` false, or a `bat`, with `wake` on.
 
 Turning sharing off sends `share` with `on` false and `wake` on, and does not send coordinates again. The partner’s phone still has the last coordinates. The map can show them as paused until unpair.
 
 Distance is a haversine on this phone between Play services `lastLocation` and the partner’s last point. It is not uploaded. The home screen formats miles for US, GB, LR, and MM, otherwise metres under 1 km and kilometres above.
 
-Battery percent and charging come from `BatteryManager` sticky extras on the sending phone. A separate encrypted `bat` message is sent when the percent moves by 5 or more, or charging changes, while the process is alive. An inexact alarm about every 30 minutes sends again if the process was dead. This runs even when location sharing is off, and it does not include coordinates. `wake` is off. The partner’s screen shows that percent and how long ago it arrived. A reading an hour old or more is shown muted.
+Battery percent and charging come from `BatteryManager` sticky extras on the sending phone. A separate encrypted `bat` message is sent when the percent moves by 1 or more, at most every 5 minutes, and at once when it moves by 5 or charging changes, while the process is alive. An inexact alarm about every 30 minutes sends again if the process was dead. This runs even when location sharing is off, and it does not include coordinates. `wake` is off. The partner’s screen shows that percent and how long ago it arrived. A reading an hour old or more is shown muted.
 
 ### Ring, ping, notifications
 
@@ -211,8 +211,33 @@ The small chat under X and O and under Dots and Boxes is now kept on this phone 
 
 ## Battery refresh (0.8.4)
 
-Tapping the battery card on the Location page sends one encrypted `batreq` message (no content) with an empty wake ping, at most once every 20 seconds. Your partner's phone answers with its usual encrypted battery message, at most once every 30 seconds, and shows no notification.
+Tapping the battery card on the Location page sends one encrypted `batreq` message (no content) with an empty wake ping, at most once every 20 seconds. The app also asks by itself when you open that page and every 5 minutes while it is on screen, never in the background. Your partner's phone answers with its usual encrypted battery message, at most once every 30 seconds, and shows no notification.
 
 ## Live kiss (0.9.0)
 
 The Touch screen has a Kiss mode. While you hold the heart it sends encrypted `kiss` messages (`on` = true, with an empty wake ping on the first one, then a keep-alive about every 1.5 seconds) and one with `on` = false when you let go. They carry no content. Your partner's phone buzzes for a few seconds on each `on` and stops by itself if the signal stops. The Touch screen refreshes the inbox every second while it is open.
+
+## Phone location switched off
+
+If you share your location and then switch off location for the whole phone, the next encrypted `bat` message carries one extra yes/no field (`loff`), so your partner's screen can say "Phone location is switched off" instead of showing an old place without a reason. It is sent only while sharing is on. The app cannot switch the phone's location back on; it only offers a button to the system setting.
+
+## Live arcade games
+
+Heart Kart, Sky Hop, Snowball Fight, Tiny Tanks and Stack Tower use one WebSocket to the relay (`/play/<room>`) while a two-player game is on screen. It closes when you leave the game or the app goes to the background. Practice against the computer uses no network.
+
+- **What is sent:** about 15 small packets a second with positions and moves in the game, about 0.25 MB a minute measured for Heart Kart (sent and received, one phone).
+- **Encryption:** each packet is sealed on the phone (XChaCha20-Poly1305) with a key derived from your session key for that game. Repeated or altered packets are refused.
+- **What the relay sees:** a random-looking room id (the same one each time the two of you play that game), when two phones are connected to it, their IP addresses, and packet sizes. It passes packets on and stores none of them.
+- **Results:** the result of a finished game is kept like the other games' scores.
+
+### Hangout
+
+The Hangout (a shared 3D house) uses the same link, with the same encryption and the same view for the relay. Its packets hold your pet's position, pose, kind and the four things it wears. About 0.3 MB a minute, measured (sent and received, one phone). Nothing runs once you leave the page. The weather and time of day there are made up by the app; no location is used.
+
+### Comments and reactions in games
+
+A comment or reaction in a game is one small encrypted message, like a chat message. The relay cannot read it or tell which game it belongs to.
+
+## Pets
+
+The pets are drawn on the phone by the app's own code. Nothing is downloaded. What a pet wears reaches your partner in the encrypted pet message.

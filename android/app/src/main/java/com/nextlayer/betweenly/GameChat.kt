@@ -119,11 +119,16 @@ object GameChat {
     }
 
     /** The games that have a chat. Draw and Guess is "dg". */
-    val KEYS = setOf("xo", "dab", "c4", "hang", "duel", "dg")
+    val KEYS = setOf("xo", "dab", "c4", "hang", "duel", "dg", "hangout") + ArcadeCore.IDS
 
     /** Reactions travel as a zero-width mark plus one emoji, so an older build shows just the emoji as a chat line. */
     private const val REACT_MARK = "\u200B"
-    private val REACT_EMOJI = mapOf("heart" to "\u2764\uFE0F", "laugh" to "\uD83D\uDE02", "cool" to "\uD83D\uDE0E", "steam" to "\uD83D\uDE24")
+    private val REACT_EMOJI = mapOf(
+        "heart" to "\u2764\uFE0F", "laugh" to "\uD83D\uDE02", "cool" to "\uD83D\uDE0E", "steam" to "\uD83D\uDE24",
+        "kiss" to "\uD83D\uDE18", "scared" to "\uD83D\uDE28", "cry" to "\uD83D\uDE2D", "shock" to "\uD83D\uDE31", "tease" to "\uD83D\uDE1C",
+        "think" to "\uD83E\uDD14", "sleepy" to "\uD83D\uDE34", "party" to "\uD83E\uDD73", "dizzy" to "\uD83D\uDE35", "cold" to "\uD83E\uDD76",
+        "boom" to "\uD83D\uDCA5", "crown" to "\uD83D\uDC51",
+    )
 
     private fun reactionOf(text: String): String? {
         if (!text.startsWith(REACT_MARK)) return null
@@ -131,7 +136,7 @@ object GameChat {
         return REACT_EMOJI.entries.firstOrNull { it.value == rest }?.key
     }
 
-    /** Sends a reaction ("heart", "laugh", "cool" or "steam") to my partner. It is not saved in the chat. */
+    /** Sends a reaction (a key of [REACT_EMOJI]) to my partner. It is not saved in the chat. */
     suspend fun sendReaction(context: Context, key: String, kind: String): Boolean {
         val emoji = REACT_EMOJI[kind] ?: return false
         return try {

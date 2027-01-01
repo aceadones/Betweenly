@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -12,16 +13,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +38,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,7 +61,7 @@ internal class LobbyTile(
 
 /**
  * The Games page as a lobby: a header, the scoreboard of the two of you, then big chunky game tiles with a 3D
- * edge, two to a row. Hold a tile to pin it to the Activity rack. DATA-FLOW: none.
+ * edge, in shelves that scroll sideways. The pin on a tile (or a hold) puts it on the top shelf and on the Activity rack. DATA-FLOW: none.
  */
 @Composable
 internal fun GameLobby(onBack: () -> Unit, tiles: List<LobbyTile>, listState: androidx.compose.foundation.lazy.LazyListState) {
@@ -84,19 +87,55 @@ internal fun GameLobby(onBack: () -> Unit, tiles: List<LobbyTile>, listState: an
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                item(key = "board") { GameLeaderboard(GameStats.KEYS.filter { k -> k != "dg" || tiles.any { it.id == "dg" } }) }
-                items(tiles.chunked(2).size, key = { "row$it" }) { r ->
-                    Row(Modifier.fillMaxWidth().height(190.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        for (i in 0 until 2) {
-                            val t = tiles.getOrNull(r * 2 + i)
-                            if (t == null) Spacer(Modifier.weight(1f)) else LobbyCard(t, Modifier.weight(1f).fillMaxSize())
-                        }
+                item(key = "board") {
+                    GameLeaderboard(GameStats.KEYS.filter { k -> k != "dg" || tiles.any { it.id == "dg" } }, Modifier.padding(horizontal = 16.dp))
+                }
+                val pinned = tiles.filter { it.pinned }
+                item(key = "pinned") {
+                    if (pinned.isEmpty()) {
+                        Text(stringResource(R.string.games_pin_hint), color = GameInkMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+                    } else {
+                        GameShelf(stringResource(R.string.games_sec_pinned), pinned)
                     }
                 }
+                for (sec in GameSection.entries) {
+                    val group = tiles.filter { gameSection(it.id) == sec }
+                    if (group.isNotEmpty()) item(key = sec.name) { GameShelf(stringResource(sec.title), group) }
+                }
             }
+        }
+    }
+}
+
+/** The shelves of the Game room, in order. A new game only needs a line in [gameSection]. */
+internal enum class GameSection(val title: Int) {
+    Arcade(R.string.games_sec_arcade),
+    Board(R.string.games_sec_board),
+    Words(R.string.games_sec_words),
+}
+
+internal fun gameSection(id: String): GameSection = when (id) {
+    in com.nextlayer.betweenly.ArcadeCore.IDS -> GameSection.Arcade
+    "hang", "duel", "dg" -> GameSection.Words
+    else -> GameSection.Board
+}
+
+/** One titled row of games that scrolls sideways. */
+@Composable
+private fun GameShelf(title: String, tiles: List<LobbyTile>) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            title,
+            color = Color.White,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 20.dp).semantics { heading() },
+        )
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(tiles.size, key = { tiles[it].id }) { LobbyCard(tiles[it], Modifier.size(156.dp, 190.dp)) }
         }
     }
 }
@@ -129,7 +168,7 @@ private fun LobbyCard(t: LobbyTile, modifier: Modifier) {
                 t.media()
             }
             val icon = rememberDrawableId("ic_game_${t.id}")
-            if (icon != 0) {
+            if (icon != 0 && bg != 0) {
                 Image(
                     painterResource(icon), null, contentScale = ContentScale.Fit,
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp).size(104.dp),
@@ -141,13 +180,18 @@ private fun LobbyCard(t: LobbyTile, modifier: Modifier) {
                 ),
             )
             Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                Text(t.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Text(t.title, color = Color.White, fontSize = 18.sp, lineHeight = 21.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2)
                 Text(t.subtitle, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 1)
             }
-            if (t.pinned) {
+            val pinLabel = stringResource(if (t.pinned) R.string.games_unpin else R.string.games_pin, t.title)
+            Box(
+                Modifier.align(Alignment.TopEnd).size(48.dp).clickable(role = Role.Button, onClickLabel = pinLabel, onClick = t.onLong),
+                contentAlignment = Alignment.Center,
+            ) {
                 Box(
-                    Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color.Black.copy(alpha = 0.45f), androidx.compose.foundation.shape.CircleShape).padding(5.dp),
-                ) { LuIcon(Lu.Pin, contentDescription = null, tint = Color.White, size = 13.dp) }
+                    Modifier.size(30.dp).background(if (t.pinned) Color.White else Color.Black.copy(alpha = 0.4f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { LuIcon(Lu.Pin, contentDescription = pinLabel, tint = if (t.pinned) CandyCrimson.face else Color.White, size = 15.dp) }
             }
         }
     }

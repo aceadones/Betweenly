@@ -57,7 +57,7 @@ object DuetState {
                     .putString(ARTIST, now.artist)
                     .putBoolean(PLAYING, now.playing)
                     .putLong(AT, now.at)
-                    .commit()
+                    .apply()
             }
         } catch (_: Exception) {
             return

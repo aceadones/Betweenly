@@ -1,5 +1,6 @@
 package com.nextlayer.betweenly.ui
 
+import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -97,8 +98,11 @@ fun LettersScreen(onBack: () -> Unit) {
     ) {
         when {
             writing -> Writer(special, onDone = { writing = false })
-            opened != null && !opened.isSpecialLetter() -> Reader(opened, if (opened.mine) me else partner)
-            letters.isEmpty() -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+            letters.isEmpty() -> Column(
+                Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                MiniEnvelope(sealed = true, Modifier.width(230.dp))
                 Text(stringResource(R.string.letters_empty), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.bodyLarge, color = LdColors.colors.inkMuted)
             }
             else -> LazyColumn(
@@ -110,39 +114,37 @@ fun LettersScreen(onBack: () -> Unit) {
                     val on = runCatching { LocalDate.parse(letter.d.optString("on")) }.getOrNull() ?: today
                     val locked = on.isAfter(today)
                     val days = ChronoUnit.DAYS.between(today, on)
-                    GlassCardButton(
-                        onClick = { if (!locked) openId = letter.id },
-                        modifier = Modifier.fillMaxWidth().animateItem(),
+                    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    val shape = RoundedCornerShape(LdRadius.card)
+                    Row(
+                        Modifier.fillMaxWidth().animateItem().pressScale(press).clip(shape).background(LetterCard)
+                            .border(1.dp, Color(0x59E9B872), shape)
+                            .clickable(press, androidx.compose.foundation.LocalIndication.current, enabled = !locked) { openId = letter.id }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Row(
-                            Modifier.heightIn(min = 72.dp).padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            if (letter.isSpecialLetter()) {
-                                Image(painterResource(R.drawable.ny_letter), null, Modifier.width(76.dp))
-                            } else {
-                                LuIcon(if (locked) Lu.Lock else Lu.Heart, null, tint = LdColors.primary, size = 30.dp)
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    if (locked) stringResource(R.string.letters_sealed) else letter.d.optString("title").ifBlank { stringResource(if (letter.isSpecialLetter()) R.string.ny_card else R.string.letters_untitled) },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = LdColors.onGlass,
-                                )
-                                Text(
-                                    (if (letter.mine) me else partner) + " · " + if (locked) stringResource(R.string.letters_opens_in, on.toString(), days) else stringResource(R.string.letters_tap_open),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LdColors.onGlassMuted,
-                                )
-                            }
+                        if (letter.isSpecialLetter()) Image(painterResource(R.drawable.ny_letter), null, Modifier.width(112.dp))
+                        else MiniEnvelope(sealed = locked, Modifier.width(112.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                if (locked) stringResource(R.string.letters_sealed) else letter.d.optString("title").ifBlank { stringResource(if (letter.isSpecialLetter()) R.string.ny_card else R.string.letters_untitled) },
+                                style = MaterialTheme.typography.titleLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif),
+                                color = Color(0xFFF8E9DC), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                            Text(stringResource(R.string.letters_from, if (letter.mine) me else partner), style = MaterialTheme.typography.bodyMedium, color = Color(0xFFCBB0A8))
+                            Text(
+                                if (locked) stringResource(R.string.letters_opens_in, on.toString(), days) else stringResource(R.string.letters_tap_open),
+                                style = MaterialTheme.typography.labelLarge, color = Color(0xFFE9B872),
+                            )
                         }
                     }
                 }
             }
         }
     }
-    if (opened != null && opened.isSpecialLetter()) SpecialLetterView(opened) { openId = null }
+    // Every letter opens the same way: break the seal, the paper slides out.
+    if (opened != null) SpecialLetterView(opened) { openId = null }
 }
 
 @Composable
@@ -214,19 +216,4 @@ private fun Writer(special: Boolean, onDone: () -> Unit) {
     }
 }
 
-@Composable
-private fun Reader(letter: SharedItem, from: String) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(letter.d.optString("title").ifBlank { stringResource(R.string.letters_untitled) }, style = MaterialTheme.typography.headlineSmall, color = LdColors.colors.ink, modifier = Modifier.appear(0))
-        Text(stringResource(R.string.letters_from, from), style = MaterialTheme.typography.labelLarge, color = LdColors.colors.inkMuted, modifier = Modifier.appear(1))
-        Text(
-            letter.d.optString("body"),
-            modifier = Modifier.fillMaxWidth().appear(2).ldGlass(RoundedCornerShape(LdRadius.card)).padding(18.dp),
-            style = MaterialTheme.typography.bodyLarge,
-            color = LdColors.onGlass,
-        )
-    }
-}
+private val LetterCard = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF5A1730), Color(0xFF2A0C18)))

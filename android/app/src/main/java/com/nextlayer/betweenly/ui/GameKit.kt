@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -81,11 +82,16 @@ internal val CandyYellow = Candy(Color(0xFFF0B545), Color(0xFFB07F18))
 internal val CandyGrey = Candy(Color(0xFF9A8590), Color(0xFF66535C))
 internal val CandyRed = Candy(Color(0xFFA82A47), Color(0xFF5E1328))
 
-private val KeyText = TextStyle(
+private val KeyTextModern = TextStyle(
     fontSize = 20.sp,
     fontWeight = FontWeight.ExtraBold,
     shadow = Shadow(Color.Black.copy(alpha = 0.28f), Offset(0f, 2f), 3f),
 )
+
+private val KeyTextLetter = KeyTextModern.copy(fontFamily = FontFamily.Serif)
+
+/** Keys, buttons and game titles, in the font picked in Settings. */
+private val KeyText: TextStyle get() = if (LdFont.letter) KeyTextLetter else KeyTextModern
 
 /** The colour of a tile in a word game: 2 = right place, 1 = in the word, anything else = not in it. */
 internal fun candyForScore(score: Int): Candy = when (score) {
@@ -282,6 +288,11 @@ internal fun gameLook(id: String): GameLook = when (id) {
     "c4" -> GameLook(CandyRose, Color(0xFF3B0F1D), Color(0xFF9A2C3E))
     "hang" -> GameLook(CandyWine, Color(0xFF26101C), Color(0xFF65203A))
     "duel" -> GameLook(CandyCrimson, Color(0xFF2E0F2C), Color(0xFF7E2550))
+    "kart" -> GameLook(CandyCrimson, Color(0xFF2B1546), Color(0xFF8E2C5C))
+    "hop" -> GameLook(CandyRose, Color(0xFF35174F), Color(0xFFB0506E))
+    "snow" -> GameLook(CandyWine, Color(0xFF241B45), Color(0xFF6A5492))
+    "tanks" -> GameLook(CandyCrimson, Color(0xFF2A1230), Color(0xFF7B2F54))
+    "tower" -> GameLook(CandyRose, Color(0xFF3A1648), Color(0xFFA8485E))
     else -> GameLook(CandyRose, Color(0xFF3C1022), Color(0xFFA03852))
 }
 
@@ -414,8 +425,8 @@ internal fun GameBanner(text: String, tone: BannerTone, modifier: Modifier = Mod
 /**
  * The frame of every game screen: the game's own full-bleed picture (`bg_game_<id>`, or a rose gradient when the
  * picture is not there), a soft dark scrim so text stays readable, and a top bar with back, the title, the
- * comment and reaction button, and the settings cog. [onSettings] opens the new-game sheet.
- * [id] is "xo", "dab", "c4", "hang", "duel" or "dg". [socialKey] is the game chat key; null hides the comment button.
+ * settings cog, and the comment and reaction line at the bottom. [onSettings] opens the new-game sheet.
+ * [id] is "xo", "dab", "c4", "hang", "duel" or "dg". [socialKey] is the game chat key; null hides the comment line.
  *
  * DATA-FLOW: none by itself.
  */
@@ -431,6 +442,10 @@ fun GameShell(
     BackHandler(onBack = onBack)
     val look = remember(id) { gameLook(id) }
     val bg = rememberDrawableId("bg_game_$id")
+    val social = rememberGameSocial(socialKey ?: id)
+    val keyboardUp = rememberKeyboardUp()
+    // While a comment is written, the title gives its room to the game.
+    val writing = social.open && keyboardUp
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(look.top, look.bottom)))) {
         if (bg != 0) {
             Image(
@@ -449,7 +464,7 @@ fun GameShell(
             ),
         )
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            Row(
+            if (!writing) Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -461,17 +476,22 @@ fun GameShell(
                     color = Color.White,
                     maxLines = 1,
                     style = TextStyle(
+                        fontFamily = if (LdFont.letter) FontFamily.Serif else null,
                         fontSize = 24.sp,
                         fontWeight = FontWeight.ExtraBold,
                         shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 3f), 6f),
                     ),
                 )
-                if (socialKey != null) GameSocialFab(socialKey, floatIcons = false)
                 if (onSettings != null) {
                     GameIconButton(Lu.Settings, stringResource(R.string.game_settings), onSettings, candy = look.accent)
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                ShrinkToFit(shrink = social.open, Modifier.fillMaxSize(), content)
+                if (socialKey != null) GameCommentToast(socialKey, social, Modifier.align(Alignment.BottomStart).padding(12.dp))
+            }
+            // Out of the way while the keyboard is up for the game's own writing, such as a Hangman word.
+            if (socialKey != null && (social.open || !keyboardUp)) GameSocialBar(socialKey, social)
         }
         if (socialKey != null) GameReactionLayer(socialKey, Modifier.fillMaxSize())
     }

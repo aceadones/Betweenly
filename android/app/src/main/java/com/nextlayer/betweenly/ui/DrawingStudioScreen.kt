@@ -152,7 +152,9 @@ fun DrawingStudioScreen(onClose: () -> Unit) {
     val focus = LocalFocusManager.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val partner = remember(drawRev, storeRev) { DrawStore.latestFromPartner(context) }
+    val partner by androidx.compose.runtime.produceState<java.io.File?>(null, drawRev, storeRev) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { DrawStore.latestFromPartner(context) }
+    }
     val name = remember(storeRev) { Store.partnerName(context).trim() }
     val arrivals by DrawStore.partnerArrivals.collectAsState()
 

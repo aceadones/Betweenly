@@ -92,7 +92,7 @@ object ChatReactions {
             try {
                 val array = JSONArray()
                 clean.forEach { array.put(it) }
-                prefs(context).edit().putString(SLOTS, array.toString()).commit()
+                prefs(context).edit().putString(SLOTS, array.toString()).apply()
             } catch (_: Exception) {
                 // The in-memory row still updates for this process.
             }
@@ -128,7 +128,7 @@ object ChatReactions {
         try {
             val array = JSONArray()
             next.forEach { array.put(it) }
-            prefs(context).edit().putString(RECENT, array.toString()).commit()
+            prefs(context).edit().putString(RECENT, array.toString()).apply()
         } catch (_: Exception) {
             // The pick still applies to the slot.
         }

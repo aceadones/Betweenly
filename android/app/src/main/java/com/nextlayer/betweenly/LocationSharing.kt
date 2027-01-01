@@ -64,6 +64,17 @@ object LocationSharing {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    /** The phone's own location switch. When it is off no app can get a place, this one included. */
+    fun phoneLocationOn(context: Context): Boolean = try {
+        val lm = context.getSystemService(android.location.LocationManager::class.java)
+        lm == null || androidx.core.location.LocationManagerCompat.isLocationEnabled(lm)
+    } catch (_: Exception) {
+        true
+    }
+
+    /** What a battery message says about the switch: nothing at all unless I am sharing. */
+    internal fun locOffForPartner(context: Context): Boolean? = if (Store.shareOn(context)) !phoneLocationOn(context) else null
+
     fun batteryOptimizationsIgnored(context: Context): Boolean {
         val pm = context.getSystemService(android.os.PowerManager::class.java) ?: return false
         return pm.isIgnoringBatteryOptimizations(context.packageName)
@@ -210,7 +221,7 @@ internal object LocationSender {
                 )
             } else {
                 // DATA-FLOW: battery only, inside an encrypted "bat" message, to my partner. Coordinates are not included. No wake ping.
-                Outbox.send(context, Msg.bat(bat, chg, now), wake = false)
+                Outbox.send(context, Msg.bat(bat, chg, now, LocationSharing.locOffForPartner(context)), wake = false)
             }
             if (sent) BatteryUpdates.markSent(context, bat, chg)
         }
@@ -344,7 +355,8 @@ class BootReceiver : BroadcastReceiver() {
  * Sends this phone's battery to the partner even when location sharing is off.
  *
  * A receiver for the sticky [Intent.ACTION_BATTERY_CHANGED] lives with the
- * process. It sends when the percent moves by 5 or more, or charging changes.
+ * process. It sends when the percent moves, at most every 5 minutes, or at once
+ * when it moves by 5 or charging changes. Nothing is woken up for this.
  * An inexact alarm about every 30 minutes sends again if the process was dead.
  * Neither path includes coordinates. Wake stays off, same as a routine location.
  */
@@ -352,6 +364,7 @@ internal object BatteryUpdates {
     private const val INTERVAL_MS = 30L * 60L * 1000L
     private const val STALE_MS = 25L * 60L * 1000L
     private const val STEP = 5
+    const val FRESH_MS = 5L * 60L * 1000L
     private const val ACTION = "com.nextlayer.betweenly.BATTERY_TICK"
     private val gate = Mutex()
     private val registered = AtomicBoolean(false)
@@ -412,16 +425,16 @@ internal object BatteryUpdates {
 
     /**
      * Tapping the battery card: ask my partner's phone to send its battery now. A silent wake with no
-     * notice there. At most once every 20 seconds.
+     * notice there. At most once every 20 seconds. False when it was not sent.
      * DATA-FLOW: `{"t":"batreq"}`, encrypted, to my partner, plus an empty wake ping. No content.
      */
-    suspend fun requestFromPartner(context: Context) {
+    suspend fun requestFromPartner(context: Context): Boolean {
         val app = context.applicationContext
-        if (!Store.isPaired(app)) return
+        if (!Store.isPaired(app)) return false
         val now = System.currentTimeMillis()
-        if (now - lastRequestAt < 20_000L) return
+        if (now - lastRequestAt < 20_000L) return false
         lastRequestAt = now
-        Outbox.send(app, org.json.JSONObject().put("t", "batreq"), wake = true)
+        return Outbox.send(app, org.json.JSONObject().put("t", "batreq"), wake = true)
     }
 
     /** My partner asked for my battery. Answers at most once every 30 seconds. */
@@ -442,21 +455,51 @@ internal object BatteryUpdates {
         gate.withLock {
             if (!Store.isPaired(app)) return@withLock
             val prev = Store.selfBattery(app)
-            val levelChanged = !prev.known || abs(pct - prev.level) >= STEP
-            val chargeChanged = !prev.known || prev.charging != chg
             val now = System.currentTimeMillis()
+            val step = if (now - prev.at >= FRESH_MS) 1 else STEP
+            val levelChanged = !prev.known || abs(pct - prev.level) >= step
+            val chargeChanged = !prev.known || prev.charging != chg
             val stale = prev.at <= 0L || now - prev.at >= STALE_MS
             if (!force && !levelChanged && !chargeChanged && !stale) return@withLock
             if (!force && !levelChanged && !chargeChanged && now - lastAttemptAt < 60_000L) return@withLock
             lastAttemptAt = now
-            // DATA-FLOW: battery percent and charging, encrypted "bat", to my partner. No coordinates. No wake ping. Sent even when location sharing is off.
-            val ok = Outbox.send(app, Msg.bat(pct, chg, now), wake = false)
+            // DATA-FLOW: battery percent, charging and (only while I share) whether this phone's location switch is off, encrypted "bat", to my partner. No coordinates. No wake ping. Sent even when location sharing is off.
+            val ok = Outbox.send(app, Msg.bat(pct, chg, now, LocationSharing.locOffForPartner(app)), wake = false)
             if (ok) Store.setSelfBattery(app, pct, chg, now)
+        }
+    }
+
+    /** The phone's location switch was flipped: tell my partner, and send my place again when it is back on. Only while I share. */
+    private fun watchLocationSwitch(app: Context) {
+        val receiver = object : BroadcastReceiver() {
+            private var last = LocationSharing.phoneLocationOn(app)
+            override fun onReceive(c: Context, intent: Intent?) {
+                val on = LocationSharing.phoneLocationOn(app)
+                if (on == last) return
+                last = on
+                Store.poke()
+                if (!Store.isPaired(app) || !Store.shareOn(app)) return
+                AppScope.scope.launch {
+                    try {
+                        if (on && !Store.liveOn(app)) LocationSender.sendOnce(app) else publish(app, force = true)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // The next regular update carries it.
+                    }
+                }
+            }
+        }
+        try {
+            ContextCompat.registerReceiver(app, receiver, IntentFilter(android.location.LocationManager.MODE_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
+        } catch (_: Exception) {
+            // The next regular update carries it.
         }
     }
 
     private fun register(app: Context) {
         if (!registered.compareAndSet(false, true)) return
+        watchLocationSwitch(app)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent?) {
                 if (intent?.action != Intent.ACTION_BATTERY_CHANGED) return

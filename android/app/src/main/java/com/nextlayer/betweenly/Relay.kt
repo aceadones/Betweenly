@@ -267,12 +267,14 @@ object Relay {
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
-    private fun open(path: String, method: String): HttpsURLConnection? {
+    private fun open(path: String, method: String): HttpURLConnection? {
         val base = BuildConfig.RELAY_URL.trim().trimEnd('/')
-        if (!base.startsWith("https://")) return null
+        // Only encrypted connections. A debug build may also use a relay on the developer's own computer.
+        if (!base.startsWith("https://") && !(BuildConfig.DEBUG && base.startsWith("http://10.0.2.2:"))) return null
         return try {
             val connection = URL(base + path).openConnection()
-            if (connection !is HttpsURLConnection) return null
+            if (connection !is HttpsURLConnection && !(BuildConfig.DEBUG && connection is HttpURLConnection)) return null
+            connection as HttpURLConnection
             connection.requestMethod = method
             connection.connectTimeout = TIMEOUT_MS
             connection.readTimeout = TIMEOUT_MS
@@ -286,7 +288,7 @@ object Relay {
         }
     }
 
-    private fun writeText(conn: HttpsURLConnection, text: String) {
+    private fun writeText(conn: HttpURLConnection, text: String) {
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "text/plain; charset=utf-8")
         conn.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) }

@@ -30,9 +30,10 @@ import kotlinx.coroutines.withContext
 
 /**
  * Foreground location service for "live" sharing. Updates are requested every
- * 5 seconds at balanced-power accuracy, at least 5 meters apart. A point is
- * sent only when the phone has moved at least 5 meters or 30 seconds have
- * passed, so GPS jitter does not become a message. Each message carries
+ * 5 seconds at balanced-power accuracy, at least 5 meters apart. After three
+ * minutes in one place they slow down to every 30 seconds until the phone moves
+ * again. A point is sent only when the phone has moved at least 5 meters or two
+ * minutes have passed, so GPS jitter does not become a message. Each message carries
  * battery and live=true. Stopping sends one last point with live=false.
  *
  * The ongoing notification says only "Live location is on". It never contains
@@ -50,6 +51,10 @@ class LiveLocationService : Service() {
     private var lastLon = Double.NaN
     private var lastSentAt = 0L
     private var lastFix: Location? = null
+    private var restLat = Double.NaN
+    private var restLon = Double.NaN
+    private var movedAt = 0L
+    private var slow = false
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -176,14 +181,16 @@ class LiveLocationService : Service() {
             beginStop(sendFinal = false)
             return false
         }
-        val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 5_000L)
-            .setMinUpdateIntervalMillis(5_000L)
-            .setMinUpdateDistanceMeters(5f)
-            .setWaitForAccurateLocation(false)
-            .build()
         return try {
-            client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+            client.requestLocationUpdates(request(5_000L), callback, Looper.getMainLooper())
             updatesOn = true
+            movedAt = System.currentTimeMillis()
+            scope.launch(Dispatchers.Main) {
+                while (updatesOn) {
+                    kotlinx.coroutines.delay(60_000L)
+                    if (updatesOn && !slow && System.currentTimeMillis() - movedAt > STILL_MS) pace(slower = true)
+                }
+            }
             true
         } catch (_: SecurityException) {
             Store.setLiveOn(this, false)
@@ -193,8 +200,30 @@ class LiveLocationService : Service() {
         }
     }
 
+    private fun request(every: Long) = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, every)
+        .setMinUpdateIntervalMillis(5_000L)
+        .setMinUpdateDistanceMeters(5f)
+        .setWaitForAccurateLocation(false)
+        .build()
+
+    /** Asking again with the same callback replaces the earlier request. */
+    private fun pace(slower: Boolean) {
+        slow = slower
+        try {
+            client.requestLocationUpdates(request(if (slower) 30_000L else 5_000L), callback, Looper.getMainLooper())
+        } catch (_: SecurityException) {
+            // The permission went away. The service stops at the next start.
+        }
+    }
+
     private fun onFix(loc: Location) {
         lastFix = loc
+        if (restLat.isNaN() || metersBetween(restLat, restLon, loc.latitude, loc.longitude) > 25.0) {
+            restLat = loc.latitude
+            restLon = loc.longitude
+            movedAt = System.currentTimeMillis()
+            if (slow) pace(slower = false)
+        }
         SpeedGuard.check(applicationContext, loc)
         val now = System.currentTimeMillis()
         if (!shouldSend(loc, now)) return
@@ -221,7 +250,7 @@ class LiveLocationService : Service() {
     private fun shouldSend(loc: Location, now: Long): Boolean {
         if (lastSentAt == 0L || lastLat.isNaN() || lastLon.isNaN()) return true
         val moved = metersBetween(lastLat, lastLon, loc.latitude, loc.longitude)
-        return moved >= 5.0 || now - lastSentAt >= 30_000L
+        return moved >= 5.0 || now - lastSentAt >= 120_000L
     }
 
     private fun beginStop(sendFinal: Boolean) {
@@ -282,6 +311,7 @@ class LiveLocationService : Service() {
         const val ACTION_QUIET = "com.nextlayer.betweenly.action.LIVE_QUIET"
         private const val CHANNEL = "live"
         private const val NOTIF_ID = 1001
+        private const val STILL_MS = 180_000L
 
         @Volatile
         var running: Boolean = false

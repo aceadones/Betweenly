@@ -8,3 +8,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The games and pets are drawn by this crate, so it is built for speed. The libraries stay small.
+[profile.release.package.betweenly-core]
+opt-level = 3

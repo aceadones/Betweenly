@@ -23,6 +23,9 @@ data class SharedWall(
 )
 
 object ChatWallpaperSync {
+    /** The last place in LdColors.wallpapers. */
+    const val LAST_COLOR = 10
+
     private const val PREFS = "app"
     private const val KIND = "chat_wall_kind"
     private const val COLOR = "chat_wall_color"
@@ -63,7 +66,7 @@ object ChatWallpaperSync {
             if (kind != "default" && kind != "color" && kind != "image") return
             val ts = json.optLong("ts", 0L)
             if (ts <= 0L) return
-            val color = json.optInt("color", 0).let { if (it in 0..5) it else 0 }
+            val color = json.optInt("color", 0).let { if (it in 0..ChatWallpaperSync.LAST_COLOR) it else 0 }
             refresh(context)
             if (ts <= currentTs()) return
             val app = context.applicationContext
@@ -113,7 +116,7 @@ object ChatWallpaperSync {
     suspend fun publishDefault(context: Context): Boolean = publish(context, "default", 0, null)
 
     suspend fun publishColor(context: Context, index: Int): Boolean {
-        if (index !in 0..5) return false
+        if (index !in 0..ChatWallpaperSync.LAST_COLOR) return false
         return publish(context, "color", index, null)
     }
 
@@ -202,14 +205,14 @@ object ChatWallpaperSync {
             try {
                 prefs(context).edit()
                     .putString(KIND, kind)
-                    .putInt(COLOR, if (color in 0..5) color else 0)
+                    .putInt(COLOR, if (color in 0..ChatWallpaperSync.LAST_COLOR) color else 0)
                     .putLong(TS, ts)
                     .commit()
             } catch (_: Exception) {
                 return false
             }
             rev += 1
-            wallMut.value = SharedWall(kind, if (color in 0..5) color else 0, ts, rev)
+            wallMut.value = SharedWall(kind, if (color in 0..ChatWallpaperSync.LAST_COLOR) color else 0, ts, rev)
             ready = true
             true
         }
@@ -268,7 +271,7 @@ object ChatWallpaperSync {
         val p = prefs(context)
         if (p.contains(KIND) || p.getLong(TS, 0L) > 0L) {
             val kind = p.getString(KIND, "default").orEmpty()
-            val color = p.getInt(COLOR, 0).let { if (it in 0..5) it else 0 }
+            val color = p.getInt(COLOR, 0).let { if (it in 0..ChatWallpaperSync.LAST_COLOR) it else 0 }
             val ts = p.getLong(TS, 0L)
             val safe = if (kind == "color" || kind == "image" || kind == "default") kind else "default"
             return SharedWall(safe, color, ts, 0)
@@ -282,7 +285,7 @@ object ChatWallpaperSync {
             legacy == "image" -> SharedWall("image", 0, 0L, 0)
             legacy.startsWith("color:") -> {
                 val index = legacy.removePrefix("color:").toIntOrNull()
-                if (index != null && index in 0..5) SharedWall("color", index, 0L, 0) else SharedWall("default", 0, 0L, 0)
+                if (index != null && index in 0..ChatWallpaperSync.LAST_COLOR) SharedWall("color", index, 0L, 0) else SharedWall("default", 0, 0L, 0)
             }
             else -> SharedWall("default", 0, 0L, 0)
         }

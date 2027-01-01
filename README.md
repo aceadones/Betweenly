@@ -11,6 +11,9 @@ A private app for two people in a long-distance relationship. Android only, side
 - 📍 Location about every 10 minutes, or live while you leave it on. Battery % is sent on its own, including when sharing is off. Distance is calculated on your phone.
 - 🔔 Ring their phone for up to two minutes, or send a short ping. Notification words are chosen on each phone.
 - 🎨 A shared drawing page, plus a home-screen drawing widget.
+- 🕹️ Games with comments and reactions: board and word games, and live arcade games for two (Heart Kart, Sky Hop, Snowball Fight, Tiny Tanks, Stack Tower).
+- 🏡 Hangout: a small 3D house by the sea where both pets walk, swim, swing and hug.
+- 🐰 3D pets with clothes, on the pet page, as a floating pet and as a widget.
 - 🎵 Listen together through Duet, a separate music app. Betweenly carries the encrypted messages. It does not play songs.
 - 🔄 In-app updates from the relay, and from a public GitHub release when one exists, checked at most once every 6 hours unless you ask.
 
@@ -93,13 +96,13 @@ A `share` message is `{"t":"share","on","ts"}` with `wake` on.
 
 | | |
 |---|---|
-| What it does | Replaces the 10-minute alarm with a foreground service. A balanced-power request asks about every 5 seconds and at least 5 metres. The phone sends when you have moved at least 5 metres, or when 30 seconds have passed. Stopping sends one last `loc` with `live: false` (or `bat` if no fix was taken), with `wake` on. |
+| What it does | Replaces the 10-minute alarm with a foreground service. A balanced-power request asks about every 5 seconds and at least 5 metres. The phone sends when you have moved at least 5 metres, or, if a new fix arrives, when two minutes have passed. After three minutes in one place it asks only every 30 seconds until you move. Stopping sends one last `loc` with `live: false` (or `bat` if no fix was taken), with `wake` on. |
 | Data | Same `loc` fields, `live: true` while the service runs. |
 | Where it goes | Relay mailbox. Moving updates use `wake` off. The stop message uses `wake` on. |
 | Encryption | Session XChaCha20-Poly1305. |
 | Retention | Same as location sharing. |
 | Permissions | Fine or coarse location, foreground service, foreground-service location, notifications (the ongoing “live location is on” notice). |
-| Battery and data | The radio and GPS stack stay in a low-power mode the whole time the service runs. A stationary phone sends about one small message every 30 seconds. This is the expensive mode. |
+| Battery and data | The radio and GPS stack stay in a low-power mode the whole time the service runs. A stationary phone sends little or nothing. This is the expensive mode. |
 | Turn it off | Live location switch, the widget, or Stop on the ongoing notification. If the system refuses the foreground service, the app falls back to the 10-minute alarm. |
 
 ### Battery
@@ -112,7 +115,7 @@ A `share` message is `{"t":"share","on","ts"}` with `wake` on.
 | Encryption | Same as location. |
 | Retention | Last value stays on the partner’s phone until a newer message or unpair. |
 | Permissions | None for reading your own battery. |
-| Battery and data | A send when the percent moves by 5 or more, or charging changes, while the process is alive. An inexact alarm about every 30 minutes sends again if the process was dead. Reboot re-arms that alarm when the phone is paired. `wake` is off. No coordinates. |
+| Battery and data | A send when the percent moves by 1 or more (at most every 5 minutes), and at once on a 5% or charging change, while the process is alive. An inexact alarm about every 30 minutes sends again if the process was dead. Reboot re-arms that alarm when the phone is paired. `wake` is off. No coordinates. |
 | Turn it off | Unpair stops it. Turning location sharing off does not stop the battery message. |
 
 ### Distance
@@ -305,7 +308,7 @@ Reduce animations is on Profile, stored as `animations_enabled`, default on, kep
 
 ## Who can see what
 
-| Data | You | Your partner | Relay operator | Google FCM | OpenStreetMap | A network observer |
+| Data | You | Your partner | Relay operator | Google FCM | OpenFreeMap (map) | A network observer |
 |---|---|---|---|---|---|---|
 | Pairing code | Yes, on screen | Yes, if you tell them | No. They see a hash-derived id and SPAKE2 bytes | No | No | Not on the relay connection. A share-sheet app you pick can send it in its own way |
 | Session key and file keys | Yes, in Keystore-wrapped storage and in memory while sending | Yes, the same keys, derived on their phone | No | No | No | No |
@@ -332,7 +335,7 @@ Play services location is used to read a fix. This app’s code does not POST co
 - No analytics, ads, or Firebase Analytics. The manifest sets `firebase_analytics_collection_deactivated` and turns off advertising-id collection. FCM does not initialize until a project id is present in the build.
 - No message text, keys, or coordinates in logs. The Kotlin app does not call `android.util.Log`. Relay failures are not logged with the path, because mailbox ids are secrets.
 - No cloud backup and no device-to-device transfer of app data (`allowBackup` is false, and `data_extraction_rules.xml` excludes every domain).
-- No Google Maps SDK. Map pictures are OpenStreetMap tiles.
+- No Google Maps SDK. The map is drawn on the phone from OpenStreetMap data served by OpenFreeMap.
 - No standing access to the photo library.
 - No music player in this app, and no fetch of a song or a catalog. Duet is a separate app. The Install button can open a browser on the Duet releases page.
 
@@ -397,7 +400,7 @@ The relay base URL is `BuildConfig.RELAY_URL`, from `relay.url` in `android/loca
 | `https://fcm.googleapis.com/v1/projects/{project}/messages:send` | Relay → Google, only when `wake=1` and a token exists. Body data is `{w:"1"}`. High priority, TTL 3600 seconds. |
 | `https://oauth2.googleapis.com/token` | Relay → Google, to authorize that send. The service-account JSON is a Worker secret, not in the app. |
 | Firebase Messaging SDK | Phone → Google, only if `fcm.projectId`, `fcm.appId`, `fcm.apiKey`, and `fcm.senderId` were set at build time. Used to obtain a token and receive the empty ping. |
-| `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Phone → OpenStreetMap, when a tile is not in the local cache. User-Agent `Betweenly/<version> (Android; com.nextlayer.betweenly)`. At most 2 downloads at once. Each tile is capped at 512 KB. Disk cache is 30 MB under `cacheDir/tiles`. Memory cache is about 18 MB. Zoom is 3 through 19. Redirects are followed for tiles. |
+| `https://tiles.openfreemap.org/planet/<version>/{z}/{x}/{y}.pbf` | Phone → OpenFreeMap, when a map square is not in the local cache. User-Agent `Betweenly/<version> (Android; com.nextlayer.betweenly)`. Zoom 0 through 14 only. At most 4 downloads at once. Each square is capped at 3 MB. Disk cache is 30 MB under `cacheDir/map`, kept up to 30 days. `https://tiles.openfreemap.org/planet` is read about once a week for the current version. |
 | `https://…` in a message you send | Sender’s phone only, for a link card. |
 
 Play services location is a library call on the device. This app does not name another location URL.
@@ -446,7 +449,7 @@ Paste the repository link and ask it to answer from the files, not from memory. 
 - What is inside a chat message, a photo, and a link preview?
 - What leaves the phone when I press Ring, Ping, or Invite partner?
 - What remains on the phone after Unpair?
-- What can Google, OpenStreetMap, and a network observer see?
+- What can Google, OpenFreeMap, and a network observer see?
 
 File map for checking a claim:
 

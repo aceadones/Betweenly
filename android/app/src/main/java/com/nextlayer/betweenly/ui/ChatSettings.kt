@@ -1,5 +1,8 @@
 package com.nextlayer.betweenly.ui
 
+import kotlinx.coroutines.sync.withLock
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.animateContentSize
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -167,27 +170,59 @@ fun ChatSettings(onBack: () -> Unit) {
     }
 }
 
+/** Sending the background waits for the person to settle, and never two at once. */
+private val wallGate = kotlinx.coroutines.sync.Mutex()
+
 /**
- * Picks the background both people see. A choice is sent by [ChatWallpaperSync].
+ * The chat theme: the real chat fills the page, so every tap shows at once at full size. The panel under it holds
+ * the background both people see and my own bubbles. Nothing waits for the network: the last background chosen is
+ * sent by [ChatWallpaperSync] a moment later, also when this page is left.
  */
 @Composable
 fun ChatBackground(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val wall by ChatWallpaperSync.wall.collectAsState()
-    var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    var previewKind by remember { mutableStateOf<String?>(null) }
-    var previewColor by remember { mutableIntStateOf(0) }
-    var previewJpeg by remember { mutableStateOf<ByteArray?>(null) }
-    val shown = if (previewKind != null) {
-        SharedWall(previewKind!!, previewColor, wall.ts, wall.revision + 1)
-    } else {
-        wall
+    var loading by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf<SharedWall?>(null) }
+    var pickedJpeg by remember { mutableStateOf<ByteArray?>(null) }
+    var tab by remember { mutableIntStateOf(0) }
+    val turn = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    val shown = picked ?: wall
+
+    fun choose(kind: String, color: Int, jpeg: ByteArray?) {
+        val mine = turn.incrementAndGet()
+        failed = false
+        pickedJpeg = jpeg
+        picked = SharedWall(kind, color, wall.ts, wall.revision + mine)
+        val app = context.applicationContext
+        com.nextlayer.betweenly.AppScope.scope.launch {
+            kotlinx.coroutines.delay(500)
+            wallGate.withLock {
+                if (turn.get() != mine) return@withLock
+                val ok = try {
+                    when (kind) {
+                        "color" -> ChatWallpaperSync.publishColor(app, color)
+                        "image" -> jpeg != null && ChatWallpaperSync.publishImage(app, jpeg)
+                        else -> ChatWallpaperSync.publishDefault(app)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+                if (turn.get() == mine) {
+                    failed = !ok
+                    picked = null
+                    pickedJpeg = null
+                }
+            }
+        }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri == null || busy) return@rememberLauncherForActivityResult
-        busy = true
+        if (uri == null) return@rememberLauncherForActivityResult
+        loading = true
         failed = false
         scope.launch {
             val jpeg = try {
@@ -197,54 +232,8 @@ fun ChatBackground(onBack: () -> Unit) {
             } catch (_: Exception) {
                 null
             }
-            if (jpeg == null) {
-                failed = true
-                busy = false
-                return@launch
-            }
-            previewKind = "image"
-            previewColor = 0
-            previewJpeg = jpeg
-            val ok = try {
-                ChatWallpaperSync.publishImage(context, jpeg)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                false
-            }
-            if (!ok) {
-                failed = true
-                previewKind = null
-                previewJpeg = null
-            } else {
-                previewKind = null
-                previewJpeg = null
-            }
-            busy = false
-        }
-    }
-    fun publish(kind: String, color: Int, block: suspend () -> Boolean) {
-        if (busy) return
-        busy = true
-        failed = false
-        previewKind = kind
-        previewColor = color
-        previewJpeg = null
-        scope.launch {
-            val ok = try {
-                block()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                false
-            }
-            if (!ok) {
-                failed = true
-                previewKind = null
-            } else {
-                previewKind = null
-            }
-            busy = false
+            loading = false
+            if (jpeg == null) failed = true else choose("image", 0, jpeg)
         }
     }
     var wheel by remember { mutableStateOf(false) }
@@ -252,178 +241,72 @@ fun ChatBackground(onBack: () -> Unit) {
     val swatch = if (shown.kind == "color") ChatTheme.wallpapers.getOrNull(shown.color) else null
     val dim = wallScrim(shown.kind, swatch)
     val mineChoice = BubbleStyleSync.choices(context).mine
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-    ) {
-        // Preview only. Wallpaper is the back layer here. Controls live in the column below,
-        // so no glass card or page fill is painted over the photo.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .weight(0.42f)
-                .clip(RoundedCornerShape(bottomStart = LdRadius.card, bottomEnd = LdRadius.card)),
-        ) {
-            AppBackground(Modifier.fillMaxSize())
-            ChatWallBackdrop(
-                wall = shown,
-                modifier = Modifier.fillMaxSize(),
-                previewJpeg = previewJpeg,
-            )
-            if (dim > 0f) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
+    Box(Modifier.fillMaxSize()) {
+        AppBackground(Modifier.fillMaxSize())
+        ChatWallBackdrop(wall = shown, modifier = Modifier.fillMaxSize(), previewJpeg = pickedJpeg)
+        if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Box(Modifier.padding(horizontal = 16.dp)) { ScreenHeader(stringResource(R.string.chat_theme), onBack) }
+            Column(
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+            ) {
+                ChatSampleBubble(stringResource(R.string.chat_theme_sample_theirs), outgoing = false, Modifier.align(Alignment.Start))
+                ChatSampleBubble(stringResource(R.string.chat_theme_sample_mine), outgoing = true, Modifier.align(Alignment.End))
             }
             Column(
-                Modifier
-                    .align(Alignment.Center)
-                    .fillMaxWidth()
-                    .padding(horizontal = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ChatSampleBubble(
-                    stringResource(R.string.chat_theme_sample_theirs),
-                    outgoing = false,
-                    Modifier.align(Alignment.Start),
-                )
-                ChatSampleBubble(
-                    stringResource(R.string.chat_theme_sample_mine),
-                    outgoing = true,
-                    Modifier.align(Alignment.End),
-                )
-            }
-            Row(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(Modifier.size(40.dp).darkGlass(CircleShape))
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .darkGlass(RoundedCornerShape(20.dp)),
-                )
-                Box(Modifier.size(40.dp).darkGlass(CircleShape))
-            }
-        }
-        Box(Modifier.weight(0.58f).fillMaxWidth()) {
-            AppBackground(Modifier.fillMaxSize())
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                Modifier.padding(10.dp).fillMaxWidth()
+                    .darkGlass(RoundedCornerShape(30.dp), fill = LdColors.glassFill.copy(alpha = 0.94f))
+                    .animateContentSize(Motion.spring(dampingRatio = 0.9f, stiffness = 500f))
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ScreenHeader(stringResource(R.string.chat_theme), onBack)
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .darkGlass(RoundedCornerShape(LdRadius.card))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    CompositionLocalProvider(LocalOnGlass provides true) {
-                        Text(
-                            stringResource(R.string.chat_theme_background),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = LdColors.onGlass,
-                        )
-                        WallRow(
-                            label = stringResource(R.string.chat_wallpaper_default),
-                            selected = shown.kind == "default",
-                            enabled = !busy,
-                            onClick = { publish("default", 0) { ChatWallpaperSync.publishDefault(context) } },
-                        )
-                        Text(
-                            stringResource(R.string.chat_wallpaper),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = LdColors.onGlass,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ChatTheme.wallpapers.forEachIndexed { index, color ->
-                                val selected = shown.kind == "color" && shown.color == index
-                                val press = remember(index) { MutableInteractionSource() }
-                                Box(
-                                    modifier = Modifier
-                                        .pressScale(press)
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(color)
-                                        .border(
-                                            width = if (selected) 2.dp else 0.dp,
-                                            color = if (selected) LdColors.white else LdColors.clear,
-                                            shape = CircleShape,
-                                        )
-                                        .clickable(
-                                            enabled = !busy,
-                                            interactionSource = press,
-                                            indication = null,
-                                            onClick = {
-                                                publish("color", index) { ChatWallpaperSync.publishColor(context, index) }
-                                            },
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (selected) {
-                                        LuIcon(
-                                            Lu.Check,
-                                            contentDescription = stringResource(R.string.chat_wallpaper_color, index + 1),
-                                            tint = ChatTheme.onWallpaper(color),
-                                            size = 20.dp,
-                                        )
-                                    }
-                                }
-                            }
+                CompositionLocalProvider(LocalOnGlass provides true) {
+                    Row(Modifier.fillMaxWidth().clip(CircleShape).background(LdColors.onGlass.copy(alpha = 0.08f)).padding(4.dp)) {
+                        listOf(R.string.chat_theme_background, R.string.chat_theme_bubbles).forEachIndexed { i, label ->
+                            val on = tab == i
+                            val fill by androidx.compose.animation.animateColorAsState(if (on) LdColors.primary else LdColors.primary.copy(alpha = 0f), Motion.tween(Motion.MED), label = "tab")
+                            Box(
+                                Modifier.weight(1f).height(44.dp).clip(CircleShape).background(fill).clickable { tab = i },
+                                contentAlignment = Alignment.Center,
+                            ) { Text(stringResource(label), style = MaterialTheme.typography.labelLarge, color = if (on) Color.White else LdColors.onGlassMuted) }
                         }
-                        WallRow(
-                            label = stringResource(R.string.chat_wallpaper_photo),
-                            selected = shown.kind == "image",
-                            enabled = !busy,
-                            onClick = {
+                    }
+                    if (tab == 0) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            WallCard(stringResource(R.string.chat_wallpaper_photo_short), shown.kind == "image", {
                                 failed = false
                                 try {
                                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 } catch (_: Exception) {
                                     failed = true
                                 }
-                            },
-                        )
-                        if (busy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.dp,
-                                color = LdColors.onGlass,
-                            )
+                            }) {
+                                Box(Modifier.fillMaxSize().background(LdColors.onGlass.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                                    if (loading) CircularProgressIndicator(Modifier.size(24.dp), color = LdColors.onGlass, strokeWidth = 2.dp)
+                                    else LuIcon(Lu.Image, contentDescription = null, tint = LdColors.onGlass, size = 26.dp)
+                                }
+                            }
+                            WallCard(stringResource(R.string.chat_wallpaper_sky), shown.kind == "default", { choose("default", 0, null) }) { AppBackground(Modifier.fillMaxSize()) }
+                            (ChatTheme.wallpapers.indices.drop(5) + (0..4)).forEach { index ->
+                                val color = ChatTheme.wallpapers[index]
+                                WallCard(null, shown.kind == "color" && shown.color == index, { choose("color", index, null) }, stringResource(R.string.chat_wallpaper_color, index + 1)) {
+                                    Box(Modifier.fillMaxSize().background(color))
+                                }
+                            }
                         }
-                        if (failed) {
-                            Text(
-                                stringResource(R.string.chat_wall_failed),
-                                color = Color(0xFFFFB4AB),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .darkGlass(RoundedCornerShape(LdRadius.card))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    CompositionLocalProvider(LocalOnGlass provides true) {
                         Text(
-                            stringResource(R.string.chat_bubble_style),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = LdColors.onGlass,
+                            stringResource(if (failed) R.string.chat_wall_failed else R.string.chat_theme_both),
+                            color = if (failed) Color(0xFFFFB4AB) else LdColors.onGlassMuted,
+                            style = MaterialTheme.typography.bodySmall,
                         )
-                        BubbleStylePicker(onCustomColor = { wheel = true })
+                    } else {
+                        Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            BubbleStylePicker(onCustomColor = { wheel = true })
+                        }
                     }
                 }
             }
@@ -453,6 +336,25 @@ fun ChatBackground(onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+/** One background to choose, shaped like a small phone. The chosen one grows a little and gets a ring. */
+@Composable
+private fun WallCard(label: String?, selected: Boolean, onClick: () -> Unit, spoken: String = label.orEmpty(), content: @Composable () -> Unit) {
+    val press = remember { MutableInteractionSource() }
+    val grow by androidx.compose.animation.core.animateFloatAsState(if (selected) 1f else 0.92f, Motion.spring(dampingRatio = 0.6f, stiffness = 500f), label = "wall")
+    val shape = RoundedCornerShape(18.dp)
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            Modifier.size(width = 68.dp, height = 104.dp)
+                .graphicsLayer { scaleX = grow; scaleY = grow }
+                .pressScale(press)
+                .clip(shape)
+                .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else LdColors.onGlass.copy(alpha = 0.2f), shape)
+                .clickable(interactionSource = press, indication = null, onClickLabel = spoken, onClick = onClick),
+        ) { content() }
+        if (label != null) Text(label, style = MaterialTheme.typography.labelSmall, color = LdColors.onGlassMuted, maxLines = 1)
     }
 }
 
@@ -562,41 +464,6 @@ private fun WallPaint(token: WallToken) {
                 contentScale = ContentScale.Crop,
             )
             WallGlassSource(shown)
-        }
-    }
-}
-
-@Composable
-private fun WallRow(
-    label: String,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val press = remember { MutableInteractionSource() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .pressScale(press)
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(LdRadius.tile))
-            .clickable(
-                enabled = enabled,
-                interactionSource = press,
-                indication = androidx.compose.foundation.LocalIndication.current,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            label,
-            modifier = Modifier.weight(1f),
-            color = surfaceInk(),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        if (selected) {
-            LuIcon(Lu.Check, contentDescription = null, tint = LdColors.onGlass, size = 20.dp)
         }
     }
 }

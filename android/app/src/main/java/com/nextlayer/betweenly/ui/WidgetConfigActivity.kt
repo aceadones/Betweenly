@@ -140,10 +140,9 @@ class WidgetConfigActivity : ComponentActivity() {
                                 when {
                                     countdownData != null -> CountdownMock(style, countdownData, pal)
                                     timeData != null -> ClockMock(ctx, style, timeData, tz, pal)
-                                    isPet -> androidx.compose.foundation.Image(
-                                        androidx.compose.ui.res.painterResource(petRes(PetStore.skin(ctx), false, PetStage.of(PetStore.state(ctx).streak))),
-                                        contentDescription = null,
-                                        modifier = Modifier.height(120.dp),
+                                    isPet -> PetPicture(
+                                        remember { PetStore.look(ctx).forCore(PetStage.of(PetStore.state(ctx).streak), false) },
+                                        Modifier.size(120.dp), PetAct.HI, 0.95f,
                                     )
                                     else -> Text("😊 💞 😍", fontSize = 28.sp)
                                 }

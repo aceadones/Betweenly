@@ -73,7 +73,7 @@ internal fun DrawCommentsSheet(drawKey: String, onClose: () -> Unit) {
         text = ""
         scope.launch { DrawNotes.add(context, drawKey, t) }
     }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(
             Modifier
                 .fillMaxSize()

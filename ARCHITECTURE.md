@@ -16,10 +16,14 @@ Phone A                         Relay                              Phone B
 - **Pairing.** A shows an 8-character code. Both run SPAKE2 with that code as the password. The relay sees SPAKE2 messages and a rendezvous id that is an HKDF of the code (`betweenly-v1` / `rendezvous`). It does not see the code. Both derive one 32-byte key, two 16-byte mailbox ids, and a 6-digit safety number. Role `b` may write the handshake 3 times, then the code is burned (HTTP 429). Records expire after 10 minutes.
 - **Messages.** UTF-8 JSON, a 2-byte length, zero padding to a multiple of 512 bytes, then XChaCha20-Poly1305. The nonce is 24 random bytes. The counter is authenticated as additional data and stored next to the nonce. Replays fail. Gaps are allowed. The 80-byte session lives in Android Keystore-wrapped preferences (`Secure`, alias `betweenly_wrap`).
 - **Files.** A fresh 32-byte key, XChaCha20-Poly1305, additional data `file`. Ciphertext goes to `PUT /file/{id}` (24 MB cap, 7 days). The key travels only inside a sealed message.
-- **Location.** An inexact alarm about every 10 minutes takes one balanced-power fix. Live is a foreground service: send on a 5 metre move or every 30 seconds. Sharing off keeps the last point on the partner’s phone. Battery is a separate encrypted `bat` message: on a 5% change or a charging change while the process is alive, and an inexact alarm about every 30 minutes, including while location sharing is off.
+- **Location.** An inexact alarm about every 10 minutes takes one balanced-power fix. Live is a foreground service: send on a 5 metre move, or on a new fix after two minutes; the request slows from 5 to 30 seconds after three minutes in one place. Sharing off keeps the last point on the partner’s phone. Battery is a separate encrypted `bat` message: on a 1% change (at most every 5 minutes), at once on a 5% or charging change, while the process is alive, and an inexact alarm about every 30 minutes, including while location sharing is off.
 - **Wake.** `POST /box/{id}?wake=1` makes the worker send a high-priority FCM data message whose only field is `w` = `1`. The phone pulls the mailbox. Without Firebase keys in the build, nothing wakes a sleeping phone.
 - **Updates.** `GET /update/latest`, then `GET /update/apk`, SHA-256, the same signing certificate as this install, then the system installer. A quiet check also reads `https://api.github.com/repos/aceadones/Betweenly/releases/latest` when that repo is public. A 401, 403, or 404 is ignored.
-- **Map.** OpenStreetMap tiles in `TileMap.kt`. No map SDK.
+- **Map.** OpenStreetMap data from OpenFreeMap, read (`MapData.kt`), painted (`MapPainter.kt`) and shown (`LoveMap.kt`) by our own code. No map SDK.
+- **Arcade games.** `core/src/arcade` (Rust) holds the simulation, the shapes and the GLES2 drawing; `ArcadeCore.kt` is the bridge, `ArcadeLink.kt` the live link, `ui/ArcadeScreen.kt` the screens. Each phone simulates its own player and sends its state about 15 times a second, sealed (`live.rs`), through the relay's `Room` object at `/play/{room}`, which forwards packets between at most two sockets and stores nothing. A relay without `/play` answers 404 and the app says that playing together is not ready yet.
+- **Hangout.** `home.rs` (movement, seats, swings, hug), `world.rs` (house and garden) and `home_gl.rs` (GLES3: shadow, water, bloom) use the same bridge and link; `ui/HangoutScreen.kt` is the screen.
+- **Pets.** `pet.rs` is the only pet model: bunny, kitten, four ages, clothes and movements. The Hangout draws it with GLES3, the pet page with GLES2 (`pet_gl.rs`, `PetStageView`), and the floating pet, widget and small pictures use the software renderer `soft.rs`. There are no pet picture files. The floating pet is a still picture that moves for about two seconds now and then.
+- **Comments and reactions in games.** `ui/GameSocial.kt` is one bar shared by every game; `GameShell` in `ui/GameKit.kt` shrinks the game to fit above the keyboard.
 
 ## Module map
 
@@ -278,6 +282,7 @@ Unknown types are ignored. A blob that fails to open is skipped, except during t
 | Work | When |
 |---|---|
 | 10-minute location alarm | Sharing on, live off. Re-armed after each tick and after boot. |
+| Arcade and Hangout live link | Never. It closes when the page leaves the screen. |
 | Live location service | Only while live is on. Not started from boot. |
 | FCM wake | A partner message asked for `wake`. |
 | Ring service | Until dismiss, `ringstop`, or two minutes. |

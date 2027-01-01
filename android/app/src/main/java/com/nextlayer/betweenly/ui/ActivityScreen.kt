@@ -146,19 +146,24 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
     }
     val storeRev by Store.changes.collectAsState()
     val drawRev by DrawStore.changes.collectAsState()
-    val partnerFile = remember(drawRev, storeRev) { DrawStore.latestFromPartner(context) }
-    val showPreview = remember(drawRev, storeRev) { DrawStore.hasPreview(context) }
     val name = remember(storeRev) { Store.partnerName(context).trim() }
+    val paired = remember(storeRev) { Store.isPaired(context) }
     val slot = remember { arrayOfNulls<Bitmap>(1) }
     var thumb by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(drawRev, storeRev) {
-        val decoded = if (!showPreview) {
+    var fromPartner by remember { mutableStateOf(false) }
+    var showPreview by remember { mutableStateOf(false) }
+    // Only when a drawing changed. The store holds its lock while it decodes, so it is never asked from the screen itself.
+    LaunchedEffect(drawRev, paired) {
+        val (partnerFile, preview) = withContext(Dispatchers.IO) { (DrawStore.latestFromPartner(context) != null) to DrawStore.hasPreview(context, DrawStore.pinned(context)) }
+        fromPartner = partnerFile
+        showPreview = preview
+        val decoded = if (!preview) {
             null
         } else {
             withContext(Dispatchers.IO) {
                 val bmp = try {
                     // Shared page (paper + both layers), or the older single-file fallback.
-                    DrawStore.loadPreview(context, 720)
+                    DrawStore.loadPreview(context, 900, DrawStore.pinned(context))
                 } catch (_: Exception) {
                     null
                 }
@@ -179,31 +184,27 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
         onDispose { slot[0]?.let { recycleLater(view, it) } }
     }
     val drawSubtitle = when {
-        partnerFile != null && name.isNotEmpty() -> stringResource(R.string.draw_from, name)
-        partnerFile != null -> stringResource(R.string.draw_partner)
+        fromPartner && name.isNotEmpty() -> stringResource(R.string.draw_from, name)
+        fromPartner -> stringResource(R.string.draw_partner)
         else -> stringResource(R.string.activity_draw_help)
     }
     val pins by remember { ActivityPins.state(context) }.collectAsState()
 
-    val draw = ActItem("draw", stringResource(R.string.activity_draw), drawSubtitle, onOpenDrawing) {
+    val draw = ActItem("draw", stringResource(R.string.activity_draw), drawSubtitle, {
+        // The tile shows the pinned board, so that is the board it opens.
+        if (thumb != null) DrawStore.requestBoard(DrawStore.pinned(context))
+        onOpenDrawing()
+    }) {
         DrawMedia(thumb = thumb, waiting = showPreview && thumb == null)
     }
-    val letters = ActItem("letters", stringResource(R.string.letters_title), stringResource(R.string.letters_card_sub), { onOpenFeature("Letters") }) {
-        Box(Modifier.fillMaxSize()) {
-            ArtMedia(R.drawable.act_letters, Color(0xFFFFE3E7), Color(0xFFFF9FB0), 6.dp)
-            LettersHearts()
-        }
+    val letters = ActItem("letters", stringResource(R.string.letters_title), stringResource(R.string.letters_card_sub), { onOpenFeature("Letters") }) { VelvetArt(R.drawable.ny_letter, 12.dp) }
+    val touch = ActItem("touch", stringResource(R.string.touch_title), stringResource(R.string.touch_card_sub), { onOpenFeature("Touch") }) { VelvetArt(R.drawable.act_touch, 8.dp) }
+    val hangout = ActItem("hangout", stringResource(R.string.hangout_title), stringResource(R.string.hangout_card_sub), { onOpenFeature("Hangout") }) {
+        Image(androidx.compose.ui.res.painterResource(R.drawable.act_hangout), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
-    val touch = ActItem("touch", stringResource(R.string.touch_title), stringResource(R.string.touch_card_sub), { onOpenFeature("Touch") }) { TouchArt() }
     val games = gameItems(onOpenFeature)
-    val xo = games[0]
-    val dab = games[1]
-    val c4 = games[2]
-    val hang = games[3]
-    val duel = games[4]
-    val dg = games[5]
-    val lists = ActItem("todo", stringResource(R.string.todo_title), stringResource(R.string.todo_card_sub), { onOpenFeature("Todo") }) { ListsMedia() }
-    val all = listOf(draw, letters, touch, xo, dab, c4, hang, duel, dg, lists)
+    val lists = ActItem("todo", stringResource(R.string.todo_title), stringResource(R.string.todo_card_sub), { onOpenFeature("Todo") }) { VelvetArt(R.drawable.act_lists, 6.dp) }
+    val all = listOf(hangout, draw, letters, touch) + games + lists
     val pinned = pins.mapNotNull { id -> all.firstOrNull { it.id == id } }
     val pinOf: (ActItem) -> () -> Unit = { item ->
         {
@@ -211,117 +212,112 @@ fun ActivityScreen(onOpenDrawing: () -> Unit, onOpenPet: () -> Unit = {}, onOpen
             ActivityPins.toggle(context, item.id)
         }
     }
-    val bigH = 244.dp
-    Scaffold(
-        containerColor = Color.Transparent,
-        contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
-    ) { padding ->
-        LazyColumn(
-            state = rememberMemoryListState("activity"),
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "title") {
-                Text(
-                    stringResource(R.string.tab_activity),
-                    modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 4.dp),
-                    style = LdType.Display,
-                    color = LdColors.colors.ink,
-                )
-            }
-            item(key = "hero") {
-                Row(Modifier.fillMaxWidth().height(124.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MoodGlance(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        onClick = { onOpenFeature("Mood") },
-                    )
-                    CountdownGlance(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        refresh = resumeTick,
-                        onClick = { onOpenFeature("Countdown") },
-                    )
-                }
-            }
+    LazyColumn(
+        state = rememberMemoryListState("activity"),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "us") {
+            UsCard(
+                refresh = resumeTick,
+                onMood = { onOpenFeature("Mood") },
+                onDays = { onOpenFeature("Countdown") },
+                modifier = Modifier.padding(horizontal = 16.dp).appear(0),
+            )
+        }
+        if (pinned.isNotEmpty()) {
             item(key = "h_pinned") { SectionHeader(stringResource(R.string.act_sec_pinned)) }
             item(key = "pinned") {
-                if (pinned.isEmpty()) {
-                    Text(
-                        stringResource(R.string.act_pin_hint),
-                        modifier = Modifier.padding(horizontal = 6.dp),
-                        style = LdType.Caption,
-                        color = LdColors.colors.inkMuted,
-                    )
-                } else {
-                    androidx.compose.foundation.lazy.LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(horizontal = 0.dp),
-                    ) {
-                        items(pinned.size, key = { pinned[it].id }) { i ->
-                            val item = pinned[i]
-                            PinTile(item, onClick = item.onClick, onLong = pinOf(item))
-                        }
-                    }
+                Shelf(pinned.size, { pinned[it].id }) { i ->
+                    val item = pinned[i]
+                    ArtTile(item.title, null, item.onClick, pinOf(item), false, Modifier.size(width = 124.dp, height = 140.dp).animateItem()) { item.media() }
                 }
-            }
-            item(key = "h_create") { SectionHeader(stringResource(R.string.act_sec_create)) }
-            item(key = "create") {
-                Row(Modifier.fillMaxWidth().height(bigH), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BentoTile(
-                        title = draw.title,
-                        subtitle = draw.subtitle,
-                        large = true,
-                        index = 2,
-                        onClick = draw.onClick,
-                        onLong = pinOf(draw),
-                        pinned = "draw" in pins,
-                        modifier = Modifier.weight(1.15f).fillMaxHeight(),
-                    ) { draw.media() }
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        BentoTile(
-                            title = letters.title,
-                            subtitle = letters.subtitle,
-                            large = false,
-                            index = 3,
-                            onClick = letters.onClick,
-                            onLong = pinOf(letters),
-                            pinned = "letters" in pins,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                        ) { letters.media() }
-                        BentoTile(
-                            title = touch.title,
-                            subtitle = touch.subtitle,
-                            large = false,
-                            index = 4,
-                            onClick = touch.onClick,
-                            onLong = pinOf(touch),
-                            pinned = "touch" in pins,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                        ) { touch.media() }
-                    }
-                }
-            }
-            item(key = "h_games") { SectionHeader(stringResource(R.string.act_sec_games)) }
-            item(key = "games") {
-                WideTile(
-                    title = stringResource(R.string.act_sec_games),
-                    subtitle = stringResource(R.string.games_card_sub),
-                    onClick = { onOpenFeature("Games") },
-                    modifier = Modifier.fillMaxWidth().height(124.dp),
-                ) { GamesCollage() }
-            }
-            item(key = "h_plan") { SectionHeader(stringResource(R.string.act_sec_plan)) }
-            item(key = "plan") {
-                WideTile(
-                    title = lists.title,
-                    subtitle = lists.subtitle,
-                    onClick = lists.onClick,
-                    onLong = pinOf(lists),
-                    pinned = "todo" in pins,
-                    modifier = Modifier.fillMaxWidth().height(112.dp),
-                ) { lists.media() }
             }
         }
+        item(key = "h_create") { SectionHeader(stringResource(R.string.act_sec_create)) }
+        item(key = "create") {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).appear(1), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ArtTile(hangout.title, hangout.subtitle, hangout.onClick, pinOf(hangout), "hangout" in pins, Modifier.fillMaxWidth().height(196.dp), full = true) { hangout.media() }
+                ArtTile(draw.title, draw.subtitle, draw.onClick, pinOf(draw), "draw" in pins, Modifier.fillMaxWidth().height(224.dp), full = thumb != null) { draw.media() }
+                Row(Modifier.fillMaxWidth().height(158.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ArtTile(letters.title, letters.subtitle, letters.onClick, pinOf(letters), "letters" in pins, Modifier.weight(1f).fillMaxHeight()) { letters.media() }
+                    ArtTile(touch.title, touch.subtitle, touch.onClick, pinOf(touch), "touch" in pins, Modifier.weight(1f).fillMaxHeight()) { touch.media() }
+                }
+            }
+        }
+        item(key = "h_games") {
+            SectionHeader(stringResource(R.string.act_sec_games), stringResource(R.string.act_see_all)) { onOpenFeature("Games") }
+        }
+        item(key = "games") {
+            Shelf(games.size, { games[it].id }, Modifier.appear(2)) { i ->
+                val item = games[i]
+                ArtTile(item.title, null, item.onClick, pinOf(item), item.id in pins, Modifier.size(width = 148.dp, height = 164.dp)) { item.media() }
+            }
+        }
+        item(key = "h_plan") { SectionHeader(stringResource(R.string.act_sec_plan)) }
+        item(key = "plan") {
+            WideTile(
+                title = lists.title,
+                subtitle = lists.subtitle,
+                onClick = lists.onClick,
+                onLong = pinOf(lists),
+                pinned = "todo" in pins,
+                modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(112.dp).appear(3),
+            ) { lists.media() }
+        }
+        if (pinned.isEmpty()) item(key = "pin_hint") {
+            Text(
+                stringResource(R.string.act_pin_hint),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp),
+                style = LdType.Caption,
+                color = LdColors.colors.inkMuted,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Shelf(count: Int, key: (Int) -> String, modifier: Modifier = Modifier, tile: @Composable androidx.compose.foundation.lazy.LazyItemScope.(Int) -> Unit) {
+    androidx.compose.foundation.lazy.LazyRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+    ) { items(count, key = key) { tile(it) } }
+}
+
+/** The picture fills the whole tile and its name sits on a soft shade at the bottom. No frame, no shadow. */
+@Composable
+private fun ArtTile(
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+    onLong: () -> Unit,
+    pinned: Boolean,
+    modifier: Modifier = Modifier,
+    full: Boolean = false,
+    media: @Composable () -> Unit,
+) {
+    val interaction = remember(title) { MutableInteractionSource() }
+    Box(
+        modifier
+            .pressScale(interaction)
+            .clip(RoundedCornerShape(LdRadius.card))
+            .background(TileEnd)
+            .border(1.dp, TileEdge, RoundedCornerShape(LdRadius.card))
+            .combinedClickable(interactionSource = interaction, indication = LocalIndication.current, role = Role.Button, onClick = onClick, onLongClick = onLong),
+    ) {
+        Box(Modifier.fillMaxSize().padding(bottom = if (full) 0.dp else if (subtitle != null) 40.dp else 26.dp)) { media() }
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                .background(TileShade)
+                .padding(start = 14.dp, end = 12.dp, top = 38.dp, bottom = 12.dp),
+        ) {
+            Text(title, style = if (subtitle != null) LdType.Title else MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, style = LdType.Caption, color = Color.White.copy(alpha = 0.78f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (pinned) PinBadge(Modifier.align(Alignment.TopEnd).padding(8.dp))
     }
 }
 
@@ -340,34 +336,23 @@ internal fun rememberMemoryListState(key: String): androidx.compose.foundation.l
     return state
 }
 
-/** The six games: X and O, Dots and Boxes, Connect Four, Hangman, Word Duel, Draw and Guess, in that order. */
+/** Every game, in the order of the shelf: the five live arcade games, then the turn-based ones. */
 @Composable
 private fun gameItems(open: (String) -> Unit): List<ActItem> = listOf(
-    ActItem("xo", stringResource(R.string.xo_title), stringResource(R.string.xo_card_sub), { open("Game") }) { XoArt() },
-    ActItem("dab", stringResource(R.string.dab_title), stringResource(R.string.dab_card_sub), { open("DotsBoxes") }) { DotsArt() },
-    ActItem("c4", stringResource(R.string.c4_title), stringResource(R.string.c4_card_sub), { open("ConnectFour") }) { ConnectFourArt() },
-    ActItem("hang", stringResource(R.string.hang_title), stringResource(R.string.hang_card_sub), { open("Hangman") }) { HangmanArt() },
-    ActItem("duel", stringResource(R.string.duel_title), stringResource(R.string.duel_card_sub), { open("WordDuel") }) { WordDuelArt() },
-    ActItem("dg", stringResource(R.string.dg_title), stringResource(R.string.dg_card_sub), { open("DrawGuess") }) { DrawGuessArt() },
+    "kart" to "Kart", "hop" to "Hop", "snow" to "Snow", "tanks" to "Tanks", "tower" to "Tower",
+).map { (id, route) ->
+    ActItem(id, stringResource(arcadeTitle(id)), stringResource(arcadeSub(id)), { open(route) }) { GameArt(id) }
+} + listOf(
+    ActItem("xo", stringResource(R.string.xo_title), stringResource(R.string.xo_card_sub), { open("Game") }) { GameArt("xo") },
+    ActItem("dab", stringResource(R.string.dab_title), stringResource(R.string.dab_card_sub), { open("DotsBoxes") }) { GameArt("dab") },
+    ActItem("c4", stringResource(R.string.c4_title), stringResource(R.string.c4_card_sub), { open("ConnectFour") }) { GameArt("c4") },
+    ActItem("hang", stringResource(R.string.hang_title), stringResource(R.string.hang_card_sub), { open("Hangman") }) { GameArt("hang") },
+    ActItem("duel", stringResource(R.string.duel_title), stringResource(R.string.duel_card_sub), { open("WordDuel") }) { GameArt("duel") },
+    ActItem("dg", stringResource(R.string.dg_title), stringResource(R.string.dg_card_sub), { open("DrawGuess") }) { GameArt("dg") },
 )
 
-/** A little collage of four games, for the Games card on the Activity page. */
-@Composable
-private fun GamesCollage() {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Box(Modifier.weight(1f).fillMaxHeight()) { XoArt() }
-            Box(Modifier.weight(1f).fillMaxHeight()) { ConnectFourArt() }
-        }
-        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Box(Modifier.weight(1f).fillMaxHeight()) { HangmanArt() }
-            Box(Modifier.weight(1f).fillMaxHeight()) { WordDuelArt() }
-        }
-    }
-}
-
 /**
- * The Games page: every game as a big tile, two to a row. Hold a tile to pin it to the Activity rack.
+ * The Games page: shelves of games by kind, pinned ones first. Hold a tile to pin it here and on the Activity page.
  * DATA-FLOW: none. Pins are kept in this phone's preferences.
  */
 @Composable
@@ -396,40 +381,6 @@ fun GamesScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     )
 }
 
-/** A 1 by 1 tile for the pinned rack. */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun PinTile(item: ActItem, onClick: () -> Unit, onLong: () -> Unit) {
-    val interaction = remember(item.id) { MutableInteractionSource() }
-    val shape = RoundedCornerShape(LdRadius.card)
-    val mediaShape = RoundedCornerShape(LdRadius.inner(LdRadius.card, 6.dp))
-    Column(
-        modifier = Modifier
-            .width(116.dp)
-            .pressScale(interaction)
-            .ldGlass(shape, strong = true)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = onLong,
-            )
-            .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(Modifier.size(104.dp).clip(mediaShape)) { item.media() }
-        Text(
-            item.title,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-            style = MaterialTheme.typography.titleSmall,
-            color = LdColors.onGlass,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
 @Composable
 private fun PinBadge(modifier: Modifier) {
     Box(
@@ -441,297 +392,36 @@ private fun PinBadge(modifier: Modifier) {
 }
 
 @Composable
-private fun SectionHeader(text: String) {
-    Text(
-        text.uppercase(),
-        modifier = Modifier.padding(start = 6.dp, top = 22.dp, bottom = 0.dp),
-        style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.4.sp),
-        color = LdColors.colors.inkMuted,
-        maxLines = 1,
-    )
-}
-
-/** Today's two moods at a glance. */
-@Composable
-private fun MoodGlance(modifier: Modifier, onClick: () -> Unit) {
-    val items by rememberShared("mood")
-    val mineItem = moodNowItem(items, true)
-    val hersItem = moodNowItem(items, false)
-    val mine = moodEmoji(mineItem?.d?.optString("m"))
-    val hers = moodEmoji(hersItem?.d?.optString("m"))
-    GlanceTile(modifier, onClick) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            Text(
-                stringResource(R.string.act_mood_today),
-                style = LdType.Caption,
-                color = LdColors.onGlassMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (mine == null && hers == null) {
-                // Nothing yet today: an inviting line instead of two empty dots.
-                Text(
-                    stringResource(R.string.act_mood_empty),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = LdColors.onGlass,
-                    maxLines = 2,
-                )
-            } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                for ((emoji, item) in listOf(mine to mineItem, hers to hersItem)) {
-                    val key = item?.d?.optString("m")
-                    if (item != null && MoodStickers.isSticker(key)) {
-                        MoodPic(item.id, key!!, item.d.optString("img"), Modifier.size(44.dp))
-                    } else {
-                        Text(emoji ?: "\u2014", style = MaterialTheme.typography.headlineMedium, color = LdColors.onGlassMuted)
-                    }
-                }
+private fun SectionHeader(text: String, action: String? = null, onAction: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = LdColors.colors.ink, maxLines = 1)
+        if (action != null) {
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onAction).padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(action, style = MaterialTheme.typography.labelLarge, color = LdColors.colors.inkMuted)
+                LuIcon(Lu.ChevronRight, contentDescription = null, tint = LdColors.colors.inkMuted, size = 16.dp)
             }
         }
     }
 }
 
-/** Days until you meet, or days together. */
-@Composable
-private fun CountdownGlance(modifier: Modifier, refresh: Int, onClick: () -> Unit) {
-    val context = LocalContext.current
-    val items by rememberShared("cd")
-    val glance = remember(items, refresh) {
-        val today = LocalDate.now()
-        val all = Countdowns.entries(context, items)
-        val irl = all.firstOrNull { it.key == Countdowns.IRL }?.date
-        val met = all.firstOrNull { it.key == Countdowns.MET }?.date
-        when {
-            irl != null && irl.isAfter(today) -> Triple(ChronoUnit.DAYS.between(today, irl), 0, true)
-            met != null && !met.isAfter(today) -> Triple(ChronoUnit.DAYS.between(met, today), 1, true)
-            else -> Triple(0L, 2, false)
-        }
-    }
-    GlanceTile(modifier, onClick) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            Text(
-                stringResource(R.string.cd_title),
-                style = LdType.Caption,
-                color = LdColors.onGlassMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (glance.third) {
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        glance.first.toString(),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = LdColors.onGlass,
-                        maxLines = 1,
-                    )
-                    Text(
-                        stringResource(if (glance.second == 0) R.string.act_cd_to_go else R.string.act_cd_since_met),
-                        modifier = Modifier.padding(bottom = 4.dp),
-                        style = LdType.Caption,
-                        color = LdColors.onGlassMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            } else {
-                Text(
-                    stringResource(R.string.act_cd_none),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = LdColors.onGlass,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
+private val TileEnd = Color(0xFF2A0C18)
+private val TileEdge = Color(0x4DE9B872)
+private val TileShade = Brush.verticalGradient(0f to Color(0x002A0C18), 0.28f to Color(0x662A0C18), 0.55f to Color(0xE62A0C18), 0.7f to TileEnd)
+private val Velvet = Brush.radialGradient(listOf(Color(0xFF7C1F3C), Color(0xFF3A0F20)), radius = 520f)
 
+/** One 3D picture in the New Year letter's crimson and gold, on dark velvet. */
 @Composable
-private fun GlanceTile(modifier: Modifier, onClick: () -> Unit, content: @Composable () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(LdRadius.card)
-    Box(
-        modifier
-            .pressScale(interaction)
-            .ldGlass(shape, strong = true)
-            .clip(shape)
-            .clickable(interactionSource = interaction, indication = LocalIndication.current, role = Role.Button, onClick = onClick)
-            .padding(14.dp),
-    ) { content() }
-}
-
-/** The first list and its first few entries. */
-@Composable
-private fun ListsMedia() {
-    val cats by rememberShared("todo_cat")
-    val entries by rememberShared("todo")
-    val first = cats.minByOrNull { it.ts }
-    Column(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFFFE9C7), Color(0xFFFFB86B)))).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (first == null) {
-            Text("\uD83D\uDCDD", style = androidx.compose.material3.MaterialTheme.typography.displaySmall)
-        } else {
-            Text(first.d.optString("name"), style = androidx.compose.material3.MaterialTheme.typography.titleSmall, color = Color(0xFF2A0F18), maxLines = 1)
-            entries.filter { it.d.optString("cat") == first.id }.sortedBy { it.ts }.take(3).forEach {
-                val done = it.d.optInt("done") == 1
-                Text(
-                    (if (done) "\u2713 " else "\u25CB ") + it.d.optString("text"),
-                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF2A0F18),
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-/** Generated 3D icon on a soft gradient. */
-@Composable
-private fun ArtMedia(res: Int, top: Color, bottom: Color, pad: Dp = 14.dp) {
-    Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, bottom))),
-        contentAlignment = Alignment.Center,
-    ) {
+private fun VelvetArt(res: Int, pad: Dp) {
+    Box(Modifier.fillMaxSize().background(Velvet), contentAlignment = Alignment.Center) {
         Image(
             painter = androidx.compose.ui.res.painterResource(res),
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize().padding(pad),
         )
-    }
-}
-
-@Composable
-private fun PetMedia(streak: Int, skinRev: Int = 0) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFFFFE3E7), Color(0xFFFFB7C2)))),
-    ) {
-        val petCtx = androidx.compose.ui.platform.LocalContext.current
-        val skin = com.nextlayer.betweenly.PetStore.skin(petCtx)
-        val partnerSkin = com.nextlayer.betweenly.PetStore.partnerLook(petCtx).skin
-        val stNow = com.nextlayer.betweenly.PetStore.state(petCtx)
-        val sadNow = petIsSad(stNow)
-        val stageNow = PetStage.of(stNow.streak)
-        Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxHeight(0.8f),
-            horizontalArrangement = Arrangement.spacedBy((-6).dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(petRes(skin, sadNow, stageNow)),
-                contentDescription = null,
-                modifier = Modifier.fillMaxHeight(petHeightFactor(skin, sadNow, stageNow).coerceIn(0.4f, 1f)),
-            )
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(petRes(partnerSkin, sadNow, stageNow)),
-                contentDescription = null,
-                modifier = Modifier.fillMaxHeight(petHeightFactor(partnerSkin, sadNow, stageNow).coerceIn(0.4f, 1f)),
-            )
-        }
-        Row(
-            Modifier.align(Alignment.TopEnd).padding(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Flame(lit = streak > 0, modifier = Modifier.size(24.dp), streak = streak)
-            if (streak > 0) {
-                Text(
-                    "$streak",
-                    color = Color(0xFF2A0F18),
-                    style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun duetChip(installed: Boolean, now: DuetState.Now?): String {
-    if (!installed) return stringResource(R.string.duet_install)
-    if (now == null || (now.title.isBlank() && !now.playing)) {
-        return stringResource(R.string.activity_open)
-    }
-    return if (now.playing) {
-        stringResource(R.string.duet_chip_playing)
-    } else {
-        stringResource(R.string.duet_chip_paused)
-    }
-}
-
-/**
- * A bento tile: art on top, then the title. [large] tiles also show a subtitle and a chevron;
- * small tiles keep to the title so two of them fit beside one large tile.
- */
-@Composable
-private fun BentoTile(
-    title: String,
-    subtitle: String,
-    large: Boolean,
-    index: Int,
-    onClick: () -> Unit,
-    onLong: (() -> Unit)? = null,
-    pinned: Boolean = false,
-    modifier: Modifier = Modifier,
-    media: @Composable () -> Unit,
-) {
-    val interaction = remember(title) { MutableInteractionSource() }
-    val shape = RoundedCornerShape(LdRadius.card)
-    val mediaShape = RoundedCornerShape(LdRadius.inner(LdRadius.card, 8.dp))
-    Column(
-        modifier = modifier
-            .appear(index)
-            .pressScale(interaction)
-            .ldGlass(shape, strong = true)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = onLong,
-            )
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(if (large) 8.dp else 4.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(mediaShape),
-        ) {
-            media()
-            if (pinned) PinBadge(Modifier.align(Alignment.TopEnd).padding(6.dp))
-        }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    title,
-                    modifier = Modifier.weight(1f),
-                    style = if (large) LdType.Title else MaterialTheme.typography.titleSmall,
-                    color = LdColors.onGlass,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (large) LuIcon(Lu.ChevronRight, contentDescription = null, tint = LdColors.onGlass, size = 18.dp)
-            }
-            if (large) {
-                Text(
-                    subtitle,
-                    style = LdType.Caption,
-                    color = LdColors.onGlassMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
     }
 }
 
@@ -776,30 +466,19 @@ private fun WideTile(
 }
 
 
-/** The Draw together picture. The latest drawing from my partner, if any, sits in a small frame in the corner. */
+/** The board pinned in Draw together, filling the tile. With nothing drawn on it yet, the 3D drawing board. */
 @Composable
 private fun DrawMedia(thumb: Bitmap?, waiting: Boolean) {
-    Box(Modifier.fillMaxSize()) {
+    if (thumb != null && !thumb.isRecycled) {
         Image(
-            painter = androidx.compose.ui.res.painterResource(R.drawable.act_draw),
-            contentDescription = null,
+            bitmap = thumb.asImageBitmap(),
+            contentDescription = stringResource(R.string.draw_partner),
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().background(Color.White),
         )
-        if (thumb != null && !thumb.isRecycled) {
-            Image(
-                bitmap = thumb.asImageBitmap(),
-                contentDescription = stringResource(R.string.draw_partner),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(10.dp)
-                    .fillMaxSize(0.36f)
-                    .shadow(6.dp, RoundedCornerShape(12.dp))
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White)
-                    .border(2.dp, Color.White, RoundedCornerShape(12.dp)),
-                contentScale = ContentScale.Crop,
-            )
-        }
+    } else if (waiting) {
+        Box(Modifier.fillMaxSize().background(Velvet))
+    } else {
+        VelvetArt(R.drawable.act_draw, 8.dp)
     }
 }

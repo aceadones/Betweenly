@@ -1,5 +1,7 @@
 package com.nextlayer.betweenly.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
 import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -82,6 +84,7 @@ private fun gameTitleRes(key: String): Int = when (key) {
     "c4" -> R.string.c4_title
     "hang" -> R.string.hang_title
     "duel" -> R.string.duel_title
+    "kart", "hop", "snow", "tanks", "tower" -> arcadeTitle(key)
     else -> R.string.game_dg_title
 }
 
@@ -106,46 +109,73 @@ internal fun GameLeaderboard(keys: List<String>, modifier: Modifier = Modifier, 
     val herPts = data.sumOf { it.second.theirPoints }
     val myWins = data.sumOf { it.second.me }
     val herWins = data.sumOf { it.second.them }
-    Column(modifier.fillMaxWidth().gamePanel().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val storeRev by Store.changes.collectAsState()
+    val myFace = rememberFace(storeRev) { Store.myAvatar(context) }
+    val herFace = rememberFace(storeRev) { Store.partnerAvatar(context) }
+    val played = data.filter { it.second.games > 0 }
+    val part by androidx.compose.animation.core.animateFloatAsState(
+        if (myPts + herPts == 0) 0.5f else (myPts.toFloat() / (myPts + herPts)).coerceIn(0.06f, 0.94f), Motion.tween(700), label = "lead",
+    )
+    Column(modifier.fillMaxWidth().gamePanel(RoundedCornerShape(24.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(me, color = GameInkMuted, fontSize = 13.sp, maxLines = 1)
-                Text(stringResource(R.string.game_lb_points, myPts), color = GameInk, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                Text(stringResource(R.string.game_lb_wins, myWins), color = GameInkMuted, fontSize = 12.sp)
-            }
+            BoardSide(me, myFace, myPts, myWins, LeadRose, myPts > herPts, Modifier.weight(1f))
             Text(
                 when {
                     myPts == herPts -> stringResource(R.string.game_lb_level)
                     myPts > herPts -> stringResource(R.string.game_lb_lead_you)
                     else -> stringResource(R.string.game_lb_lead_them, her)
                 },
-                modifier = Modifier.weight(0.9f),
-                color = Color(0xFFFFC857),
-                fontSize = 12.sp,
+                modifier = Modifier.weight(0.7f),
+                color = LeadGold,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(her, color = GameInkMuted, fontSize = 13.sp, maxLines = 1)
-                Text(stringResource(R.string.game_lb_points, herPts), color = GameInk, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                Text(stringResource(R.string.game_lb_wins, herWins), color = GameInkMuted, fontSize = 12.sp)
-            }
+            BoardSide(her, herFace, herPts, herWins, LeadBlue, herPts > myPts, Modifier.weight(1f))
         }
-        if (perGame) {
-            for ((k, t) in data) {
-                if (t.games == 0) continue
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${t.me}", Modifier.weight(0.4f), color = GameInk, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                    Text(stringResource(gameTitleRes(k)), Modifier.weight(1.6f), color = GameInkMuted, fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 1)
-                    Text("${t.them}", Modifier.weight(0.4f), color = GameInk, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        // One bar shared by both: whoever has more points takes more of it.
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(10.dp)) {
+            val r = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
+            val gap = 3.dp.toPx()
+            val x = size.width * part
+            drawRoundRect(LeadRose, size = androidx.compose.ui.geometry.Size(x - gap / 2, size.height), cornerRadius = r)
+            drawRoundRect(LeadBlue, androidx.compose.ui.geometry.Offset(x + gap / 2, 0f), androidx.compose.ui.geometry.Size(size.width - x - gap / 2, size.height), r)
+        }
+        if (perGame && played.isNotEmpty()) {
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(played.size, key = { played[it].first }) { i ->
+                    val (k, t) = played[i]
+                    val icon = rememberDrawableId("ic_game_$k")
+                    val title = stringResource(gameTitleRes(k))
+                    Row(
+                        Modifier.background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)).padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (icon != 0) androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(icon), title, Modifier.size(30.dp))
+                        Text("${t.me} : ${t.them}", color = GameInk, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                    }
                 }
             }
         }
-        if (data.all { it.second.games == 0 }) {
-            Text(stringResource(R.string.game_lb_empty), color = GameInkMuted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-        } else {
-            Text(stringResource(R.string.game_lb_hint), color = GameInkMuted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-        }
+        Text(
+            stringResource(if (played.isEmpty()) R.string.game_lb_empty else R.string.game_lb_hint),
+            color = GameInkMuted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+        )
+    }
+}
+
+private val LeadRose = Color(0xFFFF5C76)
+private val LeadBlue = Color(0xFF6FB1F2)
+private val LeadGold = Color(0xFFFFC857)
+
+/** One player on the scoreboard. The one in front wears a gold ring. */
+@Composable
+private fun BoardSide(name: String, face: android.graphics.Bitmap?, points: Int, wins: Int, color: Color, leads: Boolean, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        FaceDot(face, initialOf(name), 54.dp, if (leads) LeadGold else color)
+        Text(name, color = GameInkMuted, fontSize = 13.sp, maxLines = 1)
+        Text(stringResource(R.string.game_lb_points, points), color = GameInk, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+        Text(stringResource(R.string.game_lb_wins, wins), color = GameInkMuted, fontSize = 12.sp)
     }
 }
 

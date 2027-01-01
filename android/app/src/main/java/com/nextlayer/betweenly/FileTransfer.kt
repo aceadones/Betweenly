@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
 import java.net.URL
 import java.security.SecureRandom
 import javax.net.ssl.HttpsURLConnection
@@ -177,12 +178,14 @@ object FileTransfer {
         }
     }
 
-    private fun open(fid: String, method: String): HttpsURLConnection? {
+    private fun open(fid: String, method: String): HttpURLConnection? {
         val base = BuildConfig.RELAY_URL.trim().trimEnd('/')
-        if (!base.startsWith("https://") || !hex32(fid)) return null
+        val local = BuildConfig.DEBUG && base.startsWith("http://10.0.2.2:")
+        if ((!base.startsWith("https://") && !local) || !hex32(fid)) return null
         return try {
             val connection = URL("$base/file/$fid").openConnection()
-            if (connection !is HttpsURLConnection) return null
+            if (connection !is HttpsURLConnection && !local) return null
+            connection as HttpURLConnection
             connection.requestMethod = method
             connection.connectTimeout = CONNECT_MS
             connection.readTimeout = READ_MS

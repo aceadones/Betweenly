@@ -100,8 +100,7 @@ fun PetGrowthCelebration() {
         PetGrowth.markSeen(context, shown)
         stage = null
     }
-    val skin = remember { PetStore.look(context).skin }
-    val partnerSkin = remember { PetStore.partnerLook(context).skin }
+    val looks = remember(shown) { PetStore.look(context).forCore(shown, false) + PetStore.partnerLook(context).forCore(shown, false) }
     val pop = remember { Animatable(0.6f) }
     val burst = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
@@ -150,18 +149,7 @@ fun PetGrowthCelebration() {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(Modifier.fillMaxWidth().height(150.dp), contentAlignment = Alignment.BottomCenter) {
-                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.Bottom) {
-                        Image(
-                            painterResource(petRes(skin, false, shown)),
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxHeight(shown.heightScale.coerceAtMost(1f)),
-                        )
-                        Image(
-                            painterResource(petRes(partnerSkin, false, shown)),
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxHeight(shown.heightScale.coerceAtMost(1f)),
-                        )
-                    }
+                    PetPicture(looks, Modifier.fillMaxSize(), PetAct.HOP, 0.9f)
                     // A few hearts and sparkles rise once, then stop.
                     val t = burst.value
                     if (t < 1f) {
